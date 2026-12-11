@@ -7,6 +7,7 @@ from wl_xpreproc.eye.ohdpi import (
     SYNC_BIT_INDEX,
     SYNC_WORD_COLUMN,
     FrameGap,
+    read_columns,
     read_ohdpi,
 )
 
@@ -252,3 +253,58 @@ def test_the_barcode_extractor_reconstructs_a_gapped_recording(tmp_path):
     # Offsets are 0, 1, 3, 4, 5, 6 relative to first (100)
     # Gap brackets offset 1 (frame 101 at time 2000 us) to offset 3 (frame 103 at time 6000 us)
     assert stream.gaps == ((round(1 / 500.0 * 1e6), round(3 / 500.0 * 1e6)),)
+
+
+def _counting_parses(monkeypatch):
+    from wl_xpreproc.eye import ohdpi
+
+    passes = []
+    parse = ohdpi._parse_columns
+    monkeypatch.setattr(ohdpi, "_parse_columns", lambda p, names: passes.append(list(names)) or parse(p, names))
+    return passes
+
+
+def test_every_stages_columns_come_from_one_pass_over_the_file(tmp_path, monkeypatch):
+    """Each pass over a real recording costs about 2 s whatever it reads
+    (2.06 s for 4 columns, 2.67 s for 17), and the stages asked for the
+    same file a few columns at a time: up to five passes in detection.
+    The first pass now reads every column a stage reads (`STAGE_COLUMNS`)."""
+    import shutil
+
+    from wl_xpreproc.eye.gaze import purkinje_vector
+    from wl_xpreproc.eye.ohdpi import read_ohdpi, read_tracker_loss
+    from wl_xpreproc.nwb.eye import PUPIL_COLUMNS
+
+    path = tmp_path / "fresh.txt"
+    shutil.copyfile(FIXTURE, path)
+    passes = _counting_parses(monkeypatch)
+
+    read_ohdpi(path)
+    for eye in ("Left", "Right"):
+        purkinje_vector(path, eye)
+        read_tracker_loss(path, eye)
+        read_columns(path, [f"{eye}{name}" for name in PUPIL_COLUMNS])
+
+    assert len(passes) == 1
+
+
+def test_a_column_the_file_lacks_is_not_prefetched_and_a_requested_one_is_still_named(tmp_path, monkeypatch):
+    """A file holding some of the stage columns (here one eye's loss
+    columns) reads what it holds; asking for one it lacks still names it."""
+    names = ("DataQuality", "PupilWidth", "PupilHeight", "CR1X", "CR1Y", "CR4X", "CR4Y")
+    path = tmp_path / "left_only.txt"
+    path.write_text(" ".join(f"Left{n}" for n in names) + "\n" + " ".join(["1"] * len(names)) + "\n")
+    passes = _counting_parses(monkeypatch)
+
+    assert read_columns(path, ["LeftCR1X"])["LeftCR1X"].tolist() == [1]
+    assert read_columns(path, ["LeftDataQuality"])["LeftDataQuality"].tolist() == [1]
+    assert len(passes) == 1
+    with pytest.raises(ValueError, match="RightCR1X"):
+        read_columns(path, ["RightCR1X"])
+
+
+def test_the_stage_columns_hold_every_column_the_nwb_pupils_read():
+    from wl_xpreproc.eye.ohdpi import STAGE_COLUMNS
+    from wl_xpreproc.nwb.eye import PUPIL_COLUMNS
+
+    assert {f"{eye}{name}" for eye in ("Left", "Right") for name in PUPIL_COLUMNS} <= set(STAGE_COLUMNS)

@@ -118,7 +118,10 @@ def read_columns(path: Path, columns: list[str]) -> dict[str, np.ndarray]:
     section 4.7, amendment 2): a session's stages asked for the same file
     about 59 times, each a full parse. Keyed by the file's modification time
     and size, as `timebase/_syncbox_log.py::read_syncbox_log` is, holding one
-    file; a call parses only the columns not yet held. **The arrays are
+    file; a call parses only the columns not yet held, and with them, in the
+    same pass, every column of `STAGE_COLUMNS` the file holds and the cache
+    does not, since a pass costs about the same whatever it reads (2026-12-11).
+    **The arrays are
     read-only**, because every caller is handed the same one: a caller that
     wrote into it would change what the next caller reads.
     """
@@ -126,6 +129,10 @@ def read_columns(path: Path, columns: list[str]) -> dict[str, np.ndarray]:
     held = _held_columns(Path(path), stat.st_mtime_ns, stat.st_size)
     missing = [name for name in columns if name not in held]
     if missing:
+        # Every column a stage reads comes in the same pass (`STAGE_COLUMNS`):
+        # a pass costs about 2 s on a real recording whatever it reads.
+        header = set(pd.read_csv(path, sep=r"\s+", nrows=0, engine="c").columns)
+        missing += [name for name in STAGE_COLUMNS if name in header and name not in held and name not in missing]
         for name, values in _parse_columns(path, missing).items():
             values.flags.writeable = False
             held[name] = values
@@ -303,6 +310,18 @@ def tracker_loss(columns: Mapping[str, np.ndarray], eye: str) -> TrackerLoss:
         feature_lost=(p1x == 0) | (p1y == 0) | (p4x == 0) | (p4y == 0) | (quality < FULL_TRACKING_QUALITY),
         unreadable=~np.isfinite(np.column_stack([quality, width, height, p1x, p1y, p4x, p4y])).all(axis=1),
     )
+
+
+# Every column a pipeline stage reads from an eye file, which `read_columns`
+# parses in its first pass over the file: `read_ohdpi`'s, and per eye the
+# tracker-loss rule's (which hold the Purkinje vector's) and the pupil the NWB
+# file carries (`nwb/eye.py::PUPIL_COLUMNS`). Measured on the reference
+# recording (1.18M rows): one pass over these 23 takes about 2.7 s and holds
+# about 215 MB, where each separate pass took about 2 s and the detection
+# stage made five. `timebase/analog_copy.py`'s families are read once, by
+# itself, and are not here.
+STAGE_COLUMNS = tuple(dict.fromkeys((*_REQUIRED, *(f"{eye}{name}" for eye in ("Left", "Right")
+                                                    for name in (*_LOSS_COLUMNS, "PupilX", "PupilY", "PupilAngle")))))
 
 
 def read_tracker_loss(path: Path, eye: str) -> TrackerLoss:
