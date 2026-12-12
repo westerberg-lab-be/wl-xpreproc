@@ -693,8 +693,8 @@ third_party:
       wl_xpreproc/eye/vendor/uneye/ with one import line changed; its
       PROVENANCE.md records what and why. Never installed as a package. It
       has no licence, and this repository is public, so the copy is
-      distributed without one. The owner ruled on 2026-12-12 to keep it while
-      the authors are asked for a licence or permission.
+      distributed without one. The owner ruled on 2026-12-12 that it is used
+      and kept here.
   # U'n'Eye's libraries, in pyproject.toml's uneye extra (design spec
   # 2026-10-06-uneye-design.md section 4). No `where`, unlike kilosort: the
   # test suite runs U'n'Eye, so the workstations it is built on need them as
