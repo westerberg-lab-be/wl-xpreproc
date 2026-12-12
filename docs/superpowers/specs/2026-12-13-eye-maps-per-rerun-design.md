@@ -1,6 +1,6 @@
 # One eye map per calibration: a rerun of the dots starts a new one
 
-**Status:** for the requester's approval. Nothing is built.
+**Status:** approved by the requester, 2026-12-13.
 
 ## Why
 
