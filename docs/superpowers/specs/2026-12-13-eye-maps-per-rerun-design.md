@@ -1,0 +1,113 @@
+# One eye map per calibration: a rerun of the dots starts a new one
+
+**Status:** for the requester's approval. Nothing is built.
+
+## Why
+
+wl-xcon's calibration block (its branch `calibration-block` at `8f597d80`, design
+`2026-12-12-eye-calibration-block-design.md`) lets a person rerun the eye-calibration dots in the middle of a
+session, or shift the eye map. This repository fits one map per eye for the whole session, so once the
+tracker or the animal's head moves, gaze is wrong on one side of the move.
+
+**The requester's ruling, 2026-12-13:** when the dots are rerun and the new map is put in use, gaze after that
+point uses a new map fitted from those dots. Drift shifts are recorded in the file and not applied, because a
+shift measured only at the center can't tell drift from the animal looking slightly off-center.
+
+## Goals
+
+- Gaze after a rerun uses the rerun's own map.
+- Every map, shift and choice made at the rig can be read in the published file.
+- **A session with one calibration gives exactly the numbers it gives today.**
+
+## Not goals
+
+- Applying drift shifts, or correcting drift any other way.
+- Changing how the first map is fitted, or choosing the kind of map by held-out error (wl-xcon's ask 4).
+- Sessions with several animals (the kiosk).
+
+## What happens
+
+**1. Where a new map starts.** A session is cut into stretches. A new stretch starts at the first task trial
+that ran on a different calibration from the task trial before it. The rig's record says so:
+`xcon/trials.jsonl` gives each trial's `mapping_version`, and `xcon/eye_maps.jsonl` says which versions are new
+maps (`row: "map"`) and which only shift one (`row: "shift"`).
+- A task trial is one with no `interlude`, outside a calibration block (task code 101).
+- A shift starts no stretch. Nor does a rerun after which the old map was kept.
+- Several maps made one after another, with no task trial between, count as one calibration.
+- The cut is that trial's `TRIAL_START` on the recording's clock. Both eyes are cut at the same places.
+
+**2. Which dots belong to which stretch.** Dots shown between two stretches belong to the later one, since its
+map came from them. Every other fixation belongs to the stretch it was made in.
+
+**3. How each stretch gets its map.**
+- **The first stretch** is computed as today, from its own fixations.
+- **A later stretch** is fitted from its calibration dots alone. If those can't support a map, all the
+  stretch's fixations are used.
+- **If neither gives a map,** the stretch borrows one, in this order. As today, a borrowed map must come
+  within 1° of the stretch's own fixations:
+  1. the rig's own map for that stretch;
+  2. the map fitted to the nearest other stretch of this session (new);
+  3. one from another session the same day.
+- **If none fits,** gaze in that stretch is missing, with the reason written. The rest of the session keeps its
+  gaze.
+
+**4. A borrowed rig map** is taken as it stood at the stretch's first task trial, with any shift made by then.
+On a usual day the rig starts from the last session's map and moves it to the day's first central dot. Without
+that move, a day with no calibration would have no gaze. Shifts made later in the stretch are not applied.
+
+**5. Saccades at a cut.** Gaze can jump where the map changes, and that jump is not an eye movement. Glitch
+repair, speed, the validity mask and every detector run on each stretch separately, so no event crosses a cut.
+
+**6. In the database.** `EyeCalibration` keeps its one row per eye, which is the first stretch's map. Later
+maps go in a new part table with the same columns, plus where each starts. Every reader gets its maps through
+one function, so none can use the first map by mistake. Each fixation's per-block residual is measured under
+its own stretch's map.
+
+**7. In the published file.**
+- `eye_calibration` gains one row per eye for each later map, and columns for the map's number and start.
+  These columns appear only when there is more than one map.
+- A new table, `eye_map_log`, holds every row of `eye_maps.jsonl`: the map, shift or choice, its version, the
+  trial, the scores, and whether a person or the rig did it. **Names are left out**, as in the other tables.
+- `trials` gains `mapping_version` and `interlude`, where the record has them.
+- The file's description says in words when a session has more than one map.
+
+**8. Rerun trials inside a task's block.** They stay in `trials`, marked by `interlude`, and are left out of
+the block's condition counts and settings. Our check of the rig's `presentations` count also passes over them.
+Today it would count one too many and print a false note.
+
+**9. A damaged record is never guessed from.** If `eye_maps.jsonl` is missing, the session has one map, as
+today. If a version on a trial can't be traced to a map, the session also keeps one map, and the file says why.
+
+## Approaches
+
+- **Stretches from the trials' own map version (chosen).** It needs no clock conversion, and it cuts exactly
+  where the rig changed maps for a task.
+- **Cut at the time written in `eye_maps.jsonl`.** Turned down: that time is on the rig's clock, which would
+  have to be matched to the recording's for no gain.
+- **Re-key `EyeCalibration` by stretch.** Turned down: it changes a table that every eye stage depends on, for
+  sessions that mostly have one map.
+
+## Calls made here, to check
+
+1. A later map is fitted from its dots alone, where the first map also uses ordinary task fixations, as today.
+   Task fixations then give an independent check of the later map.
+2. The new map starts at the first task trial after the rerun. The rerun's own trials keep the old map, which
+   is what the rig ran them on.
+3. Point 4 above: a shift made before a stretch's first task trial counts, but only for a borrowed rig map.
+
+## How it is proved
+
+- Synthetic sessions with a known true map that changes partway: gaze matches the truth on both sides of the
+  cut, and no saccade is detected at it. The same data through today's code must fail this test.
+- A rerun whose old map was kept, a shift, and two maps with no task trial between: no extra stretch.
+- One eye, or one stretch, with no usable map: only that part is missing.
+- A one-calibration session gives the same stored rows and the same file as before.
+- wl-xcon's demo, when it comes: the fitted maps against its simulated eye's true ones.
+
+**Building can start now. Merging waits** for wl-xcon's `calibration-block` to write real `mapping_version`,
+`interlude` and `holds`, so our reader is tested on its real output.
+
+## Left to the builder
+
+Names of the part table, its columns and the one function; the wording of notes; how the stages run per
+stretch beside the sync box's covered span, which already limits them to a slice of rows.
