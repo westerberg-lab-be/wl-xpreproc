@@ -42,6 +42,10 @@ def counted_read_csv(monkeypatch):
     return calls
 
 
+def _header(path):
+    return set(pd.read_csv(path, sep=r"\s+", nrows=0, engine="c").columns)
+
+
 def _three_columns(path):
     return list(pd.read_csv(path, sep=r"\s+", nrows=0, engine="c").columns[:3])
 
@@ -54,7 +58,14 @@ def test_columns_are_parsed_once(recording, counted_read_csv):
         assert list(got) == wanted
         for name in wanted:
             np.testing.assert_array_equal(got[name], expected[name])
-    assert [sorted(cols) for cols in counted_read_csv if cols is not None] == [sorted([a, b]), [c]]
+    # Each column is parsed in one pass only. The first pass also reads every
+    # stage column the file holds (`ohdpi.STAGE_COLUMNS`, 2026-12-11), so a
+    # later call asking for one of those parses nothing.
+    passes = [cols for cols in counted_read_csv if cols is not None]
+    parsed = [name for cols in passes for name in cols]
+    assert len(parsed) == len(set(parsed)) and {a, b, c} <= set(parsed)
+    assert sorted(passes[0]) == sorted(dict.fromkeys(
+        [a, b, *(name for name in ohdpi.STAGE_COLUMNS if name in _header(recording))]))
 
 
 def test_a_changed_file_is_read_again(recording):

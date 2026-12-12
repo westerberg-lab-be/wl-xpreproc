@@ -19,7 +19,12 @@ from wl_xpreproc.schema import core, ingest
 from wl_xpreproc.synth.recipe import CI_RECIPE
 from wl_xpreproc.synth.session import generate_session
 
-LATER = datetime.datetime.now(datetime.UTC) + datetime.timedelta(hours=3)
+
+def _later() -> datetime.datetime:
+    """Late enough for a quiet session to count as stalled (2 h), taken when a
+    test runs. *Until 2026-12-12 it was a module constant, so a suite that
+    reached this file over an hour after loading it failed.*"""
+    return datetime.datetime.now(datetime.UTC) + datetime.timedelta(hours=3)
 
 
 @pytest.fixture
@@ -70,7 +75,7 @@ def test_a_session_expecting_the_rigs_record_lands_once_it_is_closed(root):
     tmp_path, prefix, layout = root
     _manifest(layout, "rigrec1", replace=(("expects_rig_record: false", "expects_rig_record: true"),))
     assert scan_once(tmp_path, prefix=prefix).outcomes[str(layout.dir)] is Outcome.INCOMPLETE
-    assert scan_once(tmp_path, prefix=prefix, now=LATER).outcomes[str(layout.dir)] is Outcome.STALLED
+    assert scan_once(tmp_path, prefix=prefix, now=_later()).outcomes[str(layout.dir)] is Outcome.STALLED
     layout.rig_done_marker.write_text("")
     assert scan_once(tmp_path, prefix=prefix).outcomes[str(layout.dir)] is Outcome.INGESTED
 
@@ -85,14 +90,15 @@ def test_a_listed_sync_box_that_never_finishes_stays_stalled_until_a_person_land
     tmp_path, prefix, layout = root
     _manifest(layout, "stall1")
     layout.done_marker("syncbox").unlink()
-    assert scan_once(tmp_path, prefix=prefix, now=LATER).outcomes[str(layout.dir)] is Outcome.STALLED
+    later = _later()
+    assert scan_once(tmp_path, prefix=prefix, now=later).outcomes[str(layout.dir)] is Outcome.STALLED
     outcome = land_without(layout.dir, "syncbox", actor="J. W.", reason="the Pi's card failed", prefix=prefix,
-                           now=LATER)
+                           now=later)
     assert outcome is Outcome.INGESTED
     record = (ingest.LandedWithout & {"subject": "stall1"}).fetch1()
     assert (record["system"], record["actor"], record["reason"], record["session_dir"]) == (
         "syncbox", "J. W.", "the Pi's card failed", str(layout.dir))
-    assert record["recorded_at"] == LATER.replace(tzinfo=None, microsecond=0)
+    assert record["recorded_at"] == later.replace(tzinfo=None, microsecond=0)
     row = _landed(layout)
     assert (row["integrity"], row["topology"]["syncbox"]) == ("verified", "waived")
     assert "syncbox" not in (core.AcquisitionSystem & {"subject": "stall1"}).to_arrays("system").tolist()
