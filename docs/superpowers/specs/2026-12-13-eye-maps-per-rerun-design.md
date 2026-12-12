@@ -111,3 +111,22 @@ today. If a version on a trial can't be traced to a map, the session also keeps 
 
 Names of the part table, its columns and the one function; the wording of notes; how the stages run per
 stretch beside the sync box's covered span, which already limits them to a slice of rows.
+
+## Amendment 1 (2026-12-13, while planning)
+
+1. **The published file becomes layout 2.** The reader's own rule (`2026-12-08-nwb-reader-design.md` section 4)
+   is that any change to what the builder writes is a new number, with its own reading branch and a small frozen
+   set. Layout 1 files read as before.
+2. **wl-xcon's answers, the same day.**
+   - `mapping_version` is the version in force when the trial started. It is null in a session with no gaze.
+   - Version 0 always means no map. A resumed session whose last map can't be read back says 0 until the next
+     map. Neither 0 nor null starts a stretch: losing a file is no sign that the tracker moved.
+   - The map a session starts from has its own row, and the block at session start writes a map at the end of
+     each pass. All of those come before the first task trial, so they start no stretch.
+   - The word a "kept the old one" row uses is not settled, so nothing here reads it.
+   - A hold accepted by key may carry no 256/257, so it is not one of our points.
+3. **A person may choose last session's map after a poor result** (a whole block, not a rerun). Our map is still
+   fitted from the dots, as today, and the choice is recorded in `eye_map_log`. To be put to the requester at the
+   merge.
+4. **A map borrowed from another stretch** is stored as `carried_forward`, carried from this same session, with
+   the map's number in `reason`. The database's list of sources stays as it is.
