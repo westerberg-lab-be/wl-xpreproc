@@ -6,6 +6,7 @@ everything that records. This file tells you what it must do and where the bindi
 are written down. It is not itself authoritative — where it disagrees with a spec section
 named below, the spec wins.
 
+> *(Corrected 2026-12-12: this repository, now `wl-xpreproc`, is public; `wl-works` is still private.)*
 > **`wl-sync` is public; `wl-preproc` and `wl-works` are private.** Everything in this file is
 > safe to reason from, but do not paste private spec text into a public repository. Cite the
 > constraint, not the document. If the board design itself lives in `wl-sync`, keep its README

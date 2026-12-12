@@ -53,7 +53,8 @@ can be built before the compute machine exists.
 - **`PROVENANCE.md`** beside it records:
   - the source URL, the full commit and the fetch date;
   - the absent licence, and that the repository is private and this copy is never
-    redistributed (§8's ruling);
+    redistributed (§8's ruling; **corrected 2026-12-12:** the repository is public, and the
+    owner ruled the copy stays while the authors are asked for a licence or permission);
   - the citation;
   - the one changed line, and the network left out and why.
 - **The networks ship with the package** through `pyproject.toml`'s package data, so an

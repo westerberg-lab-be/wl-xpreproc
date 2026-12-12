@@ -1205,8 +1205,8 @@ whole file on the NI's clock with no barcode. This is amendment 65's eye half, "
 - **eye tracker only.** Cameras have no analog copy, and their files carry no wall-clock time today (the sidecar
   has none; a video file's modification time moves if anything touches it on the camera computer, which would
   leave a dead-cable file out without failing). A camera file with no barcode under the NI still fails the
-  session (57). Telling "ran after the box stopped" from "dead cable" waits for the camera package (wl-camacq,
-  registered, no repository yet) to write each file's start and end wall time. That is amendment 65's camera
+  session (57). Telling "ran after the box stopped" from "dead cable" waits for the camera package (wl-xcamacq,
+  wl-camacq until 2026-12-12; registered, no repository yet) to write each file's start and end wall time. That is amendment 65's camera
   half, now carried (amendment 83).
 - **slide the trace along its copy**, over the alternatives below.
 - **publish with the lag labelled unmeasured** until a real session measures it.
@@ -1320,11 +1320,16 @@ whole file on the NI's clock with no barcode. This is amendment 65's eye half, "
 82. **What waits on hardware** goes to `docs/hardware-checks.md`: the lag on a real session with both the box and
     the copy; which NI inputs carry the eye; what the DAC actually puts out (78a); the plan's constants against
     real traces; the board's buffering and any smoothing on the eye channels.
-83. **Carried: the camera half of amendment 65.** The ask to the camera package (wl-camacq): write each video
+83. **Carried: the camera half of amendment 65.** The ask to the camera package (wl-xcamacq): write each video
     file's start and end on the camera computer's wall clock, with its synchronisation state, in the sidecar.
     The same ask corrects our sidecar contract (`contracts/sidecar.py`), which still requires `trigger_source`
     `syncbox`: wl-sync voided the camera triggers on 2026-08-16, and the cameras free-run and record the barcode
     line (wl-sync `docs/superpowers/plans/2026-08-13-sync-box.md:1158`).
+    - **The package was split 2026-12-12**, on the lab owner's decision (wl-orchestrator `a7d87c5`). wl-camacq is
+      now wl-xcamacq, for the behaviour cameras only. The eye cameras are wl-xeyes', the lab's own dual-Purkinje
+      tracker, in design. §9's and amendment 51's ask for frame stamps on lab time goes to both. This
+      amendment's goes to wl-xcamacq only: an eye file whose every frame is stamped carries its own start and
+      end.
 84. **This supersedes the 1c-4 timebase design's §2.1 for this use only** (the requester, 2026-11-21, told of the
     conflict). §2.1 rejected aligning the eye tracker through its analog output, on the instrument's paper
     (10.1016/j.jneumeth.2026.110693): frame processing "1.1±0.1 ms (median ± IQR)" but "up to a maximum of 50 ms",

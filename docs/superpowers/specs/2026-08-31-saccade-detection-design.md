@@ -1229,6 +1229,12 @@ instead, whereas U'n'Eye is the method itself and has no substitute.
 - Vendored to `wl_preproc/eye/vendor/uneye/` with a `PROVENANCE.md` recording
   the source URL, the commit, the fetch date, the absent licence, the paper as
   the citation, and that this copy is never redistributed.
+
+  > **Corrected 2026-12-12.** This repository is public on GitHub, so the copy
+  > is redistributed. The owner ruled that day that the repository stays public
+  > and the copy stays while U'n'Eye's authors are asked for a licence or
+  > permission. `PROVENANCE.md` carries the current state.
+
 - Vendored code is excluded from this repository's own linting and formatting:
   it is third-party, and reformatting it destroys the ability to diff against
   upstream.

@@ -4,9 +4,15 @@
 - **Commit:** `f97ca885dd6786cbb2ee8a564e42d781f5f453b9` (2020-02-29, "contact info updated"),
   upstream's last. It has no tags or releases and is not on PyPI.
 - **Fetched:** 2026-10-06.
-- **Licence:** none. The repository declares no licence and its README states none. This copy
-  is kept in a private repository and is never redistributed. The saccade-detection design spec
-  (`docs/superpowers/specs/2026-08-31-saccade-detection-design.md` §8) rules copying it anyway:
+- **Licence:** none. The repository declares no licence and its README states none. **This
+  repository's Apache-2.0 `LICENSE` does not cover this directory**: the code and networks are
+  their authors', and nobody is granted any right to them here.
+- **Public since before 2026-12-12.** The copy was made on the footing that this repository was
+  private and would never redistribute it. The repository was found to be public on 2026-12-12.
+  Its owner ruled that day that it stays public and the copy stays in it while the authors are
+  asked for a licence or permission. Record their answer here; if it is no, the copy comes out.
+- **Why it is copied at all:** the saccade-detection design spec
+  (`docs/superpowers/specs/2026-08-31-saccade-detection-design.md` §8) rules copying it despite the absent licence:
   a trained network's weights are the method, and cannot be rewritten from a paper.
 - **Cite:** Bellet, M. E., Bellet, J., Nienborg, H., Hafed, Z. M., & Berens, P. (2019).
   Human-level saccade detection performance using deep neural networks. *Journal of

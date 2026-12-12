@@ -2,7 +2,7 @@ schema: 1
 slug: wl-xpreproc
 class: pipeline
 lifecycle: active
-visibility: private
+visibility: public
 remote: https://github.com/westerberg-lab-be/wl-xpreproc.git
 
 summary: >-
@@ -394,7 +394,7 @@ status:
 
 learnings:
   - at: docs/learnings.md
-    topics: [ci, linux, testing, processes, nwb, fixtures, wl-xcon]
+    topics: [ci, linux, testing, processes, nwb, fixtures]
     what: >-
       What this repository paid to learn: Linux ps cutting command lines to
       $COLUMNS (use ps -ww), and trigonometric floats differing on CI's Linux
@@ -691,8 +691,9 @@ third_party:
       repeats it, but wlo stack does not read that key), to
       wl_xpreproc/eye/vendor/uneye/ with one import line changed; its
       PROVENANCE.md records what and why. Never installed as a package. It
-      has no licence; this repository is private and the copy is never
-      redistributed.
+      has no licence, and this repository is public, so the copy is
+      distributed without one. The owner ruled on 2026-12-12 to keep it while
+      the authors are asked for a licence or permission.
   # U'n'Eye's libraries, in pyproject.toml's uneye extra (design spec
   # 2026-10-06-uneye-design.md section 4). No `where`, unlike kilosort: the
   # test suite runs U'n'Eye, so the workstations it is built on need them as
