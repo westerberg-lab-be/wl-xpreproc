@@ -61,6 +61,11 @@ from wl_xpreproc.responder.handler import ConflictError, make_handler
 
 TOKEN = "test-bearer-token-1"
 
+# How long a request waits for an answer it expects. No test measures it: 5 s
+# until 2026-12-12, when a loaded machine (load average 34) took longer and
+# failed three correct requests.
+_CLIENT_TIMEOUT_S = 60
+
 
 # --------------------------------------------------------------------------
 # A real server on a real, ephemeral port -- started fresh per test and
@@ -143,7 +148,7 @@ def _request(url: str, *, method: str, token: str | None = None, body=None):
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=5) as resp:
+        with urllib.request.urlopen(req, timeout=_CLIENT_TIMEOUT_S) as resp:
             return resp.status, resp.read()
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read()
@@ -264,7 +269,7 @@ def test_a_malformed_scheme_is_also_401_with_the_same_body(start_server):
     base = start_server(TOKEN, _health_ok, _unused)
     req = urllib.request.Request(f"{base}/health", headers={"Authorization": TOKEN})
     with pytest.raises(urllib.error.HTTPError) as exc_info:
-        urllib.request.urlopen(req, timeout=5)
+        urllib.request.urlopen(req, timeout=_CLIENT_TIMEOUT_S)
     assert exc_info.value.code == 401
     assert json.loads(exc_info.value.read()) == {"error": "unauthorized"}
 
@@ -276,7 +281,7 @@ def test_a_lowercase_bearer_scheme_still_authenticates(start_server):
     malformed scheme and refused."""
     base = start_server(TOKEN, _health_ok, _unused)
     req = urllib.request.Request(f"{base}/health", headers={"Authorization": f"bearer {TOKEN}"})
-    with urllib.request.urlopen(req, timeout=5) as resp:
+    with urllib.request.urlopen(req, timeout=_CLIENT_TIMEOUT_S) as resp:
         assert resp.status == 200
 
 
@@ -640,12 +645,12 @@ def test_the_server_header_never_discloses_the_python_version(start_server):
 
     req_no_token = urllib.request.Request(f"{base}/health", method="GET")
     with pytest.raises(urllib.error.HTTPError) as exc_info:
-        urllib.request.urlopen(req_no_token, timeout=5)
+        urllib.request.urlopen(req_no_token, timeout=_CLIENT_TIMEOUT_S)
     header = exc_info.value.headers.get("Server", "")
     assert "Python" not in header, f"the 401's Server header leaks version info: {header!r}"
 
     req_ok = urllib.request.Request(f"{base}/health", headers={"Authorization": f"Bearer {TOKEN}"})
-    with urllib.request.urlopen(req_ok, timeout=5) as resp:
+    with urllib.request.urlopen(req_ok, timeout=_CLIENT_TIMEOUT_S) as resp:
         header = resp.headers.get("Server", "")
     assert "Python" not in header, f"the 200's Server header leaks version info: {header!r}"
 

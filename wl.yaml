@@ -404,7 +404,8 @@ learnings:
       importlib; git add skipping ignored fixtures while local tests read
       them; a file name another repository writes taken from a message
       rather than its code; a scaling ratio timed with the garbage
-      collector on.
+      collector on; a test clock read when pytest loads the file, and a
+      5 s client timeout on a loaded machine.
 
 runs_on: [serv]
 # The pipeline is deployed to the preprocessing server, but it is written and

@@ -79,3 +79,14 @@ timing.
 - **Cost:** a red `main` after `7dc04bd` (CI run 48648506378, 2026-12-11), and a rerun.
 - **Rule:** time an algorithm the way `timeit` does, with the cyclic collector off, and restore it after. Memory has
   its own bound (`peak_ratio`), so this hides nothing a scaling test is for.
+
+## A test clock read when the file loads goes stale in a slow suite
+
+`tests/ingest/test_land_without.py` held `LATER = now + 3 h` as a module constant. Pytest reads it when it loads the
+files, before any test runs, and the code under test calls a session stalled after 2 h. So both tests using it failed
+once the suite reached them over an hour after loading. On the same day, `tests/responder/test_http.py`'s 5 s client
+timeout failed three correct requests. The machine's load average was 34, and the suite took 3 h 44 min, not 90 min.
+
+- **Cost:** a full-suite run on both interpreters, 2026-12-12: two failures on 3.11 and six on 3.13, all in the tests.
+- **Rule:** read the clock inside the test or a function it calls, never at module level. Give a client waiting for an
+  answer it expects a minute, not a few seconds, unless the wait is what the test measures.
