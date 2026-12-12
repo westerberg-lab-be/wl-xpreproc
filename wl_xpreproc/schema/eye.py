@@ -235,8 +235,7 @@ def _map_from_row(row: dict) -> CalibrationMap | None:
 def is_calibration_block(task_code: int | None) -> bool:
     """Whether a block whose `BLOCK_START` carries `task_code` is a whole
     calibration block: only by the gaze-calibration task's code, read at call
-    time, and never while wl-xtasks has not allocated it (the paradigms
-    piece; codes 1-7, 7 having been `CALIBRATION`, were retired 2026-12-03)."""
+    time (codes 1-7, 7 having been `CALIBRATION`, were retired 2026-12-03)."""
     from wl_xpreproc.contracts import events
 
     code = events.GAZE_CALIBRATION_TASK_CODE
@@ -297,7 +296,7 @@ class EyeCalibration(dj.Computed):
     validation_error_deg=null : double
     n_points                    : int unsigned
     # A block is a calibration block by the gaze-calibration task's code
-    # (`is_calibration_block`), none until wl-xtasks allocates it (2026-12-03).
+    # (`is_calibration_block`).
     n_from_calibration_block    : int unsigned
     n_from_task_fixation        : int unsigned
     # `wl_xpreproc.eye.calibration._conditioning` of this session's own target

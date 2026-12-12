@@ -101,8 +101,7 @@ class TaskTypeCode(IntEnum):
     real used them.
 
     **A whole calibration block** declares itself by the gaze-calibration
-    task's code, `GAZE_CALIBRATION_TASK_CODE`, None until wl-xtasks allocates
-    it. A calibration epoch inside any task is `TaskEvent.CALIBRATION_START`
+    task's code, `GAZE_CALIBRATION_TASK_CODE`. A calibration epoch inside any task is `TaskEvent.CALIBRATION_START`
     and `CALIBRATION_END`, unchanged.
     """
 
@@ -114,11 +113,11 @@ before the paradigms build."""
 TASK_CODES = range(100, 256)
 """wl-xtasks' range for task codes (wl-xcon's paradigm design section 3.2)."""
 
-GAZE_CALIBRATION_TASK_CODE: int | None = None
-"""The gaze-calibration task's code: a block whose `BLOCK_START` carries it
-is a calibration block (`schema/eye.py::is_calibration_block`). None until
-wl-xtasks allocates it, so until then no block is one by its code. Read at
-call time, through this module."""
+GAZE_CALIBRATION_TASK_CODE: int | None = 101
+"""The gaze-calibration task's code, wl-xtasks' allocation mirrored here
+(ADR-0007): a block whose `BLOCK_START` carries it is a calibration block
+(`schema/eye.py::is_calibration_block`). None until 2026-12-13, when no
+block was one by its code. Read at call time, through this module."""
 
 
 class TargetRole(IntEnum):
