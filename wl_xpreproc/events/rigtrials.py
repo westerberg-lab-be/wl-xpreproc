@@ -270,6 +270,11 @@ OPTIONAL: dict[str, Kind] = {
     # staircase (null where the block has none): the pop-out revision's
     # XC-543, accepted 2026-11-19, its `kind` renamed `trial_kind` at our ask.
     "trial_kind": TEXT, "stepped": BOOLEAN,
+    # The eye map in force as the trial started (0 with no map, null in a
+    # session with no gaze; `events/eyemaps.py`), and, on a trial run while
+    # the task stood aside, what it was for: `eye_calibration`, a rerun of the
+    # dots (wl-xcon's calibration block, its names settled 2026-12-13).
+    "mapping_version": WHOLE, "interlude": TEXT,
 }
 
 
@@ -301,6 +306,8 @@ class RigTrial:
     shaping: str | None = None
     trial_kind: str | None = None
     stepped: bool | None = None
+    mapping_version: int | None = None
+    interlude: str | None = None  # its `index` is -1, which no other line of its run is joined by
     stimuli: tuple[Stimulus, ...] | None = None
     carries: frozenset[str] = frozenset()
 

@@ -95,8 +95,11 @@ def _text(value) -> str:
 
 
 def places(record: RigRecord | None) -> dict[tuple[int | None, int], int]:
-    """`{(run, index): trial_number}` for every line of the record."""
-    return {} if record is None else {(trial.run, trial.index): trial.number for trial in record.trials}
+    """`{(run, index): trial_number}` for every line of the record but an
+    interlude's: a rerun of the eye-calibration dots is no trial of its run's
+    count, and every such line has index -1."""
+    return {} if record is None else {(trial.run, trial.index): trial.number for trial in record.trials
+                                      if trial.interlude is None}
 
 
 def _value(name: str, rig: RigTrial | None, place: dict, unplaced: list[int]):

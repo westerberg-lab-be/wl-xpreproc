@@ -445,3 +445,17 @@ def test_a_light_it_cannot_read_is_none_and_said_by_its_path(tmp_path):
     assert stimulus.as_drawn.light_xyz_cd_m2 is None and stimulus.objects_as_drawn[0].light_xyz_cd_m2 is None
     for path in ("stimuli[].light_xyz_cd_m2", "stimuli[].objects[].light_xyz_cd_m2"):
         assert any(path in problem for problem in record.problems), path
+
+
+def test_a_line_says_the_eye_map_it_ran_on_and_whether_it_was_a_rerun_of_the_dots(tmp_path):
+    """wl-xcon's calibration block (its design of 2026-12-12, section 12)."""
+    from wl_xpreproc.events.rigtrials import read_rig_trials
+
+    task = json.dumps({**json.loads(_line155(1, 0, 0)), "mapping_version": 4})
+    dot = json.dumps({**json.loads(_line155(2, 0, -1)), "mapping_version": 4, "interlude": "eye_calibration"})
+    blind = json.dumps({**json.loads(_line155(3, 0, 1)), "mapping_version": None})
+    record = read_rig_trials(_record(tmp_path, [task, dot, blind, _line155(4, 0, 2)]), "pico")
+    assert record.problems == ()
+    assert [(trial.mapping_version, trial.interlude) for trial in record.trials] == [
+        (4, None), (4, "eye_calibration"), (None, None), (None, None)]
+    assert "mapping_version" in record.trials[2].carries and "mapping_version" not in record.trials[3].carries

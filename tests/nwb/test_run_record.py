@@ -326,3 +326,22 @@ def test_a_recorded_task_code_the_stream_contradicts_is_a_note_in_the_file():
     _tables, notes = run_record(runs, blocks, RigRuns(runs=(_new_form(), _new_form(2, 1, task_code=150)),
                                                       problems=()), {})
     assert notes == ["run 2: the rig's record says task code 150, the stream strobed 151"]
+
+
+def test_a_rerun_of_the_dots_is_not_counted_as_the_runs_presentations():
+    """wl-xcon's rerun trials carry `interlude` and index -1, and its end
+    row's `presentations` leaves them out (confirmed 2026-12-13)."""
+    from wl_xpreproc.events.rigtrials import RigRecord, RigTrial
+    from wl_xpreproc.nwb.run_record import run_record
+    from wl_xpreproc.nwb.trial_record import places
+
+    def line(number, index, interlude=None):
+        return RigTrial(number=number, index=index, outcome="correct", block="b", condition="c", params={}, run=0,
+                        interlude=interlude)
+
+    record = RigRecord(trials=(line(101, 0), *(line(n, -1, "eye_calibration") for n in (102, 103, 104)),
+                               line(105, 1)), problems=())
+    assert places(record) == {(0, 0): 101, (0, 1): 105}
+    runs, blocks = _file(1)
+    _tables, notes = run_record(runs, blocks, RigRuns(runs=(_run(presentations=2),), problems=()), places(record))
+    assert notes == []
