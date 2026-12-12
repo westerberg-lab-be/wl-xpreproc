@@ -9,8 +9,8 @@
   their authors', and nobody is granted any right to them here.
 - **Public since before 2026-12-12.** The copy was made on the footing that this repository was
   private and would never redistribute it. The repository was found to be public on 2026-12-12.
-  Its owner ruled that day that it stays public and the copy stays in it while the authors are
-  asked for a licence or permission. Record their answer here; if it is no, the copy comes out.
+  Its owner decided that day that it stays public, and that U'n'Eye is used and the copy kept.
+  That is the owner's decision, not a permission from U'n'Eye's authors: none is on record.
 - **Why it is copied at all:** the saccade-detection design spec
   (`docs/superpowers/specs/2026-08-31-saccade-detection-design.md` §8) rules copying it despite the absent licence:
   a trained network's weights are the method, and cannot be rewritten from a paper.
