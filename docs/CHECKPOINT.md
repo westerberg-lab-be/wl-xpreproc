@@ -1,6 +1,20 @@
 # Where this build actually is
 
-**Last updated 2026-12-11**, describing `main` at `c8c88b8`: the merge of `fix/scaling-timer-gc`. The scaling
+**Last updated 2026-12-12**, describing `main` at `b78f3f2`: the merges of `perf/ohdpi-one-pass` and
+`docs/public-visibility`.
+- **One pass over each eye file:** `eye/ohdpi.py::read_columns`' first parse reads every column a stage uses
+  (`STAGE_COLUMNS`, 23 columns, about 215 MB on the reference recording), where a session's stages made seven passes
+  of about 2 s each. The calibration review's last minor.
+- **Two test faults fixed**, met in a suite that took 3 h 44 min on a loaded machine (`docs/learnings.md`).
+- **The repository is public**, by the owner's ruling of 2026-12-12. The vendored U'n'Eye copy has no licence and
+  stays while its authors are asked (`wl_xpreproc/eye/vendor/uneye/PROVENANCE.md`).
+- **The camera package is split:** wl-xcamacq for the behaviour cameras, wl-xeyes for the eye cameras.
+- CI read off `b78f3f2` is green on both interpreters (`gh run view 49001640431`).
+- Next: `GAZE_CALIBRATION_TASK_CODE` once wl-xtasks allocates it; wl-xcon's 9-point calibration-block demo, to test
+  the fit end to end; a reader for wl-xeyes' `xeyes/` folder, once its file format reaches version 1 and the owner
+  gives the go-ahead.
+
+**Before that, `c8c88b8`**: the merge of `fix/scaling-timer-gc`. The scaling
 tests' timer (`tests/scaling/_bounds.py`) times with the garbage collector off, as `timeit` does, after a collection
 read the conjunction's ratio 6.02 against 6 on CI's 3.13 (`docs/learnings.md`). CI read off `c8c88b8` is green on
 both interpreters (`gh run view 48757456740`). Next: `GAZE_CALIBRATION_TASK_CODE` once wl-xtasks allocates it;
