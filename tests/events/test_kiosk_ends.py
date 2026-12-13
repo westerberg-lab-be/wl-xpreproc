@@ -414,3 +414,120 @@ def test_an_overflow_is_that_many_unlogged_words_of_the_stream():
     with pytest.raises(ValueError, match=r"kiosk day: .*process 0, n 4 \(305\)"):
         join_places(decode_stream(codes), codes, [*log[:2], (0, 4, 305), log[3]], card=True,
                     closed=frozenset({0, 1}))
+
+
+# --- words the sync box never recorded: its edges and its recorded downtimes ---
+#
+# The user's decision on the final review's I2, "Allow edge gaps": log words
+# before the box's first decoded word, after its last, or inside a downtime
+# the bridged session records are given no place, and counted; their ends
+# are no one's. Any other disagreement still refuses the kiosk session.
+
+ANIMAL_DAYS = [(animal, day) for animal in ("monkA", "monkB") for day in (DAY1, DAY2)]
+
+
+def _every_day(tmp_path, spec) -> dict:
+    """Each animal-day of `spec`, copied and cut: `{(animal, day): (kept,
+    KioskCut row)}`."""
+    out = {}
+    for animal, day in ANIMAL_DAYS:
+        key, copy = _copy(tmp_path, animal, day, spec)
+        out[(animal, day)] = _cut(key, copy)
+    return out
+
+
+def _sent(tmp_path) -> list[dict]:
+    """The synthetic kiosk's words in the order it sent them: its word log's
+    rows, which it writes in that order."""
+    kiosk = write_kiosk_session(tmp_path / "probe", KIOSK_SPEC)
+    return [json.loads(line) for line in (kiosk / "kiosk" / "words.jsonl").read_text().splitlines()]
+
+
+def _trial_span(sent: list[dict], number: int) -> tuple[int, int]:
+    """`(start, stop)`, the slice of `sent` holding trial `number` from its
+    `TRIAL_START` to its `TRIAL_END`."""
+    at = next(i for i in range(len(sent) - 2) if sent[i]["word"] == Escape.TRIAL_NUMBER
+              and sent[i + 1]["word"] == number >> 16 and sent[i + 2]["word"] == number & 0xFFFF)
+    end = next(i for i in range(at, len(sent)) if sent[i]["word"] == Marker.TRIAL_END)
+    return at - 1, end + 1
+
+
+def test_a_late_start_of_the_sync_box_builds_every_animal_day(tmp_path):
+    whole = _every_day(tmp_path / "whole", KIOSK_SPEC)
+
+    late = _every_day(tmp_path / "late", dataclasses.replace(KIOSK_SPEC, box_missed=((0, 3),)))
+
+    assert set(late) == set(whole)
+    assert {row["unrecorded_words"] for _kept, row in late.values()} == {3}
+    assert {row["unrecorded_words"] for _kept, row in whole.values()} == {0}
+    # monkB's days never needed the first three words, monkA's run start.
+    for day in (DAY1, DAY2):
+        assert late[("monkB", day)][0] == whole[("monkB", day)][0]
+
+
+def test_an_early_end_of_the_sync_box_builds_every_animal_day(tmp_path):
+    """The box stops before the End's last three words, monkA's block and
+    run ends and the 4136 after them: every day builds, and monkA's second
+    day keeps neither end, its ends counted as no one's."""
+    whole = _every_day(tmp_path / "whole", KIOSK_SPEC)
+
+    early = _every_day(tmp_path / "early", dataclasses.replace(KIOSK_SPEC, box_missed=((-3, None),)))
+
+    assert {row["unrecorded_words"] for _kept, row in early.values()} == {3}
+    assert [e.code for e in _ends(early[("monkA", DAY2)][0])] == []
+    assert [e.code for e in _ends(whole[("monkA", DAY2)][0])] == list(ENDS)
+    assert early[("monkA", DAY2)][1]["unattributed"] == whole[("monkA", DAY2)][1]["unattributed"] - 1 + 2
+    for animal, day in ANIMAL_DAYS:
+        if (animal, day) != ("monkA", DAY2):
+            assert early[(animal, day)][0] == whole[(animal, day)][0]
+
+
+def test_words_inside_a_recorded_downtime_build_every_animal_day(tmp_path, monkeypatch):
+    """The box was down over monkA's trial 3, and the bridged session records
+    the downtime: its words have no place, and every day builds. The record
+    of the downtime is stood in for here (`_recorded_downtimes`); reading it
+    from a bridged session is the clock's own (`timebase/segments.py::
+    SyncBoxSession.losses`)."""
+    start, stop = _trial_span(_sent(tmp_path), 3)
+    spec = dataclasses.replace(KIOSK_SPEC, box_missed=((start, stop),))
+    key, copy = _copy(tmp_path / "down", "monkB", DAY1, spec)
+    codes = Clock("syncbox", copy).codes()
+    window = (codes[start - 1][0] + 0.001, codes[start][0] - 0.001)
+    monkeypatch.setattr(schema_events, "_recorded_downtimes", lambda session_dir: [window])
+
+    down = _every_day(tmp_path / "down", spec)
+
+    assert {row["unrecorded_words"] for _kept, row in down.values()} == {stop - start}
+    assert 3 not in _kept_numbers(down[("monkA", DAY1)][0])
+    assert _kept_numbers(down[("monkA", DAY1)][0]) == [1]
+
+
+def test_a_word_missing_mid_stream_with_no_downtime_still_refuses(tmp_path):
+    """One word of trial 3 never recorded, with no downtime recorded around
+    it: the stream and the word log disagree, and the day is refused."""
+    start, _stop = _trial_span(_sent(tmp_path), 3)
+    spec = dataclasses.replace(KIOSK_SPEC, box_missed=((start + 2, start + 3),))
+    key, copy = _copy(tmp_path / "gap", "monkB", DAY2, spec)
+
+    with pytest.raises(ValueError, match=r"kiosk day: .*disagree"):
+        schema_events.session_stream(key, copy, Clock("syncbox", copy))
+
+
+def test_the_join_gives_no_place_to_log_words_at_the_edges_or_in_a_downtime():
+    """`join_places` directly: log rows before the stream's first word,
+    after its last and inside a recorded downtime have no place, and are
+    named; elsewhere a missing word refuses."""
+    from wl_xpreproc.contracts.events import decode_stream
+    from wl_xpreproc.events.kiosk import join_places
+
+    log = [(0, n, 300 + n) for n in range(12)]
+    # The box recorded words 2 to 4, was down over 5 and 6, recorded 7 to 9.
+    codes = [(float(n), 300 + n) for n in (2, 3, 4, 7, 8, 9)]
+
+    with pytest.raises(ValueError, match="kiosk day: "):
+        join_places(decode_stream(codes), codes, log, card=True, closed=frozenset({0}))
+    joined = join_places(decode_stream(codes), codes, log, card=True, closed=frozenset({0}),
+                         downtimes=[(4.5, 6.5)])
+
+    assert joined.events == [(0, n) for n in (2, 3, 4, 7, 8, 9)]
+    assert joined.unrecorded == frozenset((0, n) for n in (0, 1, 5, 6, 10, 11))

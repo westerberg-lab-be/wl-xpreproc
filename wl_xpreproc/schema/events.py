@@ -94,8 +94,9 @@ class KioskCut(dj.Manual):
     ---
     kept         : int            # events kept: the day's trials (a decode error inside one with it), the runs and blocks open at them and their ends
     other_trials : int            # trials of another animal or another day dropped, each with its words
-    unattributed : int            # events dropped as no one's: starts not this animal's or open at none of its trials, ends no ended row gives it or of no run of this day's, a numberless trial's words, the kiosk's own codes
+    unattributed : int            # events dropped as no one's: starts not this animal's or open at none of its trials, ends no ended row gives it or of no run of this day's, a numberless trial's words, the kiosk's own codes; and its ends the sync box never recorded
     stray_decode_errors : int     # the kiosk session's decode errors in no trial (or a numberless one): kept by no animal-day, the same count on each of its days
+    unrecorded_words : int        # the kiosk session's logged words the sync box never recorded (before its first word, after its last, in a downtime it records): given no place, the same count on each of its days
     behind       : varchar(1024)  # the files of the animal's record left short, ", "-joined; empty when whole
     """
 
@@ -433,11 +434,33 @@ def _keep_training_records(session_key: dict, session_dir: Path, decoded, rig_ru
     return [*problems, *timing.problems]
 
 
+def _recorded_downtimes(session_dir: Path) -> list[tuple[float, float]]:
+    """Each stretch the sync box was down or recording elsewhere that the
+    bridged session records, in session seconds: a downtime between two
+    placed clocks no fill filled, and a gap on one clock
+    (`timebase/segments.py::SyncBoxSession.losses`, `RESTART` and `GAP`).
+    The words wl-xcon logged inside one were never recorded by the box (the
+    user's decision on the kiosk intake's final review, I2). None where the
+    box cannot be read: then nothing is allowed but its edges."""
+    from wl_xpreproc.timebase import bridges
+    from wl_xpreproc.timebase.segments import GAP, RESTART
+
+    try:
+        losses = bridges.bridged_session(session_dir).losses()
+    except (FileNotFoundError, ValueError):
+        return []
+    return [(loss.start_s, loss.stop_s) for loss in losses
+            if loss.cause in (GAP, RESTART) and loss.start_s is not None and loss.stop_s is not None]
+
+
 def _stream_places(session_dir: Path, clock, decoded: list):
     """`decoded`'s places in the kiosk's word log (`events/kiosk.py::
     join_places`). Under the sync box (or the NI) the stream is the card's, so
     words wl-xcon sent and never logged are allowed where its log says they
-    may be: a gap in `n`, or the tail of a process with no `close` clock row.
+    may be: a gap in `n`, or the tail of a process with no `close` clock row;
+    and words it logged that the box never recorded, before the box's first
+    word, after its last, or inside a downtime the bridged session records
+    (`_recorded_downtimes`).
     Under lab time the stream is the log itself: its words of each process lab
     time placed, in process order, as `timebase/labtime.py` builds it."""
     from wl_xpreproc.timebase import labtime
@@ -450,7 +473,8 @@ def _stream_places(session_dir: Path, clock, decoded: list):
         return join_places(decoded, clock.codes(), log, card=False)
     read = labtime.read_clock_rows(session_dir)
     closed = frozenset(row.process for row in (read[0] if read is not None else []) if row.kind == "close")
-    return join_places(decoded, clock.codes(), log, card=True, closed=closed)
+    return join_places(decoded, clock.codes(), log, card=True, closed=closed,
+                       downtimes=_recorded_downtimes(session_dir))
 
 
 def _cut_to_kiosk_day(session_key: dict, session_dir: Path, clock) -> tuple[list, dict | None]:
@@ -477,11 +501,12 @@ def _cut_to_kiosk_day(session_key: dict, session_dir: Path, clock) -> tuple[list
         return decoded, None
     joined = _stream_places(session_dir, clock, decoded)
     numbered = read_numbered(session_dir, day.animal_folder)
+    ends = day_ends(session_dir, day.animal_folder, decoded, joined)
     kept, counts = cut_for_day(
         decoded, day_trial_numbers(session_dir, session_key["subject"]),
         frozenset(wire for (level, _own), wire in numbered.items() if level == "run"),
         frozenset(wire for (level, _own), wire in numbered.items() if level == "block"),
-        ends=day_ends(session_dir, day.animal_folder, decoded, joined), places=joined.events,
+        ends=ends, places=joined.events,
         animal_trials=animal_trial_numbers(session_dir, day.animal_folder))
     over = sorted({_u32(item.words) for item in kept
                    if isinstance(item, PayloadEvent) and item.escape is Escape.TRIAL_NUMBER
@@ -492,7 +517,9 @@ def _cut_to_kiosk_day(session_key: dict, session_dir: Path, clock) -> tuple[list
             f"kiosk day: trial number {over[0]} is above {TRIAL_ID_MAX}{more}, the largest trial_id "
             "element-event can hold; the day is refused rather than the trial left out")
     row = {**session_key, "kept": counts.kept, "other_trials": counts.other_trials,
-           "unattributed": counts.unattributed, "stray_decode_errors": counts.stray_decode_errors,
+           # The animal's ends the box never recorded are no one's: counted.
+           "unattributed": counts.unattributed + len(ends & joined.unrecorded),
+           "stray_decode_errors": counts.stray_decode_errors, "unrecorded_words": len(joined.unrecorded),
            "behind": _clip(", ".join(behind_files(session_dir, day.animal_folder)), 1024)}
     return kept, row
 

@@ -406,10 +406,13 @@ def word_log(session_dir: Path) -> list[tuple[int, int, int]]:
 class Joined:
     """The stream joined to the word log (`join_places`): `events[i]`, the
     place of decoded event `i`'s first word, or `None` where the log never
-    held it; `words`, the place of every word of the stream the log holds."""
+    held it; `words`, the place of every word of the stream the log holds;
+    `unrecorded`, the place of every logged word the sync box never recorded,
+    before its first word, after its last or inside a downtime it records."""
 
     events: list[Place | None]
     words: frozenset[Place]
+    unrecorded: frozenset[Place] = frozenset()
 
 
 def _disagree(why: str) -> ValueError:
@@ -417,8 +420,55 @@ def _disagree(why: str) -> ValueError:
                       "given to an animal by its row, and the day is refused")
 
 
+def _stretch(log: list[tuple[int, int, int]], at: int) -> list[int]:
+    """The log's words from row `at`, as one unbroken stretch of its
+    process's, `_RESUME_MATCH` at most: a gap in `n` or another process ends
+    it."""
+    process, n, word = log[at]
+    ahead = [word]
+    for later, (other, m, value) in enumerate(log[at + 1:at + _RESUME_MATCH], start=1):
+        if other != process or m != n + later:
+            break
+        ahead.append(value)
+    return ahead
+
+
+def _down_between(before_s: float, after_s: float, downtimes) -> bool:
+    """Whether a recorded downtime lies between two stream words' times."""
+    return any(before_s <= stop_s and after_s >= start_s for start_s, stop_s in downtimes)
+
+
+def _taken_up(codes: list[tuple[float, int]], k: int, log: list[tuple[int, int, int]], index: int,
+              downtimes) -> int | None:
+    """How many of the log's rows from `index` the sync box never recorded
+    before the log takes up again at the stream's word `k`: 0 when the row
+    at `index` begins there, else the one later row whose stretch
+    (`_stretch`, as far as the stream goes before its next recorded
+    downtime) is the stream's from `k`; None when no row's is. Two such rows
+    raise, as a resync matching twice does: which words the box missed would
+    not be one answer."""
+    reach = 1
+    while (reach < _RESUME_MATCH and k + reach < len(codes)
+           and not _down_between(codes[k + reach - 1][0], codes[k + reach][0], downtimes)):
+        reach += 1
+
+    def matches(at: int) -> bool:
+        ahead = _stretch(log, at)[:reach]
+        return [word for _, word in codes[k:k + len(ahead)]] == ahead
+
+    if matches(index):
+        return 0
+    found = [lost for lost in range(1, len(log) - index)
+             if log[index + lost][2] == codes[k][1] and matches(index + lost)]
+    if len(found) > 1:
+        raise _disagree(f"the log takes up again at the stream's word {k + 1} after {found[0]} or after "
+                        f"{found[1]} words the sync box never recorded, so which it missed is not one answer")
+    return found[0] if found else None
+
+
 def join_places(decoded: list[DecodedEvent], codes: list[tuple[float, int]], log: list[tuple[int, int, int]], *,
-                card: bool = True, closed: frozenset[int] = frozenset()) -> Joined:
+                card: bool = True, closed: frozenset[int] = frozenset(),
+                downtimes: list[tuple[float, float]] | tuple = ()) -> Joined:
     """Each decoded event's place in `kiosk/words.jsonl` (design section 6.5),
     by order: `codes` is the stream's words, `(session seconds, word)` in
     emission order, that `decoded` was decoded from, and `log` the word log's
@@ -436,36 +486,56 @@ def join_places(decoded: list[DecodedEvent], codes: list[tuple[float, int]], log
     stream can go on past its last logged word: there the log takes up again
     at the one stream word from which its next unbroken rows (`_RESUME_MATCH`
     of them at most) match, no later than leaves a stream word for each row
-    still to come. Those words have no place. **That place must be unique**
+    still to come (or, only where none does, later: the box ended before
+    the log did). Those words have no place. **That place must be unique**
     (the Task 7 review, M1): a killed tail holding a copy of the next
     process's words would otherwise give the killed process's own words, an
     end among them, the next one's places. Two matches refuse the day. On
     wl-xcon's wire they never occur: a resumed process's first word is its
     own `SESSION_RESUMED` (its `taskd.py`), which no killed tail holds before
     it, and the words after it carry run, block and trial numbers never
-    strobed twice. Without `card`, the stream is the log's own words, every
-    one placed.
+    strobed twice. Without `card`, the stream is the log itself, every word
+    placed.
+
+    **And the log holds words the box never recorded**, with `card`, at its
+    edges and in its recorded downtimes alone (the user's decision on the
+    final review's I2, "Allow edge gaps"): before the box's first word, after
+    its last, and between two stream words a downtime in `downtimes`
+    (session seconds, `(start, stop)`) lies between. At the first word and
+    at each such downtime the log takes up again at the one row whose stretch
+    is the stream's there (`_taken_up`); the rows before it, and every row
+    once the stream has ended, have no place and are named in
+    `Joined.unrecorded`. Anywhere else a word the box lacks refuses the day.
 
     Each decoded event's first word is found by its time, which decoding
     copies from the word (`decode_stream`); its value is checked too."""
     places: list[Place | None] = []
+    unrecorded: list[Place] = []
+    crossed: set[int] = set()
     k = 0
     previous: tuple[int, int] | None = None
-    for index, (process, n, word) in enumerate(log):
+    index = 0
+    while index < len(log):
+        process, n, word = log[index]
+        if card and k < len(codes) and k not in crossed and (
+                k == 0 or _down_between(codes[k - 1][0], codes[k][0], downtimes)):
+            crossed.add(k)
+            lost = _taken_up(codes, k, log, index, downtimes)
+            if lost:
+                unrecorded += [(p, m) for p, m, _ in log[index:index + lost]]
+                previous = log[index + lost - 1][:2]
+                index += lost
+                continue
         if card:
             if previous is not None and process != previous[0] and previous[0] not in closed:
-                # The log's next words, as one unbroken stretch of this
-                # process's: a gap in `n` ends it.
-                ahead = [word]
-                for later, (other, m, value) in enumerate(log[index + 1:index + _RESUME_MATCH], start=1):
-                    if other != process or m != n + later:
-                        break
-                    ahead.append(value)
+                ahead = _stretch(log, index)
                 # Every remaining row of the log is a word of the stream, so
-                # the log can take up again no later than leaves room for them.
-                latest = len(codes) - k - (len(log) - index)
-                offsets = [s for s in range(max(latest + 1, 0))
+                # the log can take up again no later than leaves room for
+                # them; later only where the box ended before the log did.
+                room = len(codes) - k - (len(log) - index)
+                offsets = [s for s in range(max(len(codes) - k, 0))
                            if [w for _, w in codes[k + s:k + s + len(ahead)]] == ahead]
+                offsets = [s for s in offsets if s <= room] or offsets
                 if not offsets:
                     raise _disagree(f"the stream holds no run of words where process {process} takes up again "
                                     f"(its first logged word, n {n}, is {word})")
@@ -480,11 +550,18 @@ def join_places(decoded: list[DecodedEvent], codes: list[tuple[float, int]], log
                     raise _disagree(f"process {process}'s n {n} does not follow n {previous[1]}" if previous else
                                     f"process {process}'s first n is {n}")
             if k + skip > len(codes):
-                raise _disagree(f"the stream ends inside the {skip} word(s) process {process} sent before n {n} "
-                                "and never logged")
-            places += [None] * skip
-            k += skip
+                # The box ended inside words the log lost: every row from
+                # here is after its last word.
+                places += [None] * (len(codes) - k)
+                k = len(codes)
+            else:
+                places += [None] * skip
+                k += skip
         if k >= len(codes):
+            if card:
+                # After the box's last word: no place, named.
+                unrecorded += [(p, m) for p, m, _ in log[index:]]
+                break
             raise _disagree(f"the stream ends before process {process}, n {n} ({word})")
         at, value = codes[k]
         if value != word:
@@ -493,6 +570,7 @@ def join_places(decoded: list[DecodedEvent], codes: list[tuple[float, int]], log
         places.append((process, n))
         k += 1
         previous = (process, n)
+        index += 1
     if k < len(codes):
         if not (card and (previous is None or previous[0] not in closed)):
             at, value = codes[k]
@@ -514,7 +592,8 @@ def join_places(decoded: list[DecodedEvent], codes: list[tuple[float, int]], log
                             f"there ({first})")
         events.append(places[k])
         k += 2 + PAYLOAD_WORD_COUNTS[event.escape] if isinstance(event, PayloadEvent) else 1
-    return Joined(events=events, words=frozenset(place for place in places if place is not None))
+    return Joined(events=events, words=frozenset(place for place in places if place is not None),
+                  unrecorded=frozenset(unrecorded))
 
 
 def day_ends(session_dir: Path, animal: str, decoded: list[DecodedEvent], joined: Joined) -> frozenset[Place]:

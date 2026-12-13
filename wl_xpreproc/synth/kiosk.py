@@ -148,6 +148,11 @@ class KioskSpec:
     #: after its `TRIAL_END`, as wl-xcon sent it, so the card and the word log
     #: both hold it and it decodes as a `DecodeError` (the final review's I4).
     garbled: tuple[tuple[int, str], ...] = ()
+    #: `(start, stop)` slices, Python's, of the kiosk's words in the order it
+    #: sent them, that the sync box never recorded while the word log kept
+    #: them: `(0, k)` a late start, `(-k, None)` an early end, and one inside
+    #: a box that was down (the final review's I2).
+    box_missed: tuple[tuple[int, int | None], ...] = ()
 
 
 #: Two animals interleaved over two lab days, a drinker, a restart between the
@@ -561,7 +566,9 @@ def write_kiosk_session(root: Path, spec: KioskSpec) -> Path:
         blocks=(BlockSpec(task_type=SyntheticTask.RF_MAP, n_trials=1, trial_duration_s=duration),),
         montages=(MontageSpec(start_s=0.0, end_s=duration),), n_ap_channels=1, ap_sample_rate_hz=30_000.0,
         seed=SEED)
-    truth = dataclasses.replace(build_timeline(recipe), code_words=tuple(kiosk.words))
+    missed = {index for start, stop in spec.box_missed for index in range(len(kiosk.words))[slice(start, stop)]}
+    recorded = tuple(word for index, word in enumerate(kiosk.words) if index not in missed)
+    truth = dataclasses.replace(build_timeline(recipe), code_words=recorded)
     syncbox = folder / "syncbox"
     syncbox.mkdir(exist_ok=True)
     write_syncbox_segments(syncbox, recipe, truth)
