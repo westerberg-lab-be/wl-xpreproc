@@ -1,6 +1,7 @@
 # Taking in a kiosk session, one pipeline session per animal per lab day (design, 2026-12-13)
 
-- **Status:** draft, for the requester's approval. wl-xcon's three answers (2026-12-13) are folded in (§10).
+- **Status:** approved by the requester, 2026-12-13 ("Approve, write the plan", in the UI). wl-xcon's three answers
+  (2026-12-13) are folded in (§10).
 - **Answers:** wl-xcon's XC-678, "the smallest change that would take in a kiosk session", the last section of its
   `docs/pending-wl-preproc-amendments.md` on its branch `session-manifest` (`998e5378`), read 2026-12-13.
 - **Rests on:** wl-xcon's kiosk design, `docs/superpowers/specs/2026-12-06-kiosk-several-animals-design.md` on its
@@ -103,7 +104,10 @@ From wl-xcon's kiosk design, its amendments section and its code:
    owner.
 7. **An animal's `xcon/DONE` is written once, and only when nothing of that animal's is behind** (my call, which
    wl-xcon left to this design): when an End leaves an animal's files short, its `DONE` waits for the mend by its next
-   kiosk lane, or for the shortfall to be declared final (wl-xcon's XC-660), and is never written again afterward. A
+   kiosk lane, or for **a staff member to declare the shortfall final from wl-xcon's console** (the requester,
+   2026-12-13; the console action is wl-xcon's to design, under its XC-660), and is never written again afterward. A
+   record declared final lands here with its missing part named in the session's notes, from the session log's
+   `closed` row's `behind`. A
    `DONE` that changed after landing would be refused here as a checksum mismatch, and the mended rows would be lost.
 
 ## 6. What happens
