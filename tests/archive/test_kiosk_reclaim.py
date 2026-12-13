@@ -199,6 +199,58 @@ def test_kept_while_an_animal_is_quarantined(kiosk, prefix):
     assert _refused_and_untouched(kiosk_dir, nas_root, prefix) == blockers[0]
 
 
+def test_a_quarantine_superseded_by_every_day_landing_after_it_keeps_nothing(kiosk, prefix):
+    """A quarantine row is history and stays (the final review's I1, the
+    controller's ruling): it keeps the folder only while it is the animal's
+    latest outcome. Once the cause is cleared and every lab day has landed
+    after it, the folder is freed, and the report no longer calls the animal
+    quarantined."""
+    import datetime
+
+    from wl_xpreproc.archive.kiosk import free_kiosk, kiosk_blockers
+    from wl_xpreproc.cli.report import _kiosk_folder_lines
+
+    original = {}
+
+    def change_a_byte(kiosk_dir):
+        trials = kiosk_dir / "monkA" / "xcon" / "trials.jsonl"
+        original["bytes"] = trials.read_bytes()
+        trials.write_bytes(original["bytes"].replace(b"correct", b"CORRECT", 1))
+
+    root, kiosk_dir, nas_root = kiosk(before_scan=change_a_byte)
+    assert len(ingest.Quarantine & {"session_dir": str(kiosk_dir / "monkA")}) == 1
+    (kiosk_dir / "monkA" / "xcon" / "trials.jsonl").write_bytes(original["bytes"])
+    scan_once(root, prefix=prefix, now=datetime.datetime.now(datetime.UTC) + datetime.timedelta(minutes=1))
+    assert len(ingest.Quarantine & {"session_dir": str(kiosk_dir / "monkA")}) == 1  # history, kept
+    _all_ready(root, nas_root, prefix)
+
+    assert kiosk_blockers(kiosk_dir, prefix=prefix) == []
+    assert not any("quarantined" in line for line in _kiosk_folder_lines(root, prefix=prefix))
+    assert free_kiosk(kiosk_dir, nas_root=nas_root, prefix=prefix, freed_by="person") > 0
+
+
+def test_a_quarantine_after_some_days_landed_still_keeps_the_folder(kiosk, prefix):
+    """A quarantine newer than every landing is the animal's latest outcome,
+    so it still keeps the folder and is named, even with every day landed."""
+    import datetime
+
+    from wl_xpreproc.archive.kiosk import kiosk_blockers
+    from wl_xpreproc.ingest import landing
+
+    root, kiosk_dir, nas_root = kiosk()
+    _all_ready(root, nas_root, prefix)
+    landing.quarantine(str(kiosk_dir / "monkA"), reason="unexpected_failure", detail={"error": "a read failed"},
+                       prefix=prefix,
+                       now=datetime.datetime.now(datetime.UTC) + datetime.timedelta(minutes=1))
+    try:
+        blockers = kiosk_blockers(kiosk_dir, prefix=prefix)
+    finally:
+        (ingest.Quarantine & {"session_dir": str(kiosk_dir / "monkA")}).delete_quick()
+
+    assert blockers == ["monkA was quarantined (unexpected_failure) after its last lab day landed, "
+                        "and nothing on record has superseded it"]
+
+
 def test_an_animal_with_a_manifest_and_no_trial_lines_blocks_freeing(kiosk, prefix):
     """Task 4's ruling: an animal with a manifest whose lab days have no copy
     keeps the kiosk folder, even one with no trial line at all, or its `xcon/`

@@ -10,7 +10,9 @@ so of every file in it.
 **What keeps it** (`kiosk_blockers`, one plain reason each):
 
 - an animal with a manifest whose lab days have not all landed as copies:
-  quarantined, waiting, a day's copy refused, or a manifest with no trial
+  quarantined (a quarantine row is history and is never deleted: it keeps
+  the folder only while it is the animal's latest outcome, so every lab day
+  landed, the last of them after it, supersedes it), waiting, a day's copy refused, or a manifest with no trial
   line at all, which has no day to copy (Task 4's ruling: else its `xcon/`
   would be freed without ever landing);
 - a copy its own reclamation conditions do not clear
@@ -100,21 +102,35 @@ def _animal_blockers(kiosk_dir: Path, animals: list[Path], rows: list[dict], pre
     blockers = []
     for animal_dir in animals:
         name = animal_dir.name
+        own = [row for row in rows if same_animal(row["animal_folder"], name)]
+        landed = {row["lab_day"] for row in own}
         quarantined = (ingest.Quarantine & {"session_dir": str(animal_dir)}).to_dicts()
-        if quarantined:
-            blockers.append(f"{name} is quarantined ({quarantined[0]['reason']}), so no day of it is copied")
-            continue
         try:
             manifest = SessionManifest.from_yaml((animal_dir / MANIFEST_FILENAME).read_bytes().decode("utf-8"))
             days = lab_days(animal_dir, manifest.subject)
         except Exception as exc:  # noqa: BLE001 -- any fault reading it keeps the folder, named
-            blockers.append(f"{name}'s manifest or trial lines do not read, so its days are not known: "
-                            f"{str(exc)[:200]}")
+            if quarantined:
+                blockers.append(f"{name} is quarantined ({quarantined[0]['reason']}), so no day of it is copied")
+            else:
+                blockers.append(f"{name}'s manifest or trial lines do not read, so its days are not known: "
+                                f"{str(exc)[:200]}")
             continue
+        if quarantined:
+            # A row is history, never deleted: it keeps the folder only while
+            # it is the animal's latest outcome. Every lab day landed, the
+            # last of them after it, supersedes it (the final review's I1,
+            # the controller's ruling).
+            failed_at = quarantined[0]["failed_at"]
+            if not days or not set(days) <= landed:
+                blockers.append(f"{name} is quarantined ({quarantined[0]['reason']}), so no day of it is copied")
+                continue
+            if max(row["copied_at"] for row in own if row["lab_day"] in days) <= failed_at:
+                blockers.append(f"{name} was quarantined ({quarantined[0]['reason']}) after its last lab day "
+                                "landed, and nothing on record has superseded it")
+                continue
         if not days:
             blockers.append(f"{name} has a manifest and no trial line, so no day of it is copied")
             continue
-        landed = {row["lab_day"] for row in rows if same_animal(row["animal_folder"], name)}
         for day in days:
             if day in landed:
                 continue
