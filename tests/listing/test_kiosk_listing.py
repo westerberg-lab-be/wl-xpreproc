@@ -93,3 +93,24 @@ def test_a_landed_kiosk_day_lists_its_others_and_no_staff_name(daemon_module, pr
         assert STAFF["name"] not in json.dumps(entry)
         landed = (ingest.Ingestion & key).fetch1("session_dir")
         assert read_kiosk_day(landed).session_id == entry["kiosk"]["session_id"]
+
+
+def test_a_kiosk_day_whose_landed_folder_is_freed_still_lists(daemon_module, prefix, tmp_path_factory):
+    """Task 10 frees a day's scratch copy once it is archived: the listing
+    reads the kiosk session from the database, never from the folder."""
+    import shutil
+
+    from tests.schema.frozen_cases import kiosk_spec, land_kiosk
+    from wl_xpreproc.listing.entry import gather_all, session_entry
+    from wl_xpreproc.schema import ingest
+
+    first, second, drinker = (new_animal().subject for _ in range(3))
+    spec = kiosk_spec(first, second, drinker, DAY)
+    keys = land_kiosk(daemon_module, prefix, tmp_path_factory, f"{second}-freed", spec)
+    before = {day: session_entry(key)["kiosk"] for day, key in keys.items()}
+    freed = next(iter(keys.values()))
+    shutil.rmtree((ingest.Ingestion & freed).fetch1("session_dir"))
+
+    assert gather_all(list(keys.values()))
+    assert {day: session_entry(key)["kiosk"] for day, key in keys.items()} == before
+    assert spec.session_id in {kiosk["session_id"] for kiosk in before.values()}

@@ -410,6 +410,7 @@ def record_kiosk_copy(
         {
             **key,
             "kiosk_dir": kiosk_dir,
+            "kiosk_session": manifest.session_id,
             "animal_folder": manifest.animal_folder,
             "lab_day": lab_day,
             "copied_at": at,

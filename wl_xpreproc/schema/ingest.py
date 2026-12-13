@@ -99,6 +99,7 @@ class KioskCopy(dj.Manual):
     -> pipeline.Session
     ---
     kiosk_dir     : varchar(255)  # the kiosk session folder it was copied from, its full path
+    kiosk_session : varchar(64)   # the kiosk session's id as wl-xcon's manifest names it (not taken from kiosk_dir's name)
     animal_folder : varchar(64)   # the animal's folder in it, as wl-xcon named it
     lab_day       : date          # the lab day (Brussels) this session holds
     copied_at     : datetime(6)   # when the scan that landed it ran

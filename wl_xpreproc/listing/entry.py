@@ -323,8 +323,9 @@ def _rig_session(facts: SessionFacts) -> dict:
     `2026-10-18-training-records-and-backup-clock-design.md` section 0,
     decision 7)."""
     row = facts.rig_session or {}
-    # A staff member's name is never published: a kiosk day lists who accepted a warning by kind alone, whatever
-    # the table holds (the kiosk intake's global constraint; the ListedActor fields are required, so null).
+    # A staff member's name is never published. The store is already name-free on a kiosk day (the rig-record
+    # readers pass its rows through `_no_names`); this override is defence in depth, so the listing stays so
+    # whatever a table holds. `ListedActor`'s fields are required, so null.
     kiosk = facts.kiosk is not None
     recorded = any(row.get(column) is not None for column in _CALIBRATION_COLUMNS)
     return {
@@ -481,12 +482,10 @@ def gather_all(keys: list[dict]) -> dict[tuple[str, datetime.datetime], SessionF
 
 
 def _kiosk_days(ingest, keys: list[dict]) -> dict[tuple[str, datetime.datetime], dict]:
-    """Each kiosk animal-day among `keys` by session: its kiosk session's id (from the day file the scan wrote in
-    the landed folder), its lab day, and `others`, the animals with an `ingest.KioskCopy` row from the same
+    """Each kiosk animal-day among `keys` by session: its kiosk session's id and lab day (from the row alone, never the landed folder, which Task 10 frees once
+    archived), and `others`, the animals with an `ingest.KioskCopy` row from the same
     `kiosk_dir`, this one excluded, sorted, each once (whatever their lab day). A session with no `KioskCopy`
     row is a rig's, and has none."""
-    from wl_xpreproc.contracts.kiosk import read_kiosk_day
-
     mine = (ingest.KioskCopy & keys).to_dicts()
     if not mine:
         return {}
@@ -494,14 +493,11 @@ def _kiosk_days(ingest, keys: list[dict]) -> dict[tuple[str, datetime.datetime],
     animals = collections.defaultdict(set)
     for row in (ingest.KioskCopy & [{"kiosk_dir": folder} for folder in folders]).proj("kiosk_dir").to_dicts():
         animals[row["kiosk_dir"]].add(row["subject"])
-    landed = {_session(row): row["session_dir"]
-              for row in (ingest.Ingestion & keys).proj("session_dir").to_dicts()}
     found = {}
     for row in mine:
         session = _session(row)
-        day = read_kiosk_day(Path(landed[session]))
         found[session] = {
-            "session_id": day.session_id, "lab_day": row["lab_day"].isoformat(),
+            "session_id": row["kiosk_session"], "lab_day": row["lab_day"].isoformat(),
             "others": sorted(animals[row["kiosk_dir"]] - {row["subject"]})}
     return found
 

@@ -24,6 +24,18 @@
       "default": null,
       "title": "Acquisition Build Id"
     },
+    "animal_folder": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Animal Folder"
+    },
     "expected_systems": {
       "items": {
         "type": "string"
