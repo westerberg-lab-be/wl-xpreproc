@@ -1,0 +1,198 @@
+# Taking in a kiosk session, one pipeline session per animal per lab day (design, 2026-12-13)
+
+- **Status:** draft, for the requester's approval. Three facts are still owed by wl-xcon (§10); the design says where
+  each lands.
+- **Answers:** wl-xcon's XC-678, "the smallest change that would take in a kiosk session", the last section of its
+  `docs/pending-wl-preproc-amendments.md` on its branch `session-manifest` (`998e5378`), read 2026-12-13.
+- **Rests on:** wl-xcon's kiosk design, `docs/superpowers/specs/2026-12-06-kiosk-several-animals-design.md` on its
+  branch `kiosk-design` (`1615f976`), approved by the PI 2026-12-06; the section "What a kiosk's record adds, beside a
+  rig's" of the same amendments file; and wl-xcon's kiosk code at `1615f976` (`wl_xcon/kiosk.py`, `codes.py`).
+
+## 1. Why
+
+The lab is building a touch-screen kiosk on a group cage (its hardware is wl-touchtrain's). The PI chose one kiosk
+session in which several animals work, each with its own task, welfare account and record (wl-xcon's kiosk design,
+§2). The records are split per animal; there is one sync-box session number for the kiosk. As wl-xcon built it,
+wl.works files one notebook session per (kiosk session, animal, lab day), from wl-xcon's listing (its §5.8).
+
+Today this pipeline takes in only a session that is one animal from open to close, so wl-xcon writes no manifest for a
+kiosk session, and its open form says the pipeline cannot take it in. No animal works at a kiosk until wl-xcon's
+redesign is built (the PI's D18), so this is wanted before the first real kiosk session, not now for data.
+
+## 2. What a kiosk session holds
+
+From wl-xcon's kiosk design, its amendments section and its code:
+
+- **One sync-box session** (`<sid>/syncbox/`), from the kiosk's reduced sync module: one stream of event codes for all
+  animals. **Codes carry no subject.**
+- **No neural recording, no eye tracker, no continuous video** (the kiosk design's non-goals; camera frames are kept
+  only for unknown faces, bounded in count and bytes, under `kiosk/faces/`). No eye-calibration code is ever strobed.
+- **Per animal, `<sid>/<animal>/xcon/`**: that animal's lane record in a rig's shapes (trials, trial starts, runs,
+  config), with these additions: `trial_in_animal`, `identity_source`, `asserted_by` and `lab_day` on each trial line;
+  rig outcomes `left` and `animal_changed`, **both strobed as `TRIAL_ABORT`** (`wl_xcon/codes.py`); `gap` rows in
+  `trials.jsonl`; `at`, `at_local` and `lab_day` on trial starts; `doses.jsonl`.
+- **Shared, `<sid>/kiosk/`**: `session.jsonl` (the session log, including the `numbered` rows that map each animal's
+  own run and block numbers to the session-wide numbers on the wire, and `lane_row` rows carrying rows an animal's own
+  file refused), `words.jsonl` and `clock.jsonl`, `dose_intents.jsonl`, `faces/`, and, on a kiosk with the USB bridge,
+  `bridge.jsonl` and `scale-YYYY-MM-DD.jsonl`.
+- **Trial numbers are unique across the kiosk session**, one counter, equal to the stream's `TRIAL_NUMBER`. **Run and
+  block numbers on the wire are session-wide**, with one of each skipped at each restart of `wlx taskd`.
+- **Every animal's run is open on the wire at once**: a lane's run starts when the lane opens and is parked between its
+  turns (`kiosk.py`'s module note). `RUN_END` and `BLOCK_END` carry no number.
+
+## 3. Goals, non-goals, anti-goals
+
+**Goals**
+- A kiosk session is taken in as one pipeline session **per animal per lab day** that animal worked (the requester,
+  2026-12-13, matching wl.works' notebook one to one). Each is keyed `(subject, session_datetime)` like every
+  session, and published as that animal's own file for that day.
+- Each such session holds that animal's trials, runs and blocks of that day, and no other animal's or day's.
+- Each is a self-contained folder, so every stage after landing (verify, events, archive, free, rehydrate, build,
+  listing) works on it as on a rig's session, unchanged where this design does not name a change.
+- Its listing entry names the kiosk session and lab day it came from, so wl.works can match its notebook session.
+
+**Non-goals**
+- Water: earned, received and attributed doses are wl.works' to account (wl-xcon files them; the PI chose track
+  only). `doses.jsonl` is carried in the copy and not read here.
+- Face identity: carried as recorded (`identity_source`), never judged here.
+- Eye, saccades, neural units: a kiosk has none.
+- An animal that drank with no lane: wl-xcon writes it no manifest, so it is no session here.
+
+**Anti-goals.** Any of these makes the design a failure even if it runs:
+- one animal's trial, run, block or event code in another animal's session or published file;
+- freeing, archiving or rehydrating one animal's session touching another's data, or the kiosk folder freed while any
+  animal in it has not landed;
+- a shared file changed between the kiosk folder and a copy without the copy refusing to land;
+- a staff member's name (`asserted_by`, `by`) reaching a published file;
+- a trial silently left out (today `TRIAL_ID_MAX = 32767` drops larger trial ids without a word).
+
+## 4. Approaches
+
+- **A. Self-contained copies (chosen by the requester, 2026-12-13).** At landing, each animal-day session is built as a
+  complete folder of its own: the animal's `xcon/`, a manifest, and copies of the kiosk's shared folders. Every later
+  stage sees an ordinary one-animal session. Costs: the shared files are copied once per animal-day (they are small:
+  a sync-box log, the kiosk's logs, the scale's samples, a bounded set of camera frames), and landing writes folders
+  instead of only reading them.
+- **B. Shared folders in place.** Each animal's session points at the one kiosk folder. Nothing is copied, but every
+  stage that takes one session to be one folder learns about shared parts, and archiving and freeing need a rule for
+  when a shared part may go. A mistake there deletes data another animal still needs. Not chosen.
+- **C. One pipeline session per kiosk session.** Rejected: it breaks one record per animal, the one-subject file this
+  pipeline publishes, and wl.works' notebook sessions per animal.
+
+## 5. The contract with wl-xcon (XC-678, items 1, 2 and 4 accepted; item 3 not taken)
+
+1. `SessionManifest` gains `animal_folder: str | None = None`: one folder name, no slash. Its default leaves every
+   manifest as it is. wl-xcon writes one manifest per animal, at `<sid>/<animal>/session_manifest.yaml`, with the
+   kiosk's one `session_id`, that animal as `subject`, and `animal_folder` naming its folder.
+2. The scan looks one folder deeper in a session folder that has a `kiosk/` and no manifest of its own. There
+   `session_id` must equal the parent folder's name (else quarantined as `session_id_mismatch`, as today) and
+   `animal_folder` the folder's own (else `manifest_invalid`).
+3. **Not taken:** `SessionLayout` does not learn `animal_folder`. The copy (§6.3) puts the animal's `xcon/` where a
+   rig's is, so `SessionLayout` stays as it is. Told to wl-xcon 2026-12-13, since its `tests/test_handoff.py` runs our
+   `scan_once`.
+4. With `expects_rig_record`, an animal's session waits for its own `xcon/DONE` **and** one `kiosk/DONE`
+   (`system: kiosk`, listing every file under `kiosk/` with its size and BLAKE3), as well as every listed system's
+   marker. `expected_systems` lists `syncbox` when the reduced sync module runs, as on a rig.
+
+## 6. What happens
+
+1. **Found.** The scan finds each `<sid>/<animal>/session_manifest.yaml` under a kiosk folder (§5.2). The kiosk
+   folder itself is never a candidate.
+2. **Complete and verified, in place.** An animal is complete when its `xcon/DONE`, `kiosk/DONE` and each listed
+   system's marker are there. Its files and the shared ones are verified against those markers where they lie, before
+   anything is copied. A file in the kiosk folder that no marker lists is named in the report and blocks freeing
+   (§6.11), never copied silently.
+3. **Split by lab day, then copied.** The animal's lab days are the `lab_day` values on its trial lines. For each, a
+   session folder is built at `<root>/kiosk-animals/<animal>/<lab_day>/<sid>/` (my call: a root per animal-day, so
+   the folder is named by its `session_id` and `SessionLayout(root, session_id)` holds unchanged; the scan of `<root>`
+   does not enter `kiosk-animals/`, whose name no session id can take). It holds:
+   - a day manifest, written by this pipeline from wl-xcon's: the same fields, but `started_at` is the day's start
+     within the session (the session's own `started_at` on its first day, Brussels midnight on each later one), so
+     each day has its own key; wl-xcon's manifest is kept beside it, byte for byte;
+   - the animal's whole `xcon/` (its `DONE` included), and `kiosk/` and every listed system's folder, copied whole with
+     their markers.
+   The copy is written beside its final place and moved there only once each copied file's BLAKE3 matches its
+   marker's, so a half-built copy is never a session.
+4. **Landed.** Each copy is landed as any session (`Ingestion.session_dir` its path). A new row records where it came
+   from (`ingest.KioskCopy`, my call: `subject`, `session_datetime`, `kiosk_dir`, `animal_folder`, `lab_day`,
+   `copied_at`).
+5. **This animal's day from the shared stream.** The stream is cut down to this animal's day **before** assembly, so
+   `Event`, the assembled trials, runs and blocks, and the published events table hold nothing of another animal's or
+   day's. A trial's codes are kept when its `TRIAL_NUMBER` is on one of this animal's trial lines of that day. Runs and
+   blocks are this animal's own, through `kiosk/session.jsonl`'s `numbered` rows (wire to own). **How the
+   numberless `RUN_END` and `BLOCK_END`, and the restart holes, are attributed waits on wl-xcon's answer (§10, items 1
+   and 3)**; until then the design's rule is that an end or start this pipeline cannot attribute is dropped and
+   counted in the session's notes, never given to an animal.
+6. **Its trial lines.** `rigtrials` reads a `gap` row as a break, never a trial or a problem; keeps `left` and
+   `animal_changed` as rig outcomes; carries `trial_in_animal`, `identity_source` and `lab_day`; and reads
+   `asserted_by` only to say a staff member asserted the identity, never who. A trial ended `animal_changed` is in no
+   condition's count: since its code is `TRIAL_ABORT`, the condition counts read the rig outcome for it. A row an
+   animal's own file refused is read back from `kiosk/session.jsonl`'s `lane_row` rows by wl-xcon's rule
+   (`record.whole_lines`), checked against its code at build.
+7. **Trial ids.** `trial_id` stays the wire's `TRIAL_NUMBER`, so the record and the codes join as on a rig;
+   `trial_in_animal` is published beside it. A trial number above `TRIAL_ID_MAX` (32767) makes the session refuse to
+   build with that reason, never drop the trial (my call; a kiosk session that long is told to wl-xcon as a limit).
+8. **Its clock.** With the sync box, as any session. Without it, lab time reads `kiosk/words.jsonl` and
+   `kiosk/clock.jsonl` where a kiosk folder is present, instead of `xcon/`'s.
+9. **Published.** One file per animal per day. Its trials gain `trial_in_animal`, `identity_source` and `lab_day`;
+   `rig_outcome`'s description names `left` and `animal_changed` (the coded `outcome` column stays as it is and reads
+   `abort` for both); the file names its kiosk session and lab day. These change what the builder writes, so they are
+   the next layout number when this is built (my call: after the eye maps' layout 2 if that has merged, else 2), with
+   its own declaration, reader branch and frozen case.
+10. **Listed.** The animal-day's listing entry gains `kiosk`: the kiosk session's `session_id`, the `lab_day`, and the
+    other animals' subjects in that session (my call; told to wl.works before the build).
+11. **The kiosk folder afterward.** It is freed only when **every animal folder under it that has a manifest** has
+    every lab day landed, archived and verified, and no file in it is outside a marker. An animal that never lands
+    (quarantined, say) keeps the whole kiosk folder, and the report names it as what the folder waits on. Its freeing
+    is recorded in a new table keyed by the kiosk folder (`archive.KioskReclamation`, my call), since
+    `ScratchReclamation` is keyed by a pipeline session and a kiosk folder has none; the freeing itself goes through
+    the same checks as `archive/scratch.py`.
+
+## 7. Constraints
+
+- The repository is public: no person's name from `asserted_by` or `by` in any committed file or published file;
+  fixtures are read through before they are committed.
+- Element-animal's `subject` is `varchar(8)`; a kiosk animal's ID longer than that is refused with a reason, as today.
+- A change to what the builder writes is a new layout; files already published keep theirs.
+- Nothing here may change how a rig's session is found, landed or built: every existing test passes unchanged.
+
+## 8. How it is proved
+
+- A synthetic kiosk session: two animals interleaved over two lab days, a third that only drank, a restart (holes in
+  the wire's run and block numbers), a `gap` row, a trial ended `animal_changed`, a lane stopped by staff, and a row
+  carried by `lane_row`. Each animal lands as one session per day with exactly its own trials, runs and blocks of that
+  day, and its published events table holds no other animal's code; the drinker lands nothing.
+- A changed byte in a shared file after its marker: no copy lands.
+- A file in `kiosk/` that no marker lists: named in the report, and the kiosk folder is not freed.
+- Freeing one animal-day leaves the others and the kiosk folder intact; the kiosk folder goes only after every
+  animal-day is archived, and never while an animal is quarantined.
+- A real wl-xcon kiosk folder (simulated hardware), asked of wl-xcon, end to end, as its demos are.
+
+## 9. Left to the builder
+
+- Where in `ingest/watcher.py` the deeper look, the day split and the copy sit, and how `scan_once` reports a kiosk
+  folder (one outcome per animal-day).
+- How a copy is moved into place atomically on the scratch filesystem.
+- How the events stage receives the animal's trial numbers of the day and the `numbered` map.
+- Where in the copy wl-xcon's own manifest is kept beside the day manifest.
+
+## 10. Owed by wl-xcon before this is planned (asked 2026-12-13)
+
+1. **Ends on the shared wire.** What a lane stopped by staff, or an End, puts on the wire, in what order, and whether
+   wl-xcon would strobe the wire number after `RUN_END` and `BLOCK_END` on a kiosk. wl-xcon notes the event codec is
+   frozen, so a number after an end may be a protocol change, the PI's to decide on both sides. Lands in §6.5.
+2. **`DONE` and mended records.** Whether an animal's `xcon/DONE` is written while its files are behind, and whether a
+   later session's mend rewrites it. Lands in §6.2: if `DONE` can change after it is written, landing waits for the
+   mend or the mended files land as a new version.
+3. **Restart holes.** Whether a skipped run or block number can appear on the wire as a real start around an animal's
+   own trial, and what tells whose it is. Lands in §6.5.
+
+## 11. Calls I made (for the requester to check)
+
+- The copy's place, `<root>/kiosk-animals/<animal>/<lab_day>/<sid>/`, and the day manifest's `started_at`.
+- `ingest.KioskCopy` and `archive.KioskReclamation`, new tables.
+- The stream cut down before assembly, and unattributable ends dropped and counted, not guessed.
+- `trial_id` stays the wire number; a session past 32767 refuses to build, with its reason.
+- The kiosk folder is kept while any animal with a manifest has not landed, and while any file is outside a marker.
+- The layout number is the next free one at build.
+- The listing's `kiosk` field: session, lab day, and the other animals in it.
