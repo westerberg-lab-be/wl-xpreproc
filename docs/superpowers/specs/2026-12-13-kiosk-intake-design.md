@@ -241,6 +241,21 @@ change below is marked as the requester's decision or a controller ruling, as th
    - **What freeing checks:** a leftover file is accepted only by its row and its bytes now. `free_kiosk` proves
      the archive on the share before deleting.
    - **What still blocks:** a file no marker lists, archived or not.
+   - **Who is a drinker** (a controller ruling, the re-review's N1). A folder is archived apart only when it is a
+     drinker by wl-xcon's own record:
+     - the session log's `opened` row names it on its `roster`;
+     - no `lane_opened` row names it;
+     - it holds no manifest, and nothing but `xcon/doses.jsonl` (and a marker beside it).
+
+     wl-xcon writes both rows (3cbac978). Any other folder with an `xcon/` and no manifest is an animal whose days
+     cannot land. It keeps the kiosk folder, named, and nothing of it is archived apart.
+   - **A path owned by another record** (a controller ruling, the re-review's N2). `_kiosk/` shares the share with
+     `<subject>/`.
+     - Neither writer deletes what is at its path when another record owns that path: `archive_session` refuses
+       when another session's `ArchiveArtifact` row does, and `archive_leftovers` refuses when any
+       `ArchiveArtifact` row or another kiosk folder's leftovers row does. Each refuses before writing anything.
+     - A subject whose name begins with `_` is quarantined at landing as `subject_unrepresentable`, saying such
+       names are the share's own.
 3. **Edge gaps allowed** (the requester's decision, "Allow edge gaps"; amends §6.5). The sync box may miss words
    wl-xcon logged in three places: before its first decoded word, after its last, and inside a downtime the bridged
    session records (an unfilled downtime or a gap, `SyncBoxSession.losses`). Such words have no place.
@@ -251,6 +266,11 @@ change below is marked as the requester's decision or a controller ruling, as th
    error goes with the trial it falls in, and only that trial's animal-day keeps it.
    - **Outside every trial,** or in a trial whose number was lost, a decode error is kept by no day. It is counted
      as the kiosk session's, the same number on each of its days (`KioskCut.stray_decode_errors`).
+   - **Inside a numbered trial that no day keeps,** a decode error is dropped with that trial and counted nowhere
+     as a decode error. This departs from the decision's "outside any kept trial ... counted at the kiosk
+     session": one day copy holds only its own animal's trial lines, so it cannot know that no other day keeps
+     the trial. The trial itself is counted: as another animal's or day's (`other_trials`), or, when it is the
+     animal's own trial with a start row and no trial line (a kill cutting it), as `own_unlined`.
    - **Timing provenance** counts a kiosk day's decode errors over the day's cut stream, so one lost word no longer
      puts every animal-day at tier D.
 5. **The tier-C cross-check** (a controller ruling, Task 8). A kiosk has no task file and no second recorder. On a
@@ -269,6 +289,6 @@ change below is marked as the requester's decision or a controller ruling, as th
 7. **A quarantine read as history** (a controller ruling). A quarantine row on a kiosk animal is never deleted. It
    keeps the kiosk folder only while it is the animal's latest outcome: every lab day landed, the last of them after
    it, supersedes it.
-8. **Freeing by hand** (a controller ruling, the review's minor). `wlxpp reclaim-kiosk --kiosk <folder>` frees one
+8. **Freeing by hand** (the final review's minor, fixed before merge). `wlxpp reclaim-kiosk --kiosk <folder>` frees one
    kiosk folder with `wlxpp reclaim`'s guardrail: a dry run unless `--no-dry-run`, `--confirm` repeating the folder,
    and `--nas-root`. The daemon frees one only with `--auto-reclaim`.
