@@ -373,6 +373,52 @@ def land_session(
     return key
 
 
+def record_kiosk_copy(
+    session_dir: str,
+    manifest: SessionManifest,
+    kiosk_dir: str,
+    lab_day: datetime.date,
+    prefix: str = DEFAULT_PREFIX,
+    now: datetime.datetime | None = None,
+) -> bool:
+    """Write `ingest.KioskCopy` for the copy of one animal's lab day at
+    `session_dir`, keyed as `land_session` keyed it: `manifest` is the copy's
+    own day manifest, whose `started_at` is the day's start (design spec
+    `2026-12-13-kiosk-intake-design.md` section 6.3). Returns whether the
+    copy's row is there afterwards.
+
+    Written only when the session under that key was landed **from
+    `session_dir`** (its `Ingestion.session_dir`), and never over a row
+    already there (`skip_duplicates`, as `land_session`'s inserts). So a scan
+    that finds the copy ALREADY landed writes nothing new, yet a row a crash
+    left unwritten, between the landing and this insert, is written by the
+    next scan rather than missed for good, which would keep the kiosk folder
+    forever (section 6.11). A key some other folder landed under is never
+    claimed for a kiosk.
+
+    `copied_at` keeps its microseconds (`datetime(6)`), unlike `_now`'s
+    second-resolution columns."""
+    ingest.activate(prefix=prefix)
+    key = manifest_session_key(manifest)
+    landed_from = (ingest.Ingestion & key).to_arrays("session_dir").tolist()
+    if landed_from != [session_dir]:
+        return False
+    at = now or datetime.datetime.now(datetime.UTC)
+    if at.tzinfo is not None and at.utcoffset() is not None:
+        at = at.astimezone(datetime.UTC).replace(tzinfo=None)
+    ingest.KioskCopy.insert1(
+        {
+            **key,
+            "kiosk_dir": kiosk_dir,
+            "kiosk_session": manifest.session_id,
+            "animal_folder": manifest.animal_folder,
+            "lab_day": lab_day,
+            "copied_at": at,
+        },
+        skip_duplicates=True,
+    )
+    return True
+
 def _clamp_key(value: str, max_len: int) -> str:
     """Shorten `value` to AT MOST `max_len` characters -- unconditionally,
     for any `max_len` -- folding a digest of the FULL, untruncated value

@@ -47,6 +47,7 @@ import zarr
 from wl_xpreproc.archive.layout import SAMPLE_DTYPE
 from wl_xpreproc.archive.store import ARRAY_GROUP, VERBATIM_GROUP
 from wl_xpreproc.contracts.done import DoneMarker
+from wl_xpreproc.contracts.kiosk import KIOSK_DIRNAME
 from wl_xpreproc.contracts.paths import DONE_MARKER_FILENAME, SYSTEMS, XCON_DIRNAME
 
 
@@ -65,6 +66,13 @@ def _expected_digests(session_dir: Path, exclude: frozenset[str] = frozenset()) 
     person landed the session without (`ingest.LandedWithout`), whose markers
     never finished and may not parse (part 3a's final review, C1 and I2).
 
+    A kiosk animal-day's copy also holds the kiosk's shared `kiosk/` with its
+    own marker, copied whole (design spec `2026-12-13-kiosk-intake-design.md`
+    section 6.3), and it is read as a system's is: so its files are verified
+    when the copy is archived, and the kiosk folder is freed against what the
+    archive recorded of them (`archive/kiosk.py`). A rig session has no
+    `kiosk/`, and is read as before.
+
     The marker is named `DONE` and is YAML, not JSON -- see
     `contracts/paths.py::DONE_MARKER_FILENAME` and `contracts/done.py`. Parsed
     through `DoneMarker.from_yaml` rather than `yaml.safe_load` directly,
@@ -73,7 +81,7 @@ def _expected_digests(session_dir: Path, exclude: frozenset[str] = frozenset()) 
     `ingest/verify.py` does.
     """
     digests: dict[str, str] = {}
-    for name in (*SYSTEMS, XCON_DIRNAME):
+    for name in (*SYSTEMS, XCON_DIRNAME, KIOSK_DIRNAME):
         marker = session_dir / name / DONE_MARKER_FILENAME
         if name in exclude or not marker.is_file():
             continue

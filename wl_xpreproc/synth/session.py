@@ -10,7 +10,7 @@ import numpy as np
 from wl_sync.session import SessionId
 
 from wl_xpreproc.contracts.done import DONE_SCHEMA_VERSION, DoneMarker, FileEntry, blake3_file
-from wl_xpreproc.contracts.paths import SessionLayout
+from wl_xpreproc.contracts.paths import DONE_MARKER_FILENAME, SessionLayout
 from wl_xpreproc.synth.faults import drop_camera_frames, truncate_file
 from wl_xpreproc.synth.peripherals import (
     camera_frame_count,
@@ -31,14 +31,20 @@ from wl_xpreproc.synth.truth import GroundTruth
 
 
 def _write_done_marker(layout: SessionLayout, system: str, finished_at: datetime.datetime) -> None:
-    """Hash every file this system wrote, and declare them.
+    """Hash every file this system wrote, and declare them."""
+    write_done_marker(layout.system_dir(system), system, finished_at)
+
+
+def write_done_marker(system_dir: Path, system: str, finished_at: datetime.datetime) -> None:
+    """Hash every file under `system_dir`, and declare them in its `DONE`.
+    By folder, so a kiosk's markers (`synth/kiosk.py`), whose folders no
+    `SessionLayout` names, are written the same way.
 
     `rglob` rather than a caller-supplied list: the rhs writer emits a nested
     directory, and a marker that silently omitted those files would make the
     verification step pass while proving nothing.
     """
-    system_dir = layout.system_dir(system)
-    marker_path = layout.done_marker(system)
+    marker_path = system_dir / DONE_MARKER_FILENAME
     entries = [
         FileEntry(
             path=str(candidate.relative_to(system_dir)),

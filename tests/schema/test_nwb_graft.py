@@ -1,6 +1,6 @@
 """A grafted wl-xcon session lands, is processed and builds like any other
 (design spec `2026-12-08-nwb-reader-design.md` section 7): its record read,
-its eye recorded, and the file layout 1's."""
+its eye recorded, and the file its layout's."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ import pytest
 
 from tests.identities import new_animal
 from tests.schema.test_nwb_probes import _canonical, _position_each_probe
+from wl_xpreproc.nwb.layout import LAYOUT
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "xcon"
 
@@ -43,7 +44,7 @@ def test_a_grafted_session_builds_with_its_record_and_its_pupils(daemon_module, 
                    tmp_path_factory.mktemp("graft-nwb"))
 
     assert result.status == "written", (result.reason, result.findings)
-    assert findings(result.path, load(1)) == []
+    assert findings(result.path, load(LAYOUT)) == []
     read = read_session(result.path)
     assert read.stimuli is not None and len(read.stimuli["trial_id"]) > 0
     # The record names no fixation target, so the eye stays uncalibrated
@@ -85,7 +86,7 @@ def test_a_wl_xcon_demo_lands_and_builds_marked_a_demo(daemon_module, prefix, tm
                    tmp_path_factory.mktemp("graft-demo-nwb"))
 
     assert result.status == "written", (result.reason, result.findings)
-    assert findings(result.path, load(1)) == []
+    assert findings(result.path, load(LAYOUT)) == []
     assert read_identity(result.path).demo == {"gaze": "mouse", "noise_deg": 0.02, "stand_in_housings": True}
     read = read_session(result.path)
     # The demo ran 5 trials of the pop-out task.
@@ -126,7 +127,7 @@ def test_a_wl_xcon_demo_with_eye_codes_pairs_its_holds_and_refuses_one_place(dae
     result = build(_canonical(daemon_module, prefix, key, f"{key['subject']}-e1", []),
                    tmp_path_factory.mktemp("graft-eyecodes-nwb"))
     assert result.status == "written", (result.reason, result.findings)
-    assert findings(result.path, load(1)) == []
+    assert findings(result.path, load(LAYOUT)) == []
     assert read_identity(result.path).demo is not None
     read = read_session(result.path)
     assert len(read.trials["trial_id"]) == 8

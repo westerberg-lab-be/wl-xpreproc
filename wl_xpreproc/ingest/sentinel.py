@@ -14,6 +14,7 @@ from __future__ import annotations
 import datetime
 from collections.abc import Collection
 from enum import StrEnum
+from pathlib import Path
 
 from wl_xpreproc.contracts.done import DoneMarker
 from wl_xpreproc.contracts.manifest import SessionManifest
@@ -35,7 +36,16 @@ class MarkerState(StrEnum):
 
 
 def read_marker(layout: SessionLayout, system: str) -> tuple[MarkerState, DoneMarker | None]:
-    """Read one system's DONE marker.
+    """Read one system's DONE marker (`read_marker_at`)."""
+    # The rig's record (`xcon`) has a marker of the same shape (amendment 35).
+    path = layout.rig_done_marker if system == RIG_RECORD else layout.done_marker(system)
+    return read_marker_at(path)
+
+
+def read_marker_at(path: Path) -> tuple[MarkerState, DoneMarker | None]:
+    """Read the DONE marker at `path`. By path, so a kiosk's markers
+    (`ingest/kiosk.py`), which no `SessionLayout` names, are read with the
+    same guards as a session's.
 
     ABSENT and INVALID are deliberately distinct: the first means the transfer
     has not finished, the second means it finished and wrote something wrong.
@@ -51,8 +61,6 @@ def read_marker(layout: SessionLayout, system: str) -> tuple[MarkerState, DoneMa
     actually-missing marker produces -- a transfer this function could not
     even check on has not been observed to finish.
     """
-    # The rig's record (`xcon`) has a marker of the same shape (amendment 35).
-    path = layout.rig_done_marker if system == RIG_RECORD else layout.done_marker(system)
     try:
         marker_exists = path.exists()
     except OSError:

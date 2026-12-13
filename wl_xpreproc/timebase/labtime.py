@@ -31,6 +31,7 @@ from pathlib import Path
 
 import numpy as np
 
+from wl_xpreproc.contracts.kiosk import KIOSK_DIRNAME, read_kiosk_day
 from wl_xpreproc.contracts.paths import XCON_DIRNAME
 
 WORDS_NAME = "words.jsonl"
@@ -132,10 +133,19 @@ def _clock_row(row: object) -> ClockRow | None:
         opened=float(row["opened"]) if _number(row.get("opened")) else None)
 
 
+def record_dir(session_dir: Path) -> Path:
+    """Where the session's words and clock pairs are: `kiosk/` on a kiosk day
+    (a session with `kiosk-day.json`), whose card and process every animal of
+    the kiosk session shared (design spec `2026-12-13-kiosk-intake-design.md`
+    section 6.8); `xcon/` otherwise."""
+    folder = KIOSK_DIRNAME if read_kiosk_day(session_dir) is not None else XCON_DIRNAME
+    return Path(session_dir) / folder
+
+
 def read_clock_rows(session_dir: Path) -> tuple[list[ClockRow], list[str]] | None:
-    """`xcon/clock.jsonl`'s rows, and a problem per line that is not one (a
-    torn line among them), or None without the file."""
-    path = Path(session_dir) / XCON_DIRNAME / CLOCK_NAME
+    """`clock.jsonl`'s rows (`record_dir`'s), and a problem per line that is
+    not one (a torn line among them), or None without the file."""
+    path = record_dir(session_dir) / CLOCK_NAME
     if not path.is_file():
         return None
     rows, problems = [], []
@@ -168,9 +178,10 @@ def fit_process(process: int, rows: list[ClockRow]) -> ProcessMap | None:
 
 def read_lab_timeline(session_dir: Path) -> LabTimeline | None:
     """The session's words on session time, or None where either file, or
-    process 0's `open` row, is missing: lab time has nothing to keep."""
-    xcon = Path(session_dir) / XCON_DIRNAME
-    if not (xcon / WORDS_NAME).is_file():
+    process 0's `open` row, is missing: lab time has nothing to keep. The
+    files are `record_dir`'s: `kiosk/`'s on a kiosk day, `xcon/`'s otherwise."""
+    folder = record_dir(session_dir)
+    if not (folder / WORDS_NAME).is_file():
         return None
     read = read_clock_rows(session_dir)
     if read is None:
@@ -186,7 +197,7 @@ def read_lab_timeline(session_dir: Path) -> LabTimeline | None:
     by_process: dict[int, list[list[tuple[float, int]]]] = {}
     last_n: dict[int, int] = {}
     losses = []
-    for number, row in _lines(xcon / WORDS_NAME):
+    for number, row in _lines(folder / WORDS_NAME):
         if isinstance(row, dict) and _whole(row.get("process")) and _whole(row.get("lost")):
             process = row["process"]
             losses.append(f"process {process} lost {row['lost']} word(s) after word {row.get('after_n')}")

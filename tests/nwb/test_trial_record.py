@@ -140,3 +140,44 @@ def test_only_the_rigs_outcome_is_new_on_an_older_record():
     columns, _ = record_columns(_trials(1, 2), {1: _rig(1, 0)}, {})
     assert columns == {"rig_outcome": ["correct", ""]}
     assert record_columns(_trials(1), {}, {}) == ({}, [])
+
+
+def test_a_kiosk_line_gives_its_three_columns_and_a_rig_line_none():
+    """A kiosk lane's line carries `trial_in_animal`, `identity_source` and
+    `lab_day` (design spec `2026-12-13-kiosk-intake-design.md` section 6.9):
+    -1 for a trial ended `animal_changed`, which is no trial of the animal's,
+    and for a trial with no line. A rig's line carries none of them, so its
+    file has none of the columns."""
+    import datetime
+
+    from wl_xpreproc.nwb.trial_record import record_columns
+
+    day = datetime.date(2024, 3, 10)
+    matched = {5: _rig(5, 0, trial_in_animal=3, identity_source="staff_asserted", lab_day=day),
+               6: _rig(6, 1, trial_in_animal=None, identity_source="camera", lab_day=day)}
+    columns, notes = record_columns(_trials(5, 6, 7), matched, {})
+    assert (columns["trial_in_animal"], columns["identity_source"], columns["lab_day"]) == (
+        [3, -1, -1], ["staff_asserted", "camera", ""], ["2024-03-10", "2024-03-10", ""])
+    assert notes == []
+    columns, _notes = record_columns(_trials(1), {1: _rig(1, 0, fluid_ml=0.1)}, {})
+    assert not {"trial_in_animal", "identity_source", "lab_day"} & set(columns)
+
+
+def test_the_rig_outcome_names_the_kiosks_two():
+    from wl_xpreproc.nwb.trial_record import COLUMNS
+
+    assert "left" in COLUMNS["rig_outcome"] and "animal_changed" in COLUMNS["rig_outcome"]
+
+
+def test_a_trial_ended_animal_changed_is_minus_one_whatever_its_line_says():
+    """The column promises -1 for a trial ended `animal_changed`, no trial of
+    the animal's; wl-xcon writes null there, but a line that counted it
+    anyway is still -1 (the Task 8 review's Minor 3)."""
+    import dataclasses
+    import datetime
+
+    from wl_xpreproc.nwb.trial_record import record_columns
+
+    line = _rig(6, 1, trial_in_animal=4, identity_source="camera", lab_day=datetime.date(2024, 3, 10))
+    columns, _notes = record_columns(_trials(6), {6: dataclasses.replace(line, outcome="animal_changed")}, {})
+    assert columns["trial_in_animal"] == [-1]

@@ -308,6 +308,100 @@
       "title": "ListedFlag",
       "type": "object"
     },
+    "ListedKiosk": {
+      "additionalProperties": false,
+      "description": "A kiosk animal's lab day names the kiosk session it is a day of (design\nspec `2026-12-13-kiosk-intake-design.md`): `session_id` as wl-xcon named the\nkiosk session, `lab_day` (`YYYY-MM-DD`, Brussels) the day this session\nholds, and `others`, the other animals landed from the same kiosk session,\nsorted, each once, by the id this host stores them under. No staff\nmember's name is in it.\n\n`counts` and `behind` are the design's \"counted in the session's notes\"\n(sections 5.7 and 6.5; the final review's I3): what the cut left out\n(`ListedKioskCounts`), and the files of the animal's record the kiosk's\nEnd declared left short, final, sorted, empty when it is whole. Both\nnull until the day's events are built.",
+      "properties": {
+        "behind": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Behind"
+        },
+        "counts": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ListedKioskCounts"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "lab_day": {
+          "title": "Lab Day",
+          "type": "string"
+        },
+        "others": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Others",
+          "type": "array"
+        },
+        "session_id": {
+          "title": "Session Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id",
+        "lab_day",
+        "others"
+      ],
+      "title": "ListedKiosk",
+      "type": "object"
+    },
+    "ListedKioskCounts": {
+      "additionalProperties": false,
+      "description": "What cutting the kiosk's shared stream down to one animal's lab day\nleft out, as `events.KioskCut` stores it: `kept` events; `other_trials`,\ntrials of another animal or another lab day; `own_unlined`, the animal's\nown trials of the day with a start and no trial line; `unattributed`,\ncodes given to no animal; and, the kiosk session's and the same on each\nof its days, `stray_decode_errors`, decode errors in no trial, and\n`unrecorded_words`, words the kiosk logged that the sync box never\nrecorded (before its first word, after its last, or while it was down).",
+      "properties": {
+        "kept": {
+          "title": "Kept",
+          "type": "integer"
+        },
+        "other_trials": {
+          "title": "Other Trials",
+          "type": "integer"
+        },
+        "own_unlined": {
+          "title": "Own Unlined",
+          "type": "integer"
+        },
+        "stray_decode_errors": {
+          "title": "Stray Decode Errors",
+          "type": "integer"
+        },
+        "unattributed": {
+          "title": "Unattributed",
+          "type": "integer"
+        },
+        "unrecorded_words": {
+          "title": "Unrecorded Words",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "kept",
+        "other_trials",
+        "own_unlined",
+        "unattributed",
+        "stray_decode_errors",
+        "unrecorded_words"
+      ],
+      "title": "ListedKioskCounts",
+      "type": "object"
+    },
     "ListedMontage": {
       "additionalProperties": false,
       "description": "A span of the session over which every probe holds one position and\none selection (design spec `2026-11-24-montages-design.md` section 4.5).\n`run_numbers` are the runs whose start lies in `[start_s, end_s)`.",
@@ -1121,6 +1215,17 @@
           },
           "title": "Flags",
           "type": "array"
+        },
+        "kiosk": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ListedKiosk"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "montages": {
           "anyOf": [

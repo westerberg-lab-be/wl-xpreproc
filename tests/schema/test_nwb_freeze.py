@@ -1,7 +1,7 @@
-"""The freeze of layout 1's files (design spec
+"""The freeze of the newest layout's files (design spec
 `2026-12-08-nwb-reader-design.md` section 7): skipped unless
 `tools/freeze_nwb_fixtures.py` runs it, with `WLXPP_FREEZE_OUT` naming an
-empty folder. Builds every case (`frozen_cases.py`) and writes, for each,
+empty folder. Builds each case of the layout (`frozen_cases.py`) and writes, for each,
 the `.nwb`, `expected.json`, `inputs.json` and, for a graft, `inputs/xcon/`."""
 
 from __future__ import annotations
@@ -38,13 +38,14 @@ def _commit() -> str:
 
 
 def test_freeze_every_case(daemon_module, prefix, tmp_path_factory):
-    from tests.schema.frozen_cases import CASES, KINDS, XCON_FIXTURES, build_cases
+    from tests.schema.frozen_cases import CASES, KINDS, XCON_FIXTURES, build_cases, cases_of
+    from wl_xpreproc.nwb.layout import LAYOUT
     from wl_xpreproc.nwb.read import read_session
     from wl_xpreproc.nwb.read_layouts.expected import summary
 
     out = Path(OUT)
     assert out.is_dir() and not any(out.iterdir()), f"{out} must be an empty folder: the frozen set is never edited"
-    built = build_cases(daemon_module, prefix, tmp_path_factory, list(CASES),
+    built = build_cases(daemon_module, prefix, tmp_path_factory, cases_of(LAYOUT),
                         lambda case: XCON_FIXTURES / CASES[case]["source"] / "xcon")
     commit = _commit()
     for case, (result, activation) in built.items():
@@ -56,7 +57,7 @@ def test_freeze_every_case(daemon_module, prefix, tmp_path_factory):
         session = read_session(nwb)
         (folder / "expected.json").write_text(json.dumps(summary(session), indent=1, sort_keys=True) + "\n")
         spec = CASES[case]
-        inputs = {"case": case, "layout": 1, "spec": spec, "about": KINDS[spec["kind"]],
+        inputs = {"case": case, "layout": LAYOUT, "spec": spec, "about": KINDS[spec["kind"]],
                   "subject": session.identity.subject,
                   "session_datetime": session.identity.session_datetime.isoformat(),
                   "montage_id": session.identity.montage_id, "activation_id": session.identity.activation_id,

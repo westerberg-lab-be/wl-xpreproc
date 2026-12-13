@@ -51,9 +51,15 @@ def tables(session) -> dict[str, dict]:
     return dict(sorted(out.items()))
 
 
+#: An identity's fields only a kiosk's file sets: left out of the expectation
+#: where unset, so a file of layout 1, which has neither, is expected as before.
+_KIOSK_ONLY = ("kiosk_session", "lab_day")
+
+
 def _identity(identity) -> dict:
-    return {name: value.isoformat() if isinstance(value, datetime.datetime) else value
-            for name, value in dataclasses.asdict(identity).items()}
+    return {name: value.isoformat() if isinstance(value, (datetime.datetime, datetime.date)) else value
+            for name, value in dataclasses.asdict(identity).items()
+            if not (name in _KIOSK_ONLY and value is None)}
 
 
 def summary(session) -> dict:

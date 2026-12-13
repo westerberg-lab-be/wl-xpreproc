@@ -13,6 +13,7 @@ is ours to choose (nothing reads the record's own)."""
 
 from __future__ import annotations
 
+import dataclasses
 import datetime
 from pathlib import Path
 
@@ -29,7 +30,16 @@ CASES: dict[str, dict] = {
     "demo": {"kind": "demo", "subject": "frzdemo1", "session_id": "2024-02-02_01"},
     "two-montages-m1": {"kind": "montages", "subject": "frzmont1", "session_id": "2024-02-03_01", "montage_id": 1},
     "two-montages-m2": {"kind": "montages", "subject": "frzmont1", "session_id": "2024-02-03_01", "montage_id": 2},
+    "kiosk-day": {"kind": "kiosk", "animals": ["frzkioa", "frzkiob"], "drinker": "frzkioc", "first_day": "2024-02-05",
+                  "animal": "frzkiob", "lab_day": "2024-02-06", "staff_control": True, "layout": 2},
 }
+
+
+def cases_of(layout: int) -> list[str]:
+    """The cases frozen under `layout`: each is frozen once, under the
+    layout that first had something to show by it, and rebuilt by every later
+    writer (`test_nwb_frozen_rebuild.py`)."""
+    return [case for case, spec in CASES.items() if spec.get("layout", 1) == layout]
 
 #: What each kind is, for `inputs.json`.
 KINDS = {
@@ -41,6 +51,11 @@ KINDS = {
     "demo": "a synthetic session the rig marked a demo (rig_record {'demo': true}), canonical over montage 1",
     "montages": "a synthetic session whose SpikeGLX restarts at 4 s inside run 1 with bank 1: two montages, "
                 "canonical over each (tests/schema/test_nwb_probes.py's bank change)",
+    "kiosk": "one animal's lab day of a synthetic group-cage kiosk session (wl_xpreproc/synth/kiosk.py's "
+             "KIOSK_SPEC for these animals, by kiosk_spec here): a trial staff asserted, one ended animal_changed "
+             "and a control staff made on the lane. Landed by the scan as written, with no task file: its sync "
+             "box is its one full-code record, cross-checked against the animal's trial lines for the day (tier "
+             "C); built canonical over montage 0",
 }
 
 
@@ -82,6 +97,130 @@ def _eye(daemon_module, prefix, tmp_path_factory, case, spec):
     activation = accept(_request(key, f"frozen-{case}", _montage(runs), runs), prefix=prefix)
     daemon_module.run_once(prefix=prefix)
     return key, activation
+
+
+#: A control a staff member made on a kiosk lane, in `controls.jsonl`'s shape
+#: (`events/rigrecords.py`), its actor named at the top and inside its own
+#: detail: what `kiosk_day_file(..., staff_control=True)` adds to the
+#: animal's record, so a file can be searched for the name.
+def _staff_control(at: float, run: int) -> dict:
+    from wl_xpreproc.synth.kiosk import STAFF
+
+    return {"kind": "pause", "by": STAFF, "at": at, "at_local": None, "trial_index": 0, "event_code": None,
+            "run": run, "asked": {"by": STAFF, "why": "a staff member paused the lane"}}
+
+
+def kiosk_spec(first: str, second: str, drinker: str, day: datetime.date, restart: bool = True):
+    """`synth/kiosk.py`'s `KIOSK_SPEC` for these animals, its first lab day
+    `day`: two animals over two lab days, a drinker, a restart between the
+    days (unless `restart` is False: then each lane's run is open on both
+    days), a trial ended `left`, and staff stopping the second animal's lane.
+    Its fifth trial is the second animal's, so that animal's second day holds
+    a trial staff asserted (with the restart), one ended `animal_changed` and
+    one counted: the whole of what a kiosk day adds to a file, in one file."""
+    from wl_xpreproc.contracts.kiosk import LAB_ZONE
+    from wl_xpreproc.synth.kiosk import KIOSK_SPEC
+
+    names = {"monkA": first, "monkB": second}
+    days = {"2027-03-14": day.isoformat(), "2027-03-15": (day + datetime.timedelta(days=1)).isoformat()}
+    trials = tuple((second if number == 5 else names[animal], number, days[lab_day], outcome)
+                   for animal, number, lab_day, outcome in KIOSK_SPEC.trials)
+    stopped, after = KIOSK_SPEC.staff_stop
+    return dataclasses.replace(
+        KIOSK_SPEC, session_id=f"{day.isoformat()}_07",
+        started_at=datetime.datetime.combine(day, datetime.time(23, 58), tzinfo=LAB_ZONE),
+        animals=(first, second), drinker=drinker, trials=trials, staff_stop=(names[stopped], after),
+        restart_after_trial=KIOSK_SPEC.restart_after_trial if restart else None)
+
+
+def append_lane_rows(kiosk: Path, animal: str, name: str, rows: list[dict]) -> None:
+    """`rows` appended to `animal`'s `xcon/<name>` in the kiosk folder, and
+    its marker written again over the folder as it now is."""
+    import json
+
+    from wl_xpreproc.contracts.paths import DONE_MARKER_FILENAME, XCON_DIRNAME
+    from wl_xpreproc.ingest.sentinel import read_marker_at
+    from wl_xpreproc.synth.session import write_done_marker
+
+    xcon = kiosk / animal / XCON_DIRNAME
+    with (xcon / name).open("a", encoding="utf-8") as handle:
+        handle.writelines(json.dumps(row) + "\n" for row in rows)
+    _state, marker = read_marker_at(xcon / DONE_MARKER_FILENAME)
+    write_done_marker(xcon, XCON_DIRNAME, marker.transfer_finished_at)
+
+
+def lane_starts(kiosk: Path, animal: str, lab_day: datetime.date) -> list[dict]:
+    """`animal`'s trial starts on `lab_day`, as its lane wrote them: each has
+    the lane's `run` and its wall-clock `at`."""
+    import json
+
+    from wl_xpreproc.contracts.paths import XCON_DIRNAME
+
+    rows = [json.loads(line) for line in (kiosk / animal / XCON_DIRNAME / "trial_starts.jsonl").read_text().splitlines()]
+    return [row for row in rows if row.get("lab_day") == lab_day.isoformat()]
+
+
+def land_kiosk(daemon_module, prefix, tmp_path_factory, key_prefix, spec, alter=None) -> dict:
+    """The synthetic kiosk session `spec`, written, changed by `alter(kiosk
+    folder)` where given, landed by the scan one animal-day at a time, and
+    processed: `{(animal id, lab_day): key}`. Nothing stands in for a second
+    record: a kiosk day's trial count is cross-checked against its animal's
+    trial lines for the day (`schema/timebase.py`), as wl-xcon writes them."""
+    from unittest import mock
+
+    from wl_xpreproc.ingest import watcher
+    from wl_xpreproc.ingest.watcher import Outcome, scan_once
+    from wl_xpreproc.schema import ingest
+    from wl_xpreproc.synth.kiosk import write_kiosk_session
+
+    root = tmp_path_factory.mktemp(key_prefix).resolve()
+    kiosk = write_kiosk_session(root, spec)
+    if alter is not None:
+        alter(kiosk)
+    # The suite's healthy-scratch fixture is a test's, and this runs in a
+    # module's fixture before it: the scan must not read this machine's disk.
+    with mock.patch.object(watcher, "scratch_headroom", lambda path: (4000, True)):
+        scanned = scan_once(root, prefix=prefix)
+    assert scanned.root_error is None and set(scanned.outcomes.values()) == {Outcome.INGESTED}, scanned
+    daemon_module.run_once(prefix=prefix)
+    return {(row["subject"], row["lab_day"]): {"subject": row["subject"], "session_datetime": row["session_datetime"]}
+            for row in (ingest.KioskCopy & {"kiosk_dir": str(kiosk)}).to_dicts()}
+
+
+def kiosk_canonical(daemon_module, prefix, key, idempotency_key):
+    """A canonical over montage 0 of a landed kiosk day's measured runs, then
+    a pass: its activation."""
+    from tests.schema.test_nwb_build import _montage, _request
+    from wl_xpreproc.responder.jobs import accept
+    from wl_xpreproc.schema import core
+
+    runs = [{"run_number": row["run_number"], "start_s": row["run_start_time"], "end_s": row["run_stop_time"],
+             "works_run_id": f"wr-{row['run_number']}"}
+            for row in (core.Run & key).to_dicts(order_by="run_number")]
+    activation = accept(_request(key, idempotency_key, _montage(runs), runs), prefix=prefix)
+    daemon_module.run_once(prefix=prefix)
+    return activation
+
+
+def kiosk_day_file(daemon_module, prefix, tmp_path_factory, key_prefix, spec, animal, lab_day,
+                   staff_control: bool = False):
+    """`animal`'s lab day `lab_day` of the synthetic kiosk session `spec`,
+    landed by the scan, processed, and accepted as a canonical over montage 0.
+    With `staff_control`, `animal`'s record gains a control a staff member
+    made in its day's run (`_staff_control`). Returns its key, its activation
+    and its landed folder."""
+    from wl_xpreproc.contracts.animals import animal_id
+    from wl_xpreproc.schema import ingest
+
+    def control(kiosk: Path) -> None:
+        start = lane_starts(kiosk, animal, lab_day)[0]
+        append_lane_rows(kiosk, animal, "controls.jsonl", [_staff_control(start["at"] + 0.5, start["run"])])
+
+    keys = land_kiosk(daemon_module, prefix, tmp_path_factory, key_prefix, spec,
+                      control if staff_control else None)
+    key = keys[(animal_id(animal), lab_day)]
+    activation = kiosk_canonical(daemon_module, prefix, key, key_prefix)
+    return key, activation, Path((ingest.Ingestion & key).fetch1("session_dir"))
 
 
 def _demo(daemon_module, prefix, tmp_path_factory, case, spec):
@@ -136,6 +275,12 @@ def build_cases(daemon_module, prefix, tmp_path_factory, names, source_of) -> di
             key, activation = _eye(daemon_module, prefix, tmp_path_factory, case, spec)
         elif kind == "demo":
             key, activation = _demo(daemon_module, prefix, tmp_path_factory, case, spec)
+        elif kind == "kiosk":
+            first, second = spec["animals"]
+            kiosk = kiosk_spec(first, second, spec["drinker"], datetime.date.fromisoformat(spec["first_day"]))
+            key, activation, _dir = kiosk_day_file(
+                daemon_module, prefix, tmp_path_factory, f"frozen-{case}", kiosk, spec["animal"],
+                datetime.date.fromisoformat(spec["lab_day"]), staff_control=spec["staff_control"])
         else:
             shared = (spec["subject"], spec["session_id"])
             key = sessions.get(shared) or _montages(daemon_module, prefix, tmp_path_factory, spec)

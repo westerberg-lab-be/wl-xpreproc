@@ -398,3 +398,32 @@ def test_a_kind_that_is_null_or_empty_is_said_once():
     assert [field.kind for field in fields] == ["", "", "set"]
     assert problems == ["2 change rows: `kind` is null or empty, so they are published as '' and not counted as "
                         "a person's act"]
+
+
+def test_a_kiosk_day_keeps_its_own_days_rows_naming_no_one_and_a_settings_value_whole():
+    """`kiosk_day_rows`: a row is a kiosk day's when its `at` is in the day,
+    the end excluded; one with no `at` is on no day, reported and left out;
+    each actor is kept by kind only, in the line too; a setting's value is
+    kept whole though it is a mapping with a `name`. A rig's rows (no window)
+    are returned as read (the kiosk intake's Task 8 fix round 1)."""
+    from wl_xpreproc.events.rigrecords import kiosk_day_rows
+
+    actor = {"kind": "person", "name": "staff-1", "account": "staff-account-1"}
+    rows = [(number, json.dumps(row), row) for number, row in enumerate([
+        {"name": "shape", "at": 99.0, "by": actor, "was": None, "now": {"name": "disc"}},
+        {"name": "shape", "at": 100.0, "by": actor, "was": {"name": "disc"}, "now": {"name": "ring"},
+         "staged_by": actor},
+        {"name": "shape", "at": 200.0, "by": actor},
+        {"name": "shape", "by": actor},
+    ], start=1)]
+    problems: list[str] = []
+    kept = kiosk_day_rows(rows, (100.0, 200.0), "parameter_changes.jsonl", problems, frozenset({"was", "now"}))
+
+    assert [line for line, _text, _row in kept] == [2]
+    (_line, text, row), = kept
+    assert row == {"name": "shape", "at": 100.0, "by": {"kind": "person"}, "was": {"name": "disc"},
+                   "now": {"name": "ring"}, "staged_by": {"kind": "person"}}
+    assert json.loads(text) == row and "staff" not in text
+    assert problems == ["parameter_changes.jsonl line 4: names no instant, so on a kiosk it is on no lab day and is "
+                        "left out"]
+    assert kiosk_day_rows(rows, None, "parameter_changes.jsonl", problems) == rows

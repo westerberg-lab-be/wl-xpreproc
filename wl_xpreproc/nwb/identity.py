@@ -30,6 +30,9 @@ _FIELDS = (
                       "montage_id)."),
     ("supersedes_activation_id", "The activation this file replaces in the same montage (-1 for none)."),
     ("demo", "The demo marking as JSON ('' for a session that is not a demo)."),
+    ("kiosk_session", "The group-cage kiosk session this animal's lab day was copied from, as wl-xcon named its "
+                      "folder ('' for a rig's session)."),
+    ("lab_day", "The kiosk lab day this file holds, the date in Brussels, ISO 8601 ('' for a rig's session)."),
 )
 # Not `built_at` or the pipeline's commit, though the description has both: a
 # rebuilt file's datasets must match the published file's checksums to take
@@ -62,6 +65,8 @@ def identity_row(data) -> dict:
         "activation_id": int(session["activation_id"]),
         "supersedes_activation_id": -1 if replaced is None else int(replaced),
         "demo": "" if demo is None else json.dumps(demo, sort_keys=True, separators=(",", ":")),
+        "kiosk_session": session.get("kiosk_session") or "",
+        "lab_day": session.get("lab_day") or "",
     }
 
 

@@ -356,7 +356,7 @@ def _trials(run_rows: list[dict], session_key: dict) -> list[dict]:
     return trials
 
 
-def _events(run_rows: list[dict], session_clock) -> list[dict]:
+def _events(run_rows: list[dict], session_key: dict, session_clock) -> list[dict]:
     """The task events inside one of the file's runs, its ends included, read
     from the decoded stream with each one's code, trial and place in the
     stream (`event_rows.py`; design spec `2026-12-08-nwb-reader-design.md`
@@ -364,10 +364,15 @@ def _events(run_rows: list[dict], session_clock) -> list[dict]:
     order, merges two identical events, and stores its times. The stream's
     times are measured doubles, so they are compared with the runs' own
     doubles, as `starts_inside` does: `event_bounds` rounds to element-event's
-    stored 0.1 ms, and a bound rounded up drops the run's own RUN_START."""
+    stored 0.1 ms, and a bound rounded up drops the run's own RUN_START.
+    The stream is `schema/events.py::session_stream`'s, which on a kiosk day
+    is cut to the animal's day: its runs hold the other animals' trials too,
+    interleaved (the kiosk intake's Task 6 review, Critical 1)."""
     from wl_xpreproc.nwb.event_rows import stream_rows
+    from wl_xpreproc.schema.events import session_stream
 
-    return stream_rows(session_clock.decoded(), [(run["start_s"], run["end_s"]) for run in run_rows])
+    return stream_rows(session_stream(session_key, session_clock.session_dir, session_clock),
+                       [(run["start_s"], run["end_s"]) for run in run_rows])
 
 
 def _trial_notes(session_key: dict, run_rows: list[dict]) -> list[str]:
@@ -1000,6 +1005,48 @@ def _shared_groups_sentence(montage_id: int, stored) -> str:
             " in shared-group files that name the montages they span.")
 
 
+def kiosk_notes(cut: dict) -> list[str]:
+    """A kiosk lab day's notes from its `events.KioskCut` row, one plain
+    sentence each: what cutting the kiosk's shared stream down to the day
+    left out, decode errors no day holds and words the box never recorded
+    where there are any, and a shortfall the kiosk's End declared final,
+    naming its files (design spec `2026-12-13-kiosk-intake-design.md`
+    sections 5.7 and 6.5, "counted in the session's notes"; the final
+    review's I3)."""
+    notes = [f"this kiosk lab day was cut from its kiosk session's shared sync-box stream: {cut['kept']} event(s) "
+             f"kept; left out, {cut['other_trials']} trial(s) of another animal or another lab day, "
+             f"{cut['own_unlined']} trial(s) of this animal's own on this day with a start and no trial line, and "
+             f"{cut['unattributed']} code(s) given to no animal"]
+    if cut["stray_decode_errors"]:
+        notes.append(f"{cut['stray_decode_errors']} decode error(s) of the kiosk session's stream fall in no trial, "
+                     "so no animal's day holds them")
+    if cut["unrecorded_words"]:
+        notes.append(f"{cut['unrecorded_words']} word(s) the kiosk logged were never recorded by the sync box "
+                     "(before its first word, after its last, or while it was down), so they are in no day's stream")
+    if cut["behind"]:
+        notes.append(f"the kiosk's End declared this animal's record left short, final: {cut['behind']} lack rows "
+                     "it wrote")
+    return notes
+
+
+def _kiosk_notes(session_key: dict) -> list[str]:
+    """`kiosk_notes` for a kiosk lab day; none for a rig's session, which has
+    no `events.KioskCut` row."""
+    from wl_xpreproc.schema import events
+
+    rows = (events.KioskCut & session_key).to_dicts()
+    return kiosk_notes(rows[0]) if rows else []
+
+
+def _kiosk_names(session_dir: Path) -> dict:
+    """`kiosk_session` and `lab_day` (ISO) for a kiosk animal's lab day, from
+    its `kiosk-day.json`; none for a rig's session."""
+    from wl_xpreproc.contracts.kiosk import read_kiosk_day
+
+    day = read_kiosk_day(session_dir)
+    return {} if day is None else {"kiosk_session": day.session_id, "lab_day": day.lab_day.isoformat()}
+
+
 def gather(activation_key: dict) -> Gathered:
     """One activation's data, or `Refused` with the reason (section 10)."""
     from wl_xpreproc.schema import ingest, request, timebase
@@ -1060,7 +1107,7 @@ def gather(activation_key: dict) -> Gathered:
     run_out = _runs(run_rows, session_key)
     systems = sorted({system for row in run_out for system in row["coverage"]})
     trials = _trials(run_rows, session_key)
-    events = _events(run_rows, session_clock)
+    events = _events(run_rows, session_key, session_clock)
     blocks = _blocks(run_rows, session_key)
     for block in blocks:
         block["n_trials"] = sum(1 for trial in trials if trial["block_id"] == block["block_number"])
@@ -1114,6 +1161,9 @@ def gather(activation_key: dict) -> Gathered:
             "subject": _subject(key["subject"]),
             "clock": clock,
             "session_clock": session_clock.source,
+            # A kiosk animal's lab day names its kiosk session and the day
+            # (design spec `2026-12-13-kiosk-intake-design.md` section 6.9).
+            **_kiosk_names(session_dir),
         },
         systems=systems,
         runs=run_out,
@@ -1126,7 +1176,8 @@ def gather(activation_key: dict) -> Gathered:
         condition_notes=condition_notes,
         probes=probes,
         probe_notes=probe_notes,
-        trial_notes=_trial_notes(session_key, run_rows) + _outside_runs_notes(key, session_key, activation["role"]),
+        trial_notes=(_trial_notes(session_key, run_rows) + _outside_runs_notes(key, session_key, activation["role"])
+                     + _kiosk_notes(session_key)),
         rig_record=rig_record,
         rig_tables=rig_tables,
         span_notes=[*_span_notes(session_key, provenance[0]), *_copy_notes(session_key),

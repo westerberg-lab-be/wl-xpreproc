@@ -90,3 +90,64 @@ timeout failed three correct requests. The machine's load average was 34, and th
 - **Cost:** a full-suite run on both interpreters, 2026-12-12: two failures on 3.11 and six on 3.13, all in the tests.
 - **Rule:** read the clock inside the test or a function it calls, never at module level. Give a client waiting for an
   answer it expects a minute, not a few seconds, unless the wait is what the test measures.
+
+## A module fixture runs before the suite's healthy-scratch patch
+
+`tests/conftest.py`'s `_healthy_scratch_by_default` patches `watcher.scratch_headroom` for each test, and is autouse.
+A module-scoped fixture runs before any function-scoped one, so a `scan_once` inside a module fixture read the real
+disk. On a machine with less than the 800 GiB floor free, every session was refused as "scratch is low". The error
+looked like an intake fault, not a test one.
+
+- **Cost:** a debugging detour while building the kiosk's NWB test (`tests/nwb/test_nwb_kiosk.py`, 2026-12-13).
+- **Rule:** a module or session fixture that scans patches `watcher.scratch_headroom` itself
+  (`tests/schema/frozen_cases.py::land_kiosk`).
+
+## A session with only the sync box as its record lands at tier D
+
+`events/agreement.py::resolve_tier` gives C to one full-code record only when something else corroborates it: a
+strobe witness, or a trial count that agrees. A group-cage kiosk records only through its sync box, and writes no
+task file. So every real kiosk day was tier D, and the NWB builder refuses tier D. The kiosk's first test hid this
+with a stand-in `syncbox/task.json` that no kiosk writes.
+
+- **Cost:** a Critical finding in the kiosk intake's Task 8 review (2026-12-13), and a frozen case rebuilt.
+- **Rule:** a fixture never supplies a record the real source does not write. A kiosk day's trial count is now
+  cross-checked against the animal's trial lines for the day (`schema/timebase.py`): codes that agree earn C, and
+  a disagreement gives D.
+
+## A kiosk animal's lab days share one folder name
+
+Each animal-day copy is `kiosk-animals/<animal>/<lab_day>/<sid>/`, named by the kiosk session's id so that
+`SessionLayout(root, session_id)` holds. The archive named its artifact by the session folder's name alone
+(`<share>/<subject>/<sid>.zarr`), so an animal's second day was published over its first. The first day's
+`ArchiveArtifact` row then described the second day's bytes, while the report still read it as verified.
+
+- **Cost:** found while building the kiosk folder's freeing (kiosk intake Task 10, 2026-12-13), whose test archives
+  both of an animal's days. No real kiosk session had been archived yet.
+- **Rule:** anything named by a session folder's name alone must be checked against kiosk day copies. A kiosk day is
+  now published under its lab day (`archive/stage.py::archive_session`, from the copy's `kiosk-day.json`).
+
+## A wire-corrupted payload never reaches a kiosk day's cut
+
+A kiosk day's stream is joined to `kiosk/words.jsonl` word for word (`events/kiosk.py::join_places`), and the log
+holds what wl-xcon sent. A payload the wire corrupted differs from its logged words, so the join refuses the day
+before the cut ever sees the `DecodeError`. A lost word is a gap in the stream, which the join also refuses
+outside the box's edges and its recorded downtimes. So the only decode error a kiosk day's cut can hold is one
+wl-xcon sent malformed, with the log and the card agreeing.
+
+- **Cost:** a first test of the final review's I4 that corrupted only the sync box and was refused for the wrong
+  reason (kiosk intake final fixes, 2026-12-13).
+- **Rule:** a kiosk test of decode errors writes the malformed payload into both the card and the word log
+  (`synth/kiosk.py`'s `garbled`). A resume at a recorded downtime is matched only up to the next one
+  (`_taken_up`), because the stream after it is again not the log's.
+
+## The NWB file's notes are its description's, not the file's
+
+The notes every builder adds (`trial_notes`, `span_notes`, and the kiosk day's) go into the description that
+`nwb/describe.py` builds. That description is stored as `NwbFile.description` and published by `GET /nwb` beside the
+file; nothing writes it into the `.nwb`. A change to the notes therefore moves no frozen file and needs no new
+layout. Guard test 4 (`tests/schema/test_nwb_frozen_rebuild.py`) compares the tables and the identity only.
+
+- **Cost:** an investigation of whether the kiosk notes forced a re-freeze of `v2/kiosk-day` (kiosk intake final
+  fixes, 2026-12-13).
+- **Rule:** before re-freezing for a notes change, check whether the change reaches the `.nwb` at all. A notes-only
+  change reaches the description alone.
