@@ -1,7 +1,6 @@
 # Taking in a kiosk session, one pipeline session per animal per lab day (design, 2026-12-13)
 
-- **Status:** draft, for the requester's approval. Three facts are still owed by wl-xcon (§10); the design says where
-  each lands.
+- **Status:** draft, for the requester's approval. wl-xcon's three answers (2026-12-13) are folded in (§10).
 - **Answers:** wl-xcon's XC-678, "the smallest change that would take in a kiosk session", the last section of its
   `docs/pending-wl-preproc-amendments.md` on its branch `session-manifest` (`998e5378`), read 2026-12-13.
 - **Rests on:** wl-xcon's kiosk design, `docs/superpowers/specs/2026-12-06-kiosk-several-animals-design.md` on its
@@ -38,7 +37,10 @@ From wl-xcon's kiosk design, its amendments section and its code:
 - **Trial numbers are unique across the kiosk session**, one counter, equal to the stream's `TRIAL_NUMBER`. **Run and
   block numbers on the wire are session-wide**, with one of each skipped at each restart of `wlx taskd`.
 - **Every animal's run is open on the wire at once**: a lane's run starts when the lane opens and is parked between its
-  turns (`kiosk.py`'s module note). `RUN_END` and `BLOCK_END` carry no number.
+  turns (`kiosk.py`'s module note). `RUN_END` and `BLOCK_END` carry no number, and a run's end or a block advance is
+  sent at that lane's next turn, so it can fall after other animals' trials (wl-xcon, 2026-12-13). Run through this
+  pipeline's assembler as it is, such a stream closes one animal's run when another's starts and gives one animal's
+  ends to another's run and block (wl-xcon's probe on our `main` at `2bf19f91`).
 
 ## 3. Goals, non-goals, anti-goals
 
@@ -93,6 +95,16 @@ From wl-xcon's kiosk design, its amendments section and its code:
 4. With `expects_rig_record`, an animal's session waits for its own `xcon/DONE` **and** one `kiosk/DONE`
    (`system: kiosk`, listing every file under `kiosk/` with its size and BLAKE3), as well as every listed system's
    marker. `expected_systems` lists `syncbox` when the reduced sync module runs, as on a rig.
+5. **Every end word on a kiosk is in the record** (wl-xcon's fix before its kiosk merges, no codec change): each
+   `RUN_END` and `BLOCK_END` it sends gets a `kiosk/session.jsonl` row naming its lane and animal and its place in
+   `kiosk/words.jsonl`; and an End or an interrupt sends the ends of every lane still running (today it sends none).
+6. **A restart's killed block is in the record** (wl-xcon's fix): `_restore` records the numbers it skipped and writes
+   the killed block's `numbered` row, so a `BLOCK_START` that reached the wire before its process was killed has an
+   owner.
+7. **An animal's `xcon/DONE` is written once, and only when nothing of that animal's is behind** (my call, which
+   wl-xcon left to this design): when an End leaves an animal's files short, its `DONE` waits for the mend by its next
+   kiosk lane, or for the shortfall to be declared final (wl-xcon's XC-660), and is never written again afterward. A
+   `DONE` that changed after landing would be refused here as a checksum mismatch, and the mended rows would be lost.
 
 ## 6. What happens
 
@@ -119,10 +131,12 @@ From wl-xcon's kiosk design, its amendments section and its code:
 5. **This animal's day from the shared stream.** The stream is cut down to this animal's day **before** assembly, so
    `Event`, the assembled trials, runs and blocks, and the published events table hold nothing of another animal's or
    day's. A trial's codes are kept when its `TRIAL_NUMBER` is on one of this animal's trial lines of that day. Runs and
-   blocks are this animal's own, through `kiosk/session.jsonl`'s `numbered` rows (wire to own). **How the
-   numberless `RUN_END` and `BLOCK_END`, and the restart holes, are attributed waits on wl-xcon's answer (§10, items 1
-   and 3)**; until then the design's rule is that an end or start this pipeline cannot attribute is dropped and
-   counted in the session's notes, never given to an animal.
+   blocks are this animal's own, through `kiosk/session.jsonl`'s `numbered` rows (wire to own, the killed block's
+   included, §5.6). **An end word is this animal's when its session-log row (§5.5) names it**, joined to the stream by
+   its place in `kiosk/words.jsonl`; the join is checked word for word, and a session whose words and stream disagree
+   refuses to build with that reason. An end or start with no row naming it is dropped and counted in the session's
+   notes, never given to an animal by guessing. The assembler takes the animal's words, with its own ends, as one
+   animal's stream, so it needs no change for several open runs.
 6. **Its trial lines.** `rigtrials` reads a `gap` row as a break, never a trial or a problem; keeps `left` and
    `animal_changed` as rig outcomes; carries `trial_in_animal`, `identity_source` and `lab_day`; and reads
    `asserted_by` only to say a staff member asserted the identity, never who. A trial ended `animal_changed` is in no
@@ -176,22 +190,30 @@ From wl-xcon's kiosk design, its amendments section and its code:
 - How the events stage receives the animal's trial numbers of the day and the `numbered` map.
 - Where in the copy wl-xcon's own manifest is kept beside the day manifest.
 
-## 10. Owed by wl-xcon before this is planned (asked 2026-12-13)
+## 10. What wl-xcon answered (2026-12-13)
 
-1. **Ends on the shared wire.** What a lane stopped by staff, or an End, puts on the wire, in what order, and whether
-   wl-xcon would strobe the wire number after `RUN_END` and `BLOCK_END` on a kiosk. wl-xcon notes the event codec is
-   frozen, so a number after an end may be a protocol change, the PI's to decide on both sides. Lands in §6.5.
-2. **`DONE` and mended records.** Whether an animal's `xcon/DONE` is written while its files are behind, and whether a
-   later session's mend rewrites it. Lands in §6.2: if `DONE` can change after it is written, landing waits for the
-   mend or the mended files land as a new version.
-3. **Restart holes.** Whether a skipped run or block number can appear on the wire as a real start around an animal's
-   own trial, and what tells whose it is. Lands in §6.5.
+From its `kiosk-design` at `1615f976` and `session-manifest` at `998e5378`, with citations in its own notes:
+
+1. **Ends on the shared wire.** A staff Stop sends `BLOCK_END`, `RUN_END` and the stop code at once; a run's own end
+   or a block advance goes at the lane's next turn; an End or interrupt sends no ends for lanes still running (a bug).
+   wl-xcon fixes the last and records every end word with its lane and animal (§5.5). It proposes no number after
+   the ends, which would amend the frozen event codec; this design needs none.
+2. **`DONE` and mended records.** Today a kiosk writes no manifest or `DONE` at all (its hand-over refuses a folder
+   holding `kiosk/`). A later lane's mend appends rows to a closed session's animal files and rewrites its
+   `config.json`, and a record can stay behind for good (XC-660). Settled by §5.7.
+3. **Restart holes.** A skipped run number never reaches the wire; a skipped block number can (its `BLOCK_START`
+   goes out with the block's first trial, its `numbered` row only at that trial's end). wl-xcon fixes it (§5.6) and
+   corrects its amendments text, which said skipped numbers never reach the wire.
+
+**Before this is built:** wl-xcon's three fixes on its `kiosk-design`, with the row shapes; its `kiosk/DONE`; a
+simulated kiosk folder to test against; and wl.works told of the listing's `kiosk` field.
 
 ## 11. Calls I made (for the requester to check)
 
 - The copy's place, `<root>/kiosk-animals/<animal>/<lab_day>/<sid>/`, and the day manifest's `started_at`.
 - `ingest.KioskCopy` and `archive.KioskReclamation`, new tables.
-- The stream cut down before assembly, and unattributable ends dropped and counted, not guessed.
+- The stream cut down before assembly; ends attributed from wl-xcon's rows, the rest dropped and counted, not guessed.
+- An animal's `DONE` written once, only when nothing of it is behind (§5.7).
 - `trial_id` stays the wire number; a session past 32767 refuses to build, with its reason.
 - The kiosk folder is kept while any animal with a manifest has not landed, and while any file is outside a marker.
 - The layout number is the next free one at build.
