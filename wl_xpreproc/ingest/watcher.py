@@ -647,6 +647,11 @@ def _scan_kiosk_animal(
     - Ready: one entry per lab day, keyed by the copy's folder, whatever
       `_scan_one` made of it. A copy already in place is not copied again
       (`build_day_copy`), and is landed ALREADY when it has landed before.
+      A day with an `ingest.KioskCopy` row is ALREADY without being looked
+      at: it has landed, and what becomes of its copy is the archive's. A
+      copy `free_session` freed while the kiosk folder remains is so never
+      rebuilt, which would put it back on scratch while recorded as freed
+      (Task 10's review, I1).
       `ingest.KioskCopy` is written once the copy has landed
       (`landing.record_kiosk_copy`, which writes nothing over a row already
       there and nothing for a key another folder landed under).
@@ -669,8 +674,9 @@ def _scan_kiosk_animal(
     entries.
     """
     try:
+        landed = _landed_days(kiosk_dir, animal_dir, prefix)
         status, manifest = check_animal(kiosk_dir, animal_dir, verify=False)
-        if status == "ready" and verify and not _all_copied(kiosk_dir, animal_dir, manifest):
+        if status == "ready" and verify and not _all_copied(kiosk_dir, animal_dir, manifest, landed):
             status, manifest = check_animal(kiosk_dir, animal_dir, verify=True)
         if status == "waiting":
             outcomes[str(animal_dir)] = Outcome.DEFERRED
@@ -689,6 +695,10 @@ def _scan_kiosk_animal(
             outcomes[str(animal_dir)] = Outcome.QUARANTINED
             return
         for lab_day in lab_days(animal_dir, manifest.subject):
+            if lab_day in landed:
+                copy_dir = day_root(kiosk_dir.parent, manifest.animal_folder, lab_day) / manifest.session_id
+                outcomes[str(copy_dir)] = Outcome.ALREADY
+                continue
             copy_dir = build_day_copy(kiosk_dir, animal_dir, manifest, lab_day, kiosk_dir.parent)
             outcome = _scan_one(copy_dir, prefix, verify, now)
             outcomes[str(copy_dir)] = outcome
@@ -717,17 +727,31 @@ def _scan_kiosk_animal(
         outcomes[str(animal_dir)] = Outcome.QUARANTINED
 
 
-def _all_copied(kiosk_dir: Path, animal_dir: Path, manifest: SessionManifest) -> bool:
-    """Whether every lab day of the animal already has its copy in place. Not
-    so when its days cannot be read: then the files are hashed first, so a
-    changed byte is named as one rather than as the read's failure."""
+def _landed_days(kiosk_dir: Path, animal_dir: Path, prefix: str) -> set[datetime.date]:
+    """The animal's lab days with an `ingest.KioskCopy` row from this kiosk
+    folder: landed, whether or not their copy is still on scratch."""
+    from wl_xpreproc.contracts.animals import same_animal
+    from wl_xpreproc.schema import ingest
+
+    ingest.activate(prefix=prefix)
+    return {row["lab_day"] for row in (ingest.KioskCopy & {"kiosk_dir": str(kiosk_dir)}).to_dicts()
+            if same_animal(row["animal_folder"], animal_dir.name)}
+
+
+def _all_copied(kiosk_dir: Path, animal_dir: Path, manifest: SessionManifest,
+                landed: set[datetime.date]) -> bool:
+    """Whether every lab day of the animal is landed (`landed`) or has its
+    copy in place. Not so when its days cannot be read: then the files are
+    hashed first, so a changed byte is named as one rather than as the read's
+    failure."""
     try:
         days = lab_days(animal_dir, manifest.subject)
     except Exception:
         return False
     root = kiosk_dir.parent
     return bool(days) and all(
-        (day_root(root, manifest.animal_folder, day) / manifest.session_id).is_dir() for day in days)
+        day in landed or (day_root(root, manifest.animal_folder, day) / manifest.session_id).is_dir()
+        for day in days)
 
 
 def _quarantine_unexpected(folder: Path, exc: Exception, prefix: str, now: datetime.datetime) -> None:

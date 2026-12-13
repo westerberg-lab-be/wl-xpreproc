@@ -410,7 +410,9 @@ learnings:
       before the suite's per-test healthy-scratch patch, so its scan reads
       the real disk; and a session whose only record is the sync box
       landing at timing tier D, which a fixture's stand-in task file hid
-      for the kiosk.
+      for the kiosk; and a kiosk animal's lab-day copies, all named by the
+      kiosk session's id, archived to one path, the second day over the
+      first.
 
 tools:
   - name: kiosk-lane-whole-lines

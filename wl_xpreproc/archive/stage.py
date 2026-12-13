@@ -182,6 +182,12 @@ def nas_root_for_subject(nas_root: Path, key: dict) -> Path:
     first (`cli/main.py`'s `archive` dispatch, Task 9 review). Every caller of
     `archive_session` needs this exact namespacing, so it is a function of its
     own rather than a comment repeated at each call site.
+
+    A rig session is published at `<subject>/<sid>.zarr` under the share. A
+    kiosk animal's lab day is published one level further down, at
+    `<subject>/<lab_day>/<sid>.zarr` (`archive_session`, from the copy's
+    `kiosk-day.json`): all of an animal's day copies are named by the kiosk
+    session's id, so the subject alone would not keep them apart.
     """
     return nas_root / key["subject"]
 

@@ -149,6 +149,21 @@ def test_a_day_copys_kiosk_folder_is_verified_against_its_marker(kiosk, prefix):
     assert shared and all(recorded.get(path) == blake3_file(kiosk_dir / path) for path in shared)
 
 
+def test_a_day_copy_whose_kiosk_file_no_longer_matches_its_marker_is_not_archived(kiosk, prefix):
+    """A byte of the copy's `kiosk/` changed after it landed: archiving
+    refuses, and no row says the copy is archived or verified."""
+    root, _kiosk_dir, nas_root = kiosk()
+    words = _copy(root, "monkA", DAY1) / "kiosk" / "words.jsonl"
+    words.write_bytes(words.read_bytes()[:-2] + b"9\n")
+
+    code = main(["archive", "--session", str(_copy(root, "monkA", DAY1)), "--nas-root", str(nas_root),
+                 "--host", "vault", "--share", "cold", "--prefix", prefix])
+
+    assert code == 1
+    assert len(archive.ArchiveArtifact & _key("monkA", DAY1)) == 0
+    assert len(archive.ArchiveVerification & _key("monkA", DAY1)) == 0
+
+
 # -- what keeps the kiosk folder ------------------------------------------------
 
 
@@ -315,6 +330,33 @@ def test_freed_once_every_day_is_archived(kiosk, prefix):
     assert [(r["bytes_freed"], r["freed_by"]) for r in rows] == [(size, "person")]
     for (animal, day), files in copies.items():
         assert _files(_copy(root, animal, day)) == files
+
+
+def test_a_freed_day_copy_is_not_rebuilt_by_the_next_scan(kiosk, prefix):
+    """A day copy freed while its kiosk folder remains, the normal order under
+    `--auto-reclaim`: the next scan finds its `KioskCopy` row and leaves the
+    day alone. Rebuilt, it would be on scratch while recorded as freed, so the
+    daemon would skip it for good and rehydration would refuse its path."""
+    from wl_xpreproc.archive.kiosk import free_kiosk, kiosk_blockers
+    from wl_xpreproc.archive.scratch import free_session
+    from wl_xpreproc.ingest.watcher import Outcome
+
+    root, kiosk_dir, nas_root = kiosk()
+    _all_ready(root, nas_root, prefix)
+    freed = _copy(root, "monkB", DAY2)
+    free_session(freed, _key("monkB", DAY2), nas_root, prefix=prefix)
+    blockers = kiosk_blockers(kiosk_dir, prefix=prefix)
+
+    outcomes = scan_once(root, prefix=prefix).outcomes
+
+    assert not freed.exists()
+    assert outcomes[str(freed)] is Outcome.ALREADY
+    assert Outcome.QUARANTINED not in outcomes.values()
+    copies = [str(_copy(root, a, d)) for a in SUBJECTS for d in (DAY1, DAY2)]
+    assert len(ingest.Quarantine & [{"session_dir": str(kiosk_dir / a)} for a in SUBJECTS]
+               + [{"session_dir": c} for c in copies]) == 0
+    assert kiosk_blockers(kiosk_dir, prefix=prefix) == blockers == []
+    assert free_kiosk(kiosk_dir, nas_root=nas_root, prefix=prefix, freed_by="person") > 0
 
 
 def test_the_daemon_frees_a_kiosk_folder_after_its_sessions_and_reports_a_blocked_one(kiosk, prefix, monkeypatch):
