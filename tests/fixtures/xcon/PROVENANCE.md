@@ -1,6 +1,7 @@
 # wl-xcon session records, for the graft
 
-Each folder holds one session's `xcon/` folder as wl-xcon wrote it, copied byte for byte. The graft
+Each folder holds one session's `xcon/` folder as wl-xcon wrote it, copied byte for byte; `manifest-demo-testmonk`
+holds the whole session folder, its manifest included. The graft
 (`wl_xpreproc/synth/graft.py`, `tools/graft_xcon_session.py`) builds a synthetic sync-box session
 around each, and `docs/fixtures/nwb/v1/` freezes the files built from all but the demo (design spec
 `docs/superpowers/specs/2026-12-08-nwb-reader-design.md` section 7). Never edit them: the record is
@@ -12,6 +13,7 @@ what the frozen files mean.
 | `reference` | wl-xcon's session, 2026-12-08: `make_reference.py OUT 5 70` at wl-xcon `f9be72dd` and wl-xtasks `31d7beb`, animal `testmonk`, operator `xcon-reference`, session `2026-12-08_01`; 5 trials, clock rows open, pair and close |
 | `demo-testmonk` | wl-xcon's session, 2026-12-10: a real `wlx demo` on the simulated rig, gaze scripted by mouse, at wl-xcon `test-monkey-id` `dd1c46b5` (XC-639: the test monkey's folder and ID became `testmonk`; approved, not yet on wl-xcon's main); animal `testmonk`, session `demo-20261210-082900`, kind `training`, 5 pop-out trials, all correct; `config.json` carries `demo` |
 | `demo-testmonk-eyecodes` | wl-xcon's session, 2026-12-10: a real `wlx demo` at wl-xcon main `a5f1b819` (with its eye codes, from `57c99ec9`), simulated rig, gaze scripted by mouse; animal `testmonk`, session `demo-20261210-201718`, kind `training`, 8 pop-out trials, all correct; each hold strobes `TARGET_POSITION` role 0 at (0, 0), `FIXATION_ACQUIRED` and `FIXATION_END` |
+| `manifest-demo-testmonk` | wl-xcon's session, 2026-12-13: the WHOLE session folder as wl-xcon took it in, with its own `session_manifest.yaml` and `xcon/DONE` (XC-356), at wl-xcon branch `session-manifest` `998e5378` (not yet on its main); a `wlx demo` on the simulated rig, gaze by mouse, no other system; animal `testmonk`, session `2026-12-13_00`, kind `training`, 8 trials. Landed as it is, with no graft, by `tests/schema/test_xcon_manifest_demo.py` |
 
 wl-xeval's copies were scrubbed there before they were committed, because wl-xeval is public: home
 folders at the head of a path became `/placeholder-root/`. Its
@@ -31,3 +33,5 @@ whose cases are permanent in v1; a real demo there would be v2's.
 A record whose stream names no fixation target cannot calibrate its eye here, so a file grafted from
 any folder above but the eye-code demo carries its pupils but no gaze or detections: they predate
 wl-xcon's eye codes (its main from `57c99ec9`, 2026-12-09).
+
+The manifest demo names no person: its only actor is `xcon-demo`, and its only paths are under `/private/tmp/wlx-tm/` and `/tmp/wlx-demo-*`, temporary folders (read through before it was committed, 2026-12-13).
