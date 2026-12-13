@@ -44,7 +44,7 @@ map came from them. Every other fixation belongs to the stretch it was made in.
 - **A later stretch** is fitted from its calibration dots alone. If those can't support a map, all the
   stretch's fixations are used.
 - **If neither gives a map,** the stretch borrows one, in this order. As today, a borrowed map must come
-  within 1° of the stretch's own fixations:
+  within 3° of the stretch's own fixations (`MAX_VALIDATION_ERROR_DEG`; see Amendment 2):
   1. the rig's own map for that stretch;
   2. the map fitted to the nearest other stretch of this session (new);
   3. one from another session the same day.
@@ -130,3 +130,9 @@ stretch beside the sync box's covered span, which already limits them to a slice
    merge.
 4. **A map borrowed from another stretch** is stored as `carried_forward`, carried from this same session, with
    the map's number in `reason`. The database's list of sources stays as it is.
+
+## Amendment 2 (2026-12-13, while building)
+
+Point 3 said a borrowed map must come within 1° "as today". Today's limit is 3°, RMS over the fixations
+(`eye/calibration.py::MAX_VALIDATION_ERROR_DEG`). The limit stays at 3°; only this text was wrong. The requester
+approved the design with the wrong number in it, so it is said at the merge.

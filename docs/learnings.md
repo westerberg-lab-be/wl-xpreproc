@@ -90,3 +90,15 @@ timeout failed three correct requests. The machine's load average was 34, and th
 - **Cost:** a full-suite run on both interpreters, 2026-12-12: two failures on 3.11 and six on 3.13, all in the tests.
 - **Rule:** read the clock inside the test or a function it calls, never at module level. Give a client waiting for an
   answer it expects a minute, not a few seconds, unless the wait is what the test measures.
+
+## A target computed from a noisy fixation is never the same target twice
+
+`tests/schema/eye_maps_session.py` first gave each trial's target as the true map of that trial's own raw position.
+Four trials at the center then named four slightly different targets. `eye/calibration.py::_conditioning`
+scales each axis by its own spread, so it measures a layout's shape, not its size: that noise scored as a good
+layout. "Only the center was shown" was fitted instead of refused, and four tests meant to see a borrowed map failed.
+
+- **Cost:** two test runs of half an hour each on a loaded machine, 2026-12-13, caught before any commit.
+- **Rule:** compute a target from the position the recipe asks for, never from the recording. A real target is
+  strobed, so it is exact, and the fitter is right to trust its layout. Averaging the recording per position is not
+  enough: three positions on a line then make a thin triangle, which is fitted too (the second run's failure).
