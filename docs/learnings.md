@@ -113,3 +113,15 @@ with a stand-in `syncbox/task.json` that no kiosk writes.
 - **Rule:** a fixture never supplies a record the real source does not write. A kiosk day's trial count is now
   cross-checked against the animal's trial lines for the day (`schema/timebase.py`): codes that agree earn C, and
   a disagreement gives D.
+
+## A kiosk animal's lab days share one folder name
+
+Each animal-day copy is `kiosk-animals/<animal>/<lab_day>/<sid>/`, named by the kiosk session's id so that
+`SessionLayout(root, session_id)` holds. The archive named its artifact by the session folder's name alone
+(`<share>/<subject>/<sid>.zarr`), so an animal's second day was published over its first. The first day's
+`ArchiveArtifact` row then described the second day's bytes, while the report still read it as verified.
+
+- **Cost:** found while building the kiosk folder's freeing (kiosk intake Task 10, 2026-12-13), whose test archives
+  both of an animal's days. No real kiosk session had been archived yet.
+- **Rule:** anything named by a session folder's name alone must be checked against kiosk day copies. A kiosk day is
+  now published under its lab day (`archive/stage.py::archive_session`, from the copy's `kiosk-day.json`).

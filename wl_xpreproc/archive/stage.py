@@ -92,6 +92,16 @@ def archive_session(
     all_matched = all(v.matched for v in verdicts)
 
     published = nas_root / result.path.name
+    # A kiosk animal's lab days are folders all named by the kiosk session's
+    # id (design spec `2026-12-13-kiosk-intake-design.md` section 6.3), so
+    # named by the folder alone the second day's artifact would replace the
+    # first's, under the first's still-recorded row. Each day is published in
+    # a folder of its lab day, read from the copy's own day file.
+    from wl_xpreproc.contracts.kiosk import read_kiosk_day
+
+    kiosk_day = read_kiosk_day(session_dir)
+    if kiosk_day is not None:
+        published = nas_root / kiosk_day.lab_day.isoformat() / result.path.name
 
     # Invalidated HERE -- immediately before any NAS mutation below -- not
     # in `record_archive_outcome` after this function returns, which is
