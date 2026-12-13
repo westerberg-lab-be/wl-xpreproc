@@ -131,6 +131,52 @@ class KioskReclamation(dj.Manual):
 
 
 @schema
+class KioskLeftoverArtifact(dj.Manual):
+    definition = """
+    # One small archive per group-cage kiosk session folder of exactly the
+    # files no animal-day copy carries -- a drinker's doses, and any other
+    # file outside the kiosk's shared folders and its animals' folders -- in
+    # the archive's own format (`archive/store.py::write_store`), verified as
+    # a session's is, at `_kiosk/<kiosk_session>.zarr` under the share (the
+    # user's decision on the kiosk intake's final review, "Archive it apart";
+    # `archive/kiosk.py::archive_leftovers`). Keyed by the folder, as
+    # `KioskReclamation` is: a kiosk folder is no pipeline session.
+    # Key: (kiosk_dir).
+    kiosk_dir     : varchar(255)   # its full path, as `ingest.KioskCopy.kiosk_dir` names it
+    ---
+    kiosk_session : varchar(64)    # the kiosk session's id, as wl-xcon's manifests name it
+    archive_host  : varchar(64)
+    archive_share : varchar(64)
+    archive_path  : varchar(255)   # relative to the share: _kiosk/<kiosk_session>.zarr
+    codec         : varchar(32)
+    clevel        : tinyint
+    compressed_bytes : bigint
+    manifest_digest  : varchar(64)
+    compressed_at    : datetime
+    """
+
+
+@schema
+class KioskLeftoverVerification(dj.Manual):
+    definition = """
+    # One row per file of a kiosk folder's leftovers archive, as
+    # `ArchiveVerification` is per file of a session's: the BLAKE3 its marker
+    # names (or, for a marker itself, which no marker names, its own as it
+    # was read when archived) and the BLAKE3 of the file rebuilt from the
+    # artifact. Written only when every file matched. Freeing the kiosk
+    # folder accepts a leftover file only by its row here.
+    # Key: (kiosk_dir, relative_path).
+    -> KioskLeftoverArtifact
+    relative_path : varchar(255)   # relative to the kiosk folder
+    ---
+    expected_blake3 : varchar(64)
+    actual_blake3   : varchar(64)
+    matched         : tinyint
+    verified_at     : datetime
+    """
+
+
+@schema
 class ScratchRehydration(dj.Manual):
     definition = """
     # A session restored from its NAS artifact to its recorded

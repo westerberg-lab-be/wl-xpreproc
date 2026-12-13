@@ -982,6 +982,24 @@ def _archive_stage(
     return archived, errors
 
 
+def _kiosk_leftovers_stage(nas_root: Path, host: str, share: str, *, prefix: str = DEFAULT_PREFIX
+                           ) -> tuple[int, list[str]]:
+    """Each kiosk folder's leftovers archive (`archive/kiosk.py::
+    archive_due_leftovers`): the files no animal-day copy carries, a
+    drinker's doses among them, archived apart once every day copy from the
+    folder is archived (the user's decision on the kiosk intake's final
+    review, "Archive it apart"). Run after `_archive_stage`, so a folder
+    whose last day copy that stage archived is archived in the same pass.
+    Returns how many were made and the error lines; a failure is an error
+    line, never an exception out of the pass."""
+    from wl_xpreproc.archive.kiosk import archive_due_leftovers
+
+    try:
+        return archive_due_leftovers(nas_root, host, share, prefix=prefix)
+    except Exception as error:  # noqa: BLE001 -- a failing stage must not stop the others
+        return 0, [f"kiosk leftovers: {type(error).__name__}: {error}"]
+
+
 def _auto_reclaim_stage(nas_root: Path | None, *, enabled: bool, prefix: str) -> tuple[int | None, list[str]]:
     """Automatic reclamation (design spec `2026-12-06-auto-reclaim-design.md`):
     off unless asked, and only with the NAS whose proof it frees from. Returns
@@ -1250,6 +1268,8 @@ def run_once(
             nas_root, host, share, prefix=prefix, freed=currently_freed(prefix=prefix)
         )
         errors.extend(archive_errors)
+        _leftovers_made, leftovers_errors = _kiosk_leftovers_stage(nas_root, host, share, prefix=prefix)
+        errors.extend(leftovers_errors)
 
     auto_reclaimed, reclaim_errors = _auto_reclaim_stage(nas_root, enabled=auto_reclaim, prefix=prefix)
     errors.extend(reclaim_errors)

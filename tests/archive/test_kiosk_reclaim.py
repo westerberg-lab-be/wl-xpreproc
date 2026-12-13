@@ -69,6 +69,8 @@ def kiosk(tmp_path, dj_conn, prefix):
     _forget_the_kiosk_sessions()
     for kiosk_dir in made:
         (archive.KioskReclamation & {"kiosk_dir": str(kiosk_dir)}).delete_quick()
+        (archive.KioskLeftoverVerification & {"kiosk_dir": str(kiosk_dir)}).delete_quick()
+        (archive.KioskLeftoverArtifact & {"kiosk_dir": str(kiosk_dir)}).delete_quick()
 
 
 def _copy(root, animal, day):
@@ -294,15 +296,92 @@ def test_an_unlisted_file_is_reported_and_blocks_freeing(kiosk, prefix):
 
 def test_a_drinkers_doses_block_freeing(kiosk, prefix):
     """The drinker lands nothing, so its `doses.jsonl` is in no copy, and the
-    kiosk folder is never freed with it (the controller's ruling; for the
-    requester to decide)."""
+    kiosk folder is not freed with it until the leftovers archive holds it
+    (the user's decision, "Archive it apart")."""
     from wl_xpreproc.archive.kiosk import kiosk_blockers
 
     root, kiosk_dir, nas_root = kiosk(spec=KIOSK_SPEC)
     _all_ready(root, nas_root, prefix)
+    said = ("a drinker's doses (monkC) are in no archive yet: the daemon archives the kiosk folder's leftovers "
+            "once every animal-day copied from it is archived")
 
-    assert kiosk_blockers(kiosk_dir, prefix=prefix) == ["a drinker's doses (monkC) are in no archived copy"]
-    assert _refused_and_untouched(kiosk_dir, nas_root, prefix) == "a drinker's doses (monkC) are in no archived copy"
+    assert kiosk_blockers(kiosk_dir, prefix=prefix) == [said]
+    assert _refused_and_untouched(kiosk_dir, nas_root, prefix) == said
+
+
+# -- the leftovers: files no day copy carries, archived apart --------------------
+
+
+def _leftovers(nas_root, prefix):
+    """The daemon's leftovers stage, as `run_once` runs it after archiving."""
+    from wl_xpreproc import daemon
+
+    return daemon._kiosk_leftovers_stage(nas_root, "vault", "cold", prefix=prefix)
+
+
+def test_a_drinkers_doses_are_freed_once_the_leftovers_archive_holds_them(kiosk, prefix):
+    """The user's decision on the drinker, "Archive it apart": one small
+    archive per kiosk session of exactly the files no day copy carries, in
+    the archive's own format and verified as it is, at `_kiosk/<kiosk
+    session>.zarr` on the share; each file recorded by path and BLAKE3. The
+    daemon makes it once every day copy is archived, and the kiosk folder is
+    then freed, the archive proven first."""
+    from wl_xpreproc.archive.kiosk import free_kiosk, kiosk_blockers
+    from wl_xpreproc.archive.proof import prove_artifact
+    from wl_xpreproc.contracts.done import blake3_file
+
+    root, kiosk_dir, nas_root = kiosk(spec=KIOSK_SPEC)
+    _all_ready(root, nas_root, prefix, but={("monkB", DAY2)})
+    assert _leftovers(nas_root, prefix) == (0, [])  # a day copy is not archived yet
+    _ready(root, nas_root, "monkB", DAY2, prefix)
+
+    assert _leftovers(nas_root, prefix) == (1, [])
+
+    row = (archive.KioskLeftoverArtifact & {"kiosk_dir": str(kiosk_dir)}).fetch1()
+    assert (row["archive_host"], row["archive_share"], row["archive_path"]) == ("vault", "cold", f"_kiosk/{SID}.zarr")
+    files = {r["relative_path"]: r["expected_blake3"]
+             for r in (archive.KioskLeftoverVerification & {"kiosk_dir": str(kiosk_dir)}).to_dicts()}
+    assert set(files) == {"monkC/xcon/doses.jsonl", "monkC/xcon/DONE"}
+    assert all(files[path] == blake3_file(kiosk_dir / path) for path in files)
+    assert prove_artifact(nas_root / row["archive_path"], row["manifest_digest"], files).passed
+    assert _leftovers(nas_root, prefix) == (0, [])  # made once
+    assert kiosk_blockers(kiosk_dir, prefix=prefix) == []
+
+    assert free_kiosk(kiosk_dir, nas_root=nas_root, prefix=prefix, freed_by="person") > 0
+    assert not kiosk_dir.exists()
+
+
+def test_a_leftover_changed_after_its_archive_blocks_freeing(kiosk, prefix):
+    root, kiosk_dir, nas_root = kiosk(spec=KIOSK_SPEC)
+    _all_ready(root, nas_root, prefix)
+    assert _leftovers(nas_root, prefix) == (1, [])
+    doses = kiosk_dir / "monkC" / "xcon" / "doses.jsonl"
+    doses.write_bytes(doses.read_bytes() + b"\n")
+
+    blockers = kiosk_blockers_of(kiosk_dir, prefix)
+
+    assert blockers == ["monkC/: 1 file(s) differ from what their archived copies recorded: monkC/xcon/doses.jsonl"]
+    assert _refused_and_untouched(kiosk_dir, nas_root, prefix) == blockers[0]
+
+
+def test_a_leftovers_archive_changed_on_the_share_refuses_freeing(kiosk, prefix):
+    """`free_kiosk` proves the leftovers archive on the share before deleting,
+    as it proves each copy's."""
+    root, kiosk_dir, nas_root = kiosk(spec=KIOSK_SPEC)
+    _all_ready(root, nas_root, prefix)
+    assert _leftovers(nas_root, prefix) == (1, [])
+    from wl_xpreproc.archive.stage import SENTINEL_NAME
+
+    (nas_root / "_kiosk" / f"{SID}.zarr" / SENTINEL_NAME).unlink()
+
+    assert kiosk_blockers_of(kiosk_dir, prefix) == []
+    assert "sentinel" in _refused_and_untouched(kiosk_dir, nas_root, prefix)
+
+
+def kiosk_blockers_of(kiosk_dir, prefix):
+    from wl_xpreproc.archive.kiosk import kiosk_blockers
+
+    return kiosk_blockers(kiosk_dir, prefix=prefix)
 
 
 def test_a_byte_changed_after_the_copies_landed_blocks_freeing(kiosk, prefix):
@@ -443,3 +522,4 @@ def test_the_daemon_leaves_a_blocked_kiosk_folder_without_an_error(kiosk, prefix
     assert [row for row in freed if row.get("kiosk_dir") == str(kiosk_dir)] == []
     assert not [line for line in errors if str(kiosk_dir) in line]
     assert _files(kiosk_dir) == before
+
