@@ -222,3 +222,53 @@ simulated kiosk folder to test against; and wl.works told of the listing's `kios
 - The kiosk folder is kept while any animal with a manifest has not landed, and while any file is outside a marker.
 - The layout number is the next free one at build.
 - The listing's `kiosk` field: session, lab day, and the other animals in it.
+
+## 12. Amendments after review (2026-12-13)
+
+The whole-branch review (`final-review.md` in the plan's workspace) raised four questions and three minors. Each
+change below is marked as the requester's decision or a controller ruling, as the plan's ledger records it.
+
+1. **The share layout** (the requester's decision). A kiosk animal's lab day is archived at
+   `<subject>/<lab_day>/<sid>.zarr` under the share. Every day copy of an animal is named by the kiosk session's id,
+   so `<subject>/<sid>.zarr` would put the second day over the first. A rig session's path is unchanged,
+   `<subject>/<sid>.zarr`.
+2. **The leftovers archive** (the requester's decision, "Archive it apart"). Files no day copy carries are a
+   drinker's `xcon/` and any other folder that is neither the kiosk's shared folders nor an animal's. They go into
+   one small archive per kiosk session folder, in the archive's own format (`write_store`), verified file by file
+   as a session's is. It is published at `_kiosk/<kiosk_session>.zarr` under the share. `archive.KioskLeftoverArtifact`
+   and `archive.KioskLeftoverVerification` record it, keyed by the kiosk folder, each file by path and BLAKE3.
+   - **Who makes it:** the daemon, once every animal-day copied from the folder is archived.
+   - **What freeing checks:** a leftover file is accepted only by its row and its bytes now. `free_kiosk` proves
+     the archive on the share before deleting.
+   - **What still blocks:** a file no marker lists, archived or not.
+3. **Edge gaps allowed** (the requester's decision, "Allow edge gaps"; amends §6.5). The sync box may miss words
+   wl-xcon logged in three places: before its first decoded word, after its last, and inside a downtime the bridged
+   session records (an unfilled downtime or a gap, `SyncBoxSession.losses`). Such words have no place.
+   - **Counting:** they are counted in `events.KioskCut.unrecorded_words`. The animal's ends among them are no
+     one's, counted in `unattributed`.
+   - **Any other disagreement** between the stream and `kiosk/words.jsonl` still refuses the whole kiosk session.
+4. **Decode errors confined to their day** (the requester's decision, "Only its own day"; amends §6.5). A decode
+   error goes with the trial it falls in, and only that trial's animal-day keeps it.
+   - **Outside every trial,** or in a trial whose number was lost, a decode error is kept by no day. It is counted
+     as the kiosk session's, the same number on each of its days (`KioskCut.stray_decode_errors`).
+   - **Timing provenance** counts a kiosk day's decode errors over the day's cut stream, so one lost word no longer
+     puts every animal-day at tier D.
+5. **The tier-C cross-check** (a controller ruling, Task 8). A kiosk has no task file and no second recorder. On a
+   kiosk day the trial-count cross-check reads the animal's trial lines for the day as the task file: agreeing
+   codes earn C, and a disagreement D. Rig sessions are unchanged.
+6. **The notes** (a controller ruling, building §5.7's and §6.5's "counted in the session's notes"). A kiosk day's
+   description notes (the NWB file's notes, published beside it) say what the cut left out, one plain sentence each:
+   - kept events, other animals' or days' trials, the animal's own unlined trials, and codes given to no animal;
+   - decode errors no day holds;
+   - words the box never recorded;
+   - a shortfall the kiosk's End declared final, naming its files.
+
+   The listing's `kiosk` field carries the same counts and `behind`. The animal's own trial of the day with a start
+   row and no trial line is counted as its own (`own_unlined`), not as another animal's or day's. The layout stays
+   2: the notes are not in the file's tables.
+7. **A quarantine read as history** (a controller ruling). A quarantine row on a kiosk animal is never deleted. It
+   keeps the kiosk folder only while it is the animal's latest outcome: every lab day landed, the last of them after
+   it, supersedes it.
+8. **Freeing by hand** (a controller ruling, the review's minor). `wlxpp reclaim-kiosk --kiosk <folder>` frees one
+   kiosk folder with `wlxpp reclaim`'s guardrail: a dry run unless `--no-dry-run`, `--confirm` repeating the folder,
+   and `--nas-root`. The daemon frees one only with `--auto-reclaim`.
