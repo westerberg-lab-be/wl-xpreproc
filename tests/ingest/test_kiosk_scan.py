@@ -309,3 +309,22 @@ def test_a_bad_byte_in_a_copy_is_a_checksum_mismatch(kiosk_root, monkeypatch, ve
     assert list(root.glob(f"{KIOSK_ANIMALS_DIRNAME}/monkA/*/*")) == []
     for day in (DAY1, DAY2):
         assert outcomes[str(_copy(root, "monkB", day))] is Outcome.INGESTED
+
+
+def test_a_day_whose_trials_were_all_carried_lands(kiosk_root):
+    """monkA's first day's trial lines are all on the session log (`lane_row`),
+    none in its file: that day is still copied and landed, never counted as
+    copied for want of a line."""
+    import dataclasses
+
+    from wl_xpreproc.events.rigtrials import read_rig_trials
+
+    root, kiosk, prefix = kiosk_root
+    shutil.rmtree(kiosk)
+    write_kiosk_session(root, dataclasses.replace(KIOSK_SPEC, carried=(("monkA", 1), ("monkA", 3))))
+
+    outcomes = scan_once(root, prefix=prefix).outcomes
+
+    assert outcomes == {copy: Outcome.INGESTED for copy in _copies(root)}
+    assert (ingest.Ingestion & KEYS[0]).fetch1("session_dir") == str(_copy(root, "monkA", DAY1))
+    assert [trial.number for trial in read_rig_trials(_copy(root, "monkA", DAY1), "monka").trials] == [1, 3]

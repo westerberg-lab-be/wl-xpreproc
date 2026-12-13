@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import datetime
 import errno
 import os
@@ -156,3 +157,34 @@ def _corrupt_the_copied_trials(monkeypatch, animal_name):
         return made
 
     monkeypatch.setattr(shutil, "copytree", copytree)
+
+
+# Monkey A's first day's every trial line refused by its file and carried on
+# the session log as a `lane_row` (wl-xcon's `record.LANE_ROW`).
+CARRIED_DAY1 = dataclasses.replace(KIOSK_SPEC, carried=(("monkA", 1), ("monkA", 3)))
+
+
+def test_a_day_whose_trials_were_all_carried_is_still_a_day(tmp_path):
+    """The animal's lab days are read by wl-xcon's rule (`whole_lines`): the
+    file's rows and the rows the session log carried for it, so a day whose
+    only trial lines are on the log still gets its copy."""
+    from wl_xpreproc.events.rigtrials import read_rig_trials
+
+    kiosk = write_kiosk_session(tmp_path, CARRIED_DAY1)
+    animal = kiosk / "monkA"
+    held = {line.split('"lab_day": "')[1][:10] for line in (animal / "xcon" / "trials.jsonl").read_text("utf-8")
+            .splitlines() if '"lab_day"' in line}
+    assert held == {"2027-03-15"}
+    assert lab_days(animal, "monka") == [DAY1, DAY2]
+    _, manifest = check_animal(kiosk, animal, verify=True)
+    copy = build_day_copy(kiosk, animal, manifest, DAY1, tmp_path)
+    assert [trial.number for trial in read_rig_trials(copy, "monka").trials] == [1, 3]
+
+
+def test_a_torn_trial_line_does_not_stop_the_days_being_read(tmp_path):
+    """A process killed mid-write leaves half a line; wl-xcon's rule passes
+    over it, and so does the day split, rather than failing the animal."""
+    kiosk = write_kiosk_session(tmp_path, KIOSK_SPEC)
+    trials = kiosk / "monkA" / "xcon" / "trials.jsonl"
+    trials.write_text(trials.read_text("utf-8") + '{"lab_day": "2027-03-16", "trial_nu', encoding="utf-8")
+    assert lab_days(kiosk / "monkA", "monka") == [DAY1, DAY2]

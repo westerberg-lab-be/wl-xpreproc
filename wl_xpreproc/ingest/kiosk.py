@@ -31,6 +31,7 @@ from wl_xpreproc.contracts.kiosk import (
 )
 from wl_xpreproc.contracts.manifest import SessionManifest
 from wl_xpreproc.contracts.paths import DONE_MARKER_FILENAME, MANIFEST_FILENAME, SYSTEMS, XCON_DIRNAME
+from wl_xpreproc.events.kiosk import TRIALS, session_log_rows, whole_lines
 from wl_xpreproc.ingest.sentinel import MarkerState, read_marker_at
 from wl_xpreproc.ingest.verify import Mismatch, _check_files
 
@@ -189,22 +190,33 @@ def unlisted_files(kiosk_dir: Path) -> list[str]:
 
 
 def lab_days(animal_dir: Path, subject: str) -> list[datetime.date]:
-    """The sorted, distinct `lab_day` of the trial lines in the animal's
-    `xcon/trials.jsonl`, `gap` rows skipped (they stand between trials, on no
-    day of their own). A line naming another subject than `subject` is not
-    this animal's and is skipped, compared as a subject is (`same_animal`)."""
+    """The sorted, distinct `lab_day` of the animal's trial lines, read by
+    wl-xcon's rule (`events.kiosk.whole_lines`): its `xcon/trials.jsonl`'s
+    rows, then the rows its kiosk's session log carried for it (`lane_row`)
+    that the file does not end with, so a day whose every trial line the file
+    refused still has its copy. `gap` rows are skipped (they stand between
+    trials, on no day of their own), and so is a line that is no row (a torn
+    last line, which the rule passes over and the day's reader reports) or
+    whose `lab_day` is not a date. A line naming another subject than
+    `subject` is not this animal's and is skipped, compared as a subject is
+    (`same_animal`). The session log's `animal` is wl-xcon's own name for the
+    animal, its folder's."""
+    animal_dir = Path(animal_dir)
+    rows = session_log_rows(animal_dir.parent)
     days: set[datetime.date] = set()
-    path = Path(animal_dir) / XCON_DIRNAME / "trials.jsonl"
-    with path.open(encoding="utf-8") as handle:
-        for line in handle:
-            if not line.strip():
-                continue
+    for line in whole_lines(animal_dir / XCON_DIRNAME, TRIALS, rows, animal_dir.name):
+        try:
             row = json.loads(line)
-            if row.get("kind") == "gap" or "lab_day" not in row:
-                continue
-            if isinstance(row.get("subject"), str) and not same_animal(row["subject"], subject):
-                continue
+        except ValueError:
+            continue
+        if not isinstance(row, dict) or row.get("kind") == "gap" or not isinstance(row.get("lab_day"), str):
+            continue
+        if isinstance(row.get("subject"), str) and not same_animal(row["subject"], subject):
+            continue
+        try:
             days.add(datetime.date.fromisoformat(row["lab_day"]))
+        except ValueError:
+            continue
     return sorted(days)
 
 
