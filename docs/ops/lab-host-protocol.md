@@ -1188,6 +1188,14 @@ checks `wlxpp reclaim` makes; each is recorded as freed by the daemon. The daily
 waits on its grace. A session whose scratch copy was freed is skipped by the daemon, so rehydrate it first with
 `wlxpp rehydrate --session <session folder> --nas-root <mount>`, then delete the row and run the pass.
 
+**A group-cage kiosk session folder** (since 2026-12-13, design spec `2026-12-13-kiosk-intake-design.md` §6.11 and
+§12) is freed after every animal-day copied from it is archived, and after the daemon's archive of its leftovers.
+The leftovers are the files no day copy carries, a drinker's doses among them, published at
+`_kiosk/<kiosk session>.zarr` on the share. The daemon frees the folder only with `--auto-reclaim`. A person frees
+it with `wlxpp reclaim-kiosk --kiosk <kiosk folder>`, which is a dry run naming what keeps the folder. Add
+`--no-dry-run --confirm <kiosk folder> --nas-root <mount>` to free it; every archive is proven on the share first.
+The daily report's "Kiosk folders awaiting freeing" names what keeps each folder.
+
 Until that pass, the session lists `t0_datetime` and `t0_source` as null and its NWB files wait.
 Once it has run, the session's entry changes, so `GET /sessions` lists it again. **Files already
 built keep the value they were built with** (their `quality.reference_source` and

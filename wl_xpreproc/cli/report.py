@@ -1814,8 +1814,11 @@ def _kiosk_folder_lines(root: Path, *, prefix: str = DEFAULT_PREFIX) -> list[str
         except Exception as exc:  # noqa: BLE001 -- one folder never sinks the report
             lines.append(f"- `{kiosk_dir.name}` — could not be assessed: {type(exc).__name__}: {exc}")
             continue
+        # Automatic reclamation is off unless the daemon runs with
+        # --auto-reclaim, so the line names the command a person frees it by.
         lines.append(f"- `{kiosk_dir.name}` — waits on: " + "; ".join(blockers) if blockers
-                     else f"- `{kiosk_dir.name}` — nothing keeps it; the daemon's automatic reclamation frees it")
+                     else f"- `{kiosk_dir.name}` — nothing keeps it; `wlxpp reclaim-kiosk --kiosk {kiosk_dir}` frees it "
+                          "(the daemon frees it too, when it runs with --auto-reclaim)")
     return lines
 
 

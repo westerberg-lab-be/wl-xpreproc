@@ -523,3 +523,47 @@ def test_the_daemon_leaves_a_blocked_kiosk_folder_without_an_error(kiosk, prefix
     assert not [line for line in errors if str(kiosk_dir) in line]
     assert _files(kiosk_dir) == before
 
+
+# -- freeing one kiosk folder by hand ---------------------------------------------
+
+
+def test_a_person_frees_a_kiosk_folder_through_the_cli_with_its_guardrail(kiosk, prefix, capsys):
+    """`wlxpp reclaim-kiosk`: a dry run by default, which frees nothing and
+    says what keeps the folder; a real run needs `--confirm` repeating the
+    folder and `--nas-root`, as `wlxpp reclaim` does, and frees it through
+    `free_kiosk`."""
+    from wl_xpreproc.cli.report import _kiosk_folder_lines
+
+    root, kiosk_dir, nas_root = kiosk()
+    _all_ready(root, nas_root, prefix)
+    before = _files(kiosk_dir)
+    base = ["reclaim-kiosk", "--kiosk", str(kiosk_dir), "--prefix", prefix]
+    assert _kiosk_folder_lines(root, prefix=prefix) == [
+        f"- `{SID}` — nothing keeps it; `wlxpp reclaim-kiosk --kiosk {kiosk_dir}` frees it (the daemon frees it "
+        "too, when it runs with --auto-reclaim)"]
+
+    assert main(base) == 0
+    out = capsys.readouterr().out
+    assert "nothing keeps it" in out and "DRY RUN" in out
+    assert main([*base, "--no-dry-run", "--nas-root", str(nas_root)]) == 2
+    assert main([*base, "--no-dry-run", "--confirm", str(kiosk_dir)]) == 2
+    assert _files(kiosk_dir) == before
+
+    assert main([*base, "--no-dry-run", "--confirm", str(kiosk_dir), "--nas-root", str(nas_root)]) == 0
+
+    assert not kiosk_dir.exists()
+    assert (archive.KioskReclamation & {"kiosk_dir": str(kiosk_dir)}).fetch1("freed_by") == "person"
+
+
+def test_the_cli_refuses_a_kept_kiosk_folder_naming_why(kiosk, prefix, capsys):
+    root, kiosk_dir, nas_root = kiosk()
+    _all_ready(root, nas_root, prefix, but={("monkB", DAY2)})
+    before = _files(kiosk_dir)
+
+    code = main(["reclaim-kiosk", "--kiosk", str(kiosk_dir), "--prefix", prefix, "--no-dry-run",
+                 "--confirm", str(kiosk_dir), "--nas-root", str(nas_root)])
+
+    assert code == 1
+    out = capsys.readouterr().out
+    assert "refusing:" in out and "monkB" in out
+    assert _files(kiosk_dir) == before

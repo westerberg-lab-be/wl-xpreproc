@@ -391,6 +391,20 @@ def main(argv: list[str] | None = None) -> int:
     reclaim_p.add_argument("--nas-root", type=Path, default=None)
     reclaim_p.add_argument("--prefix", default=DEFAULT_PREFIX)
 
+    # A group-cage kiosk session folder (design spec
+    # `2026-12-13-kiosk-intake-design.md` section 6.11), freed by a person:
+    # the daemon frees one only with --auto-reclaim. The same guardrail as
+    # `reclaim`: a dry run unless --no-dry-run with --confirm repeating the
+    # folder, and --nas-root to prove every archive before deleting.
+    reclaim_kiosk_p = subparsers.add_parser(
+        "reclaim-kiosk", help="preview, or perform, freeing a kiosk session folder from scratch"
+    )
+    reclaim_kiosk_p.add_argument("--kiosk", required=True, help="path to the kiosk session folder")
+    reclaim_kiosk_p.add_argument("--no-dry-run", action="store_true")
+    reclaim_kiosk_p.add_argument("--confirm", default=None)
+    reclaim_kiosk_p.add_argument("--nas-root", type=Path, default=None)
+    reclaim_kiosk_p.add_argument("--prefix", default=DEFAULT_PREFIX)
+
     without_p = subparsers.add_parser(
         "land-without", help="land a stalled session without a system whose transfer never finished"
     )
@@ -689,6 +703,44 @@ def main(argv: list[str] | None = None) -> int:
             f"\nfreed {freed} bytes: {session_dir} is gone. "
             f"`wlxpp rehydrate --session {session_dir} --nas-root <mount>` brings it back."
         )
+        return 0
+
+    if args.group == "reclaim-kiosk":
+        from wl_xpreproc.archive.kiosk import free_kiosk, kiosk_blockers
+        from wl_xpreproc.archive.scratch import Refused, scratch_state
+
+        kiosk_dir = Path(args.kiosk)
+        blockers = kiosk_blockers(kiosk_dir, prefix=args.prefix)
+        print(f"reclaim preview for kiosk folder {kiosk_dir}:")
+        for blocker in blockers:
+            print(f"  [BLOCKED] {blocker}")
+        if not blockers:
+            would_free = sum(p.stat().st_size for p in kiosk_dir.rglob("*") if p.is_file())
+            print(f"  nothing keeps it -- would free {would_free} bytes.")
+        if not args.no_dry_run:
+            print("\nthis was a DRY RUN — nothing was freed.")
+            print("every archive's proof on the share runs only on a real reclamation.")
+            print("re-run with --no-dry-run --confirm <kiosk folder> --nas-root <mount> to proceed.")
+            return 0
+        if args.confirm != args.kiosk:
+            print("\nrefusing: --confirm must repeat the kiosk folder's path exactly.")
+            return 2
+        if args.nas_root is None:
+            print("\nrefusing: a real reclamation needs --nas-root, to prove the archives before deleting anything.")
+            return 2
+        # Everything that must be true before deleting is checked inside
+        # `free_kiosk`, the blockers again among it, so no caller skips it.
+        try:
+            freed = free_kiosk(kiosk_dir, nas_root=args.nas_root, prefix=args.prefix, freed_by="person")
+        except Refused as exc:
+            print(f"\nrefusing: {exc}")
+            return 1
+        except Exception:
+            print(f"\nfailed part-way; the NAS copies were only read. {scratch_state(kiosk_dir)} Details follow.")
+            traceback.print_exc()
+            return 1
+        print(f"\nfreed {freed} bytes: {kiosk_dir} is gone. Its animal-days are in their own archives, and "
+              "what no day copy carries in the kiosk folder's leftovers archive.")
         return 0
 
     if args.group == "rehydrate":
