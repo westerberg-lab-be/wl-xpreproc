@@ -51,3 +51,19 @@ def test_the_first_row_after_a_cut_is_not_read():
 def test_a_map_that_held_over_one_row_after_a_cut_has_no_piece():
     """Its one row is withheld, so there is nothing to read under it."""
     assert _rows([12.0, 12.1]) == [(0, 20, "a", False), (21, 100, "c", True)]
+
+
+@pytest.mark.parametrize("rows, map_, after_cut, readable", [
+    (slice(0, 5), "a", False, True),     # five rows: one velocity window
+    (slice(0, 4), "a", False, False),
+    (slice(10, 16), "a", True, True),    # five read, the first withheld
+    (slice(10, 15), "a", True, False),
+    (slice(0, 50), None, False, False),  # no map
+])
+def test_a_piece_is_read_only_with_a_map_and_a_velocity_window_of_rows(rows, map_, after_cut, readable):
+    """Fewer rows than one velocity window give no velocity, and a detector
+    may refuse them (Nystrom-Holmqvist's `np.gradient` raises on one row): such
+    a piece is withheld, like the row after a cut."""
+    from wl_xpreproc.eye.pieces import Piece
+
+    assert Piece(rows, map_, after_cut).readable is readable

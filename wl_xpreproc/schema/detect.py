@@ -381,7 +381,7 @@ class EyeValidity(dj.Computed):
             loss = read_tracker_loss(path, file_eye)
             labels = np.full(len(gaze), Label.INVALID, dtype=object)
             fractions: dict[str, float] = {}
-            for piece in mapped:
+            for piece in [piece for piece in mapped if piece.readable]:
                 rows = piece.read
                 inside = gaze[rows]
                 mask = validity_labels(
@@ -782,12 +782,8 @@ class EyeDetection(dj.Computed):
             # is the one place in production that runs a detector at all. It
             # reads each piece's rows alone, and its runs are placed back
             # among the recording's rows.
-            spans[eye_value] = [
-                dataclasses.replace(run, start=run.start + piece.read.start, stop=run.stop + piece.read.start)
-                for piece in pieces if piece.map_ is not None
-                for run in detector.detect(
-                    gaze[piece.read], (measured_v if detector.detects_in_geometry else v)[piece.read],
-                    offered[piece.read], fs_hz, detector_params)]
+            spans[eye_value] = _detected(detector, gaze, measured_v if detector.detects_in_geometry else v,
+                                         offered, pieces, fs_hz, detector_params)
             per_eye[eye_value] = (gaze, measured_v, offered)
 
         for eye_value in ("left", "right"):
@@ -2039,6 +2035,8 @@ def _repaired_gaze(path, file_eye: str, pieces: list[Piece], fs_hz: float, valid
         if piece.map_ is None:
             continue
         gaze[piece.rows] = apply_map(piece.map_, raw[piece.rows])
+        if not piece.readable:
+            continue
         gaze[piece.read], repaired[piece.read] = repair_glitches(
             gaze[piece.read], fs_hz, validity_params.max_speed_deg_s, validity_params.max_glitch_ms)
     return gaze, repaired
@@ -2051,15 +2049,31 @@ def _over(values: np.ndarray, pieces: list[Piece], compute) -> np.ndarray:
     wrong."""
     out = np.zeros(values.shape)
     for piece in pieces:
-        if piece.map_ is not None:
+        if piece.readable:
             out[piece.read] = compute(values[piece.read])
     return out
 
 
 def _mapless_note(pieces: list[Piece]) -> str:
-    """The rows this eye has no map for, where it has one for others."""
-    rows = ", ".join(f"{piece.rows.start} to {piece.rows.stop}" for piece in pieces if piece.map_ is None)
-    return f"no usable calibration for rows {rows}, withheld as invalid"[:255] if rows else ""
+    """The rows this eye has no map for, where it has one for others, and
+    those under a map too few to read."""
+    notes = []
+    for words, chosen in (("no usable calibration for rows", [piece for piece in pieces if piece.map_ is None]),
+                          ("too few rows to read at rows", [piece for piece in pieces
+                                                            if piece.map_ is not None and not piece.readable])):
+        if chosen:
+            notes.append(f"{words} {', '.join(f'{piece.rows.start} to {piece.rows.stop}' for piece in chosen)}")
+    return f"{'; '.join(notes)}, withheld as invalid"[:255] if notes else ""
+
+
+def _detected(detector, gaze: np.ndarray, velocity_deg_s: np.ndarray, offered: np.ndarray, pieces: list[Piece],
+              fs_hz: float, params) -> list:
+    """The detector's runs over each readable piece's rows alone, placed
+    back among the recording's rows."""
+    return [dataclasses.replace(run, start=run.start + piece.read.start, stop=run.stop + piece.read.start)
+            for piece in pieces if piece.readable
+            for run in detector.detect(gaze[piece.read], velocity_deg_s[piece.read], offered[piece.read], fs_hz,
+                                       params)]
 
 
 def _gaps_inside(frame_gaps, placed: slice):

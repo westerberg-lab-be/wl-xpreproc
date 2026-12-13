@@ -13,6 +13,12 @@ import dataclasses
 import numpy as np
 
 from wl_xpreproc.eye.calibration import CalibrationMap
+from wl_xpreproc.eye.detect.velocity import _HALF_WINDOW
+
+# The fewest rows a piece is read over: one velocity window. Fewer give no
+# velocity, and a detector may refuse them (Nystrom-Holmqvist's `np.gradient`
+# raises on one row), so such a piece is withheld, like the row after a cut.
+MIN_READ_ROWS = 2 * _HALF_WINDOW + 1
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -28,6 +34,11 @@ class Piece:
     def read(self) -> slice:
         """The rows anything across samples is computed over."""
         return slice(self.rows.start + self.after_cut, self.rows.stop)
+
+    @property
+    def readable(self) -> bool:
+        """Whether anything is computed over it: a map, and `MIN_READ_ROWS`."""
+        return self.map_ is not None and self.read.stop - self.read.start >= MIN_READ_ROWS
 
 
 def pieces(maps: list[tuple[float | None, CalibrationMap | None]], times: np.ndarray,

@@ -50,13 +50,39 @@ def test_a_gap_inside_the_span_is_counted_from_its_first_row():
 
 def test_a_value_made_over_each_piece_is_zero_outside_them():
     """`schema/detect.py::_over`: computed over each piece's rows alone, the
-    first after a change of map left out, as is a piece with no map; zero
-    elsewhere."""
+    first after a change of map left out, as is a piece with no map or too
+    short to read; zero elsewhere."""
     from wl_xpreproc.eye.pieces import Piece
     from wl_xpreproc.schema.detect import _over
 
-    values = np.arange(12.0).reshape(6, 2)
-    out = _over(values, [Piece(slice(1, 3), "a", False), Piece(slice(3, 5), "b", True), Piece(slice(5, 6), None, True)],
-                lambda inside: inside + 100.0)
-    assert out.tolist() == [[0.0, 0.0], [102.0, 103.0], [104.0, 105.0], [0.0, 0.0], [108.0, 109.0], [0.0, 0.0]]
-    assert _over(values, [Piece(slice(0, 6), "a", False)], lambda whole: whole * 2).tolist() == (values * 2).tolist()
+    values = np.arange(40.0).reshape(20, 2)
+    out = _over(values, [Piece(slice(2, 8), "a", False), Piece(slice(8, 14), "b", True),
+                         Piece(slice(14, 20), None, True)], lambda inside: inside + 100.0)
+    made = [*range(2, 8), *range(9, 14)]
+    assert out[made].tolist() == (values[made] + 100.0).tolist()
+    assert not out[[0, 1, 8, *range(14, 20)]].any()
+    assert _over(values, [Piece(slice(0, 20), "a", False)], lambda whole: whole * 2).tolist() == (values * 2).tolist()
+    short = [Piece(slice(0, 6), "a", False), Piece(slice(6, 9), "b", True)]  # two rows read
+    assert _over(np.ones((9, 2)), short, lambda inside: inside)[6:].tolist() == [[0.0, 0.0]] * 3
+
+
+def test_a_detector_reads_each_readable_piece_and_never_a_short_one():
+    """`schema/detect.py::_detected`: each piece's runs are found on its rows
+    alone and placed back among the recording's; a piece too short to read is
+    not handed to a detector at all (Nystrom-Holmqvist raises on one row)."""
+    from wl_xpreproc.eye.detect.registry import DETECTORS
+    from wl_xpreproc.eye.pieces import Piece
+    from wl_xpreproc.schema.detect import _detected
+
+    detector = DETECTORS["nystrom_holmqvist"]
+    rng = np.random.default_rng(0)
+    gaze = np.cumsum(rng.normal(0, 0.01, (1002, 2)), axis=0)
+    gaze[500:] += 8.0  # a saccade-sized step inside the first piece
+    velocity = np.vstack([np.zeros((1, 2)), np.diff(gaze, axis=0) * 500.0])
+    offered = np.full(len(gaze), None, dtype=object)
+    pieces = [Piece(slice(0, 1000), "a", False), Piece(slice(1000, 1002), "b", True)]
+
+    runs = _detected(detector, gaze, velocity, offered, pieces, 500.0, detector.defaults)
+    assert runs and all(run.stop <= 1000 for run in runs)
+    alone = detector.detect(gaze[:1000], velocity[:1000], offered[:1000], 500.0, detector.defaults)
+    assert [(run.start, run.stop, run.label) for run in runs] == [(run.start, run.stop, run.label) for run in alone]

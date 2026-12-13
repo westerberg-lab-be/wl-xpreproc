@@ -163,3 +163,51 @@ def test_every_velocity_is_taken_over_one_maps_rows(sessions, tmp_path_factory, 
     _times, pieces = _rows(session)
     assert len(pieces) == 2 and lengths
     assert max(lengths) == max(piece.read.stop - piece.read.start for piece in pieces)
+
+
+def test_an_eye_with_no_map_after_the_change_leaves_the_other_eyes_events(dj_conn, tmp_path_factory, prefix, monkeypatch):
+    """One eye mapless in one stretch: it is withheld there, the other eye and
+    the other stretch keep theirs, and the conjunction there is the other
+    eye's. Both eyes hold the same targets, so neither fit can fail alone:
+    the detection stage is handed the right eye's second map as missing."""
+    import dataclasses
+
+    from wl_xpreproc import daemon
+    from wl_xpreproc.schema import detect, eye
+
+    daemon.activate_all(prefix=prefix)
+    session = land(tmp_path_factory, *rerun())
+    key = session[0]
+    real = eye.session_maps
+
+    def right_lost_after(session_key, eye_value):
+        maps = real(session_key, eye_value)
+        if eye_value == "right" and session_key == key:
+            maps = [maps[0], *(dataclasses.replace(entry, map_=None) for entry in maps[1:])]
+        return maps
+
+    monkeypatch.setattr(eye, "session_maps", right_lost_after)
+    daemon.run_once(prefix=prefix)
+    _times, pieces = _rows(session)
+    cut = pieces[1].rows.start
+
+    def events(trace):
+        return [row for row in (detect.EyeDetection.Run & key & {"trace": trace}).to_dicts()
+                if row["label"] not in ("invalid", "lost")]
+
+    assert any(row["run_start"] > cut for row in events("left"))
+    assert any(row["run_stop"] <= cut for row in events("right"))
+    assert not any(row["run_stop"] > cut for row in events("right"))
+    # Where one eye is withheld the conjunction is the other eye's (design
+    # spec `2026-09-28-both-eyes-fallback-design.md`).
+    def after(trace):
+        return {(*[value for column, value in row.items() if "paramset" in column], row["run_start"], row["run_stop"],
+                 row["label"]) for row in events(trace) if row["run_start"] > cut}
+
+    assert after("conjunction") and after("conjunction") <= after("left")
+    right, mask = _mask(key, "right")
+    assert right["status"] == "computed" and f"rows {cut} to " in right["reason"]
+    assert {row["label"] for row in mask if row["run_stop"] > cut} == {"invalid"}
+    assert _mask(key, "left")[0]["reason"] == ""
+    per_eye = (detect.EyeDetection & key & "trace != 'conjunction'").to_dicts()
+    assert {row["status"] for row in per_eye} == {"computed"}
