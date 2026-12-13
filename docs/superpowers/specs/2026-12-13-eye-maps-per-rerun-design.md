@@ -54,6 +54,11 @@ map came from them. Every other fixation belongs to the stretch it was made in.
 **4. A borrowed rig map** is taken as it stood at the stretch's first task trial, with any shift made by then.
 On a usual day the rig starts from the last session's map and moves it to the day's first central dot. Without
 that move, a day with no calibration would have no gaze. Shifts made later in the stretch are not applied.
+*Amended 2026-12-13, by the PI's ruling relayed from wl-xcon:* on an ordinary day the rig uses last session's
+matching map from the session's first task trial, **unshifted** and with a warning, until the calibration block runs.
+So a borrowed rig map for the stretch before the block carries no shift, and it is still taken only if it comes
+within 3° of the stretch's own fixations. Our own fit for that stretch still comes first, as the ruling on
+amendment 1.3 already says: the rig's choice is recorded, not applied over our fit.
 
 **5. Saccades at a cut.** Gaze can jump where the map changes, and that jump is not an eye movement. Glitch
 repair, speed, the validity mask and every detector run on each stretch separately, so no event crosses a cut.
