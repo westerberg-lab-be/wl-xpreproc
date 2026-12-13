@@ -742,17 +742,19 @@ def _eye(session_key: dict, session_dir: Path, blocks: BlockSet, validity_idx: i
         file_eye = eye.capitalize()
         columns = read_columns(path, [f"{file_eye}{name}" for name in PUPIL_COLUMNS])
         pupil[eye] = np.column_stack([columns[f"{file_eye}{name}"] for name in PUPIL_COLUMNS])[keep]
-        rows = (eye_schema.EyeCalibration & {**session_key, "eye": eye}).to_dicts()
-        map_ = eye_schema._map_from_row(rows[0]) if rows else None
-        if map_ is None:
+        maps = eye_schema.session_maps(session_key, eye)
+        pieces = eye_schema.map_pieces(maps, segment, offsets, placed)
+        if all(piece.map_ is None for piece in pieces):
             gaze[eye] = None
             continue
         calibrated.append(eye)
-        calibration.append({"eye": eye, **{k: v for k, v in rows[0].items() if k not in ("subject", "session_datetime", "eye")}})
-        # The gaze the mask and every detector read: repaired over the span's
-        # rows alone (`detect._repaired_gaze`).
-        repaired_gaze, repaired = detect._repaired_gaze(path, file_eye, map_, recording.fs_hz, validity_params,
-                                                        placed)
+        # Every map of the eye, one it has none for included, with its reason.
+        calibration += [{**entry.row, "eye": eye, "map_number": entry.number, "start_s": entry.start_s}
+                        for entry in maps]
+        # The gaze the mask and every detector read: each stretch under its
+        # own map, repaired over the span's rows alone
+        # (`detect._repaired_gaze`).
+        repaired_gaze, repaired = detect._repaired_gaze(path, file_eye, pieces, recording.fs_hz, validity_params)
         gaze[eye] = repaired_gaze[keep]
         repairs[eye] = _runs_to_intervals(true_runs(repaired), edges, blocks, placed)
         mask_runs = (detect.EyeValidity.Run & {**session_key, "eye": eye, "paramset_type": "eye_validity",
@@ -1064,8 +1066,11 @@ def gather(activation_key: dict) -> Gathered:
     blocks = _blocks(run_rows, session_key)
     for block in blocks:
         block["n_trials"] = sum(1 for trial in trials if trial["block_id"] == block["block_number"])
+    from wl_xpreproc.events.eyemaps import read_eye_maps
     from wl_xpreproc.events.rigruns import read_rig_runs
     from wl_xpreproc.events.rigtrials import read_rig_trials
+    from wl_xpreproc.nwb.eye import map_notes
+    from wl_xpreproc.nwb.rig_record import eye_map_rows
     from wl_xpreproc.nwb.run_record import run_record
     from wl_xpreproc.nwb.trial_record import places
 
@@ -1083,9 +1088,15 @@ def gather(activation_key: dict) -> Gathered:
     run_tables, run_notes = run_record(run_out, blocks, rig_runs, places(record))
     rig_tables.update(run_tables)
     condition_notes += run_notes
+    map_log = read_eye_maps(session_dir)
+    rig_tables["eye_map_log"] = eye_map_rows(map_log)
+    if map_log is not None:
+        condition_notes += [f"the rig's eye-map record, {problem}, so it is left out" for problem in map_log.problems]
     rig_record = _rig_record(session_key, {row["run_number"] for row in run_rows})
     if rig_record is not None:
         condition_notes += rig_record["change_notes"]
+    if eye is not None:
+        condition_notes += map_notes(eye.get("calibration", []))
     # A demo says it is one, at the end of its description (the demo marking).
     demo = next(({"gaze": row["gaze"], "noise_deg": row["noise_deg"],
                   "stand_in_housings": None if row["stand_in_housings"] is None else bool(row["stand_in_housings"])}

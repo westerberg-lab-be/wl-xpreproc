@@ -29,7 +29,15 @@ CASES: dict[str, dict] = {
     "demo": {"kind": "demo", "subject": "frzdemo1", "session_id": "2024-02-02_01"},
     "two-montages-m1": {"kind": "montages", "subject": "frzmont1", "session_id": "2024-02-03_01", "montage_id": 1},
     "two-montages-m2": {"kind": "montages", "subject": "frzmont1", "session_id": "2024-02-03_01", "montage_id": 2},
+    "eye-maps": {"kind": "eye-maps", "subject": "frzmaps1", "session_id": "2024-02-04_01", "layout": 2},
 }
+
+
+def cases_of(layout: int) -> list[str]:
+    """The cases frozen under `layout`: each is frozen once, under the
+    layout that first had something to show by it, and rebuilt by every later
+    writer (`test_nwb_frozen_rebuild.py`)."""
+    return [case for case, spec in CASES.items() if spec.get("layout", 1) == layout]
 
 #: What each kind is, for `inputs.json`.
 KINDS = {
@@ -41,6 +49,9 @@ KINDS = {
     "demo": "a synthetic session the rig marked a demo (rig_record {'demo': true}), canonical over montage 1",
     "montages": "a synthetic session whose SpikeGLX restarts at 4 s inside run 1 with bank 1: two montages, "
                 "canonical over each (tests/schema/test_nwb_probes.py's bank change)",
+    "eye-maps": "a synthetic session whose eye-calibration dots were run again partway and the new map put in use, "
+                "with the rig's eye_maps.jsonl (tests/schema/eye_maps_session.py's rerun): two eye maps, canonical "
+                "over montage 0",
 }
 
 
@@ -82,6 +93,24 @@ def _eye(daemon_module, prefix, tmp_path_factory, case, spec):
     activation = accept(_request(key, f"frozen-{case}", _montage(runs), runs), prefix=prefix)
     daemon_module.run_once(prefix=prefix)
     return key, activation
+
+
+def eye_maps_file(daemon_module, prefix, tmp_path_factory, key_prefix, session):
+    """The rerun session in one run, accepted as a canonical. Returns its
+    key, its activation and its landed folder."""
+    from tests.schema.eye_maps_session import land, rerun
+    from tests.schema.test_nwb_build import _montage, _request
+    from wl_xpreproc.responder.jobs import accept
+    from wl_xpreproc.schema import core
+
+    key, session_dir, _segment = land(tmp_path_factory, *rerun(), session=session, recipe_update={"runs": True})
+    daemon_module.run_once(prefix=prefix)
+    runs = [{"run_number": row["run_number"], "start_s": row["run_start_time"], "end_s": row["run_stop_time"],
+             "works_run_id": f"wr-{row['run_number']}"}
+            for row in (core.Run & key).to_dicts(order_by="run_number")]
+    activation = accept(_request(key, key_prefix, _montage(runs), runs), prefix=prefix)
+    daemon_module.run_once(prefix=prefix)
+    return key, activation, session_dir
 
 
 def _demo(daemon_module, prefix, tmp_path_factory, case, spec):
@@ -134,6 +163,13 @@ def build_cases(daemon_module, prefix, tmp_path_factory, names, source_of) -> di
                                                      "supersedes_activation_id": activations[spec["of"]]["activation_id"]})
         elif kind == "eye":
             key, activation = _eye(daemon_module, prefix, tmp_path_factory, case, spec)
+        elif kind == "eye-maps":
+            from types import SimpleNamespace
+
+            key, activation, _dir = eye_maps_file(
+                daemon_module, prefix, tmp_path_factory, f"frozen-{case}",
+                SimpleNamespace(subject=spec["subject"], session_id=spec["session_id"],
+                                session_datetime=_day(spec["session_id"])))
         elif kind == "demo":
             key, activation = _demo(daemon_module, prefix, tmp_path_factory, case, spec)
         else:

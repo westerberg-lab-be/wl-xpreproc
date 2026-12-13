@@ -24,6 +24,9 @@ account, issuer or token (its decision 6).
 (`nwb/run_record.py`), by `add_rig_tables`, which makes the module if the
 session has no record of its own.
 
+**Its eye maps** (design spec `2026-12-13-eye-maps-per-rerun-design.md`):
+`eye_map_log`, every row of `xcon/eye_maps.jsonl`, by `eye_map_rows`.
+
 Written only for a session wl-xcon ran (`gather.py::_rig_record`)."""
 
 from __future__ import annotations
@@ -34,6 +37,7 @@ import math
 from pynwb import NWBFile
 from pynwb.core import DynamicTable
 
+from wl_xpreproc.events.eyemaps import EyeMapLog
 from wl_xpreproc.events.rigtrials import CONSOLE_KEYS
 from wl_xpreproc.nwb.columns import column
 
@@ -175,6 +179,24 @@ TABLES: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
          ("possible_avoidance", "1 when flagged as possible avoidance, 0 when not, -1 if not recorded."),
          ("drummed", "Its drummed tries."),
          ("failing", "Its failed tries in a row while being drummed as the run ended."))),
+    "eye_map_log": (
+        "Each new eye map, each shift of one and each decision about one the rig made, from its record "
+        "(xcon/eye_maps.jsonl), in order. The rig's own maps, which the animal was held to; the gaze in this file is "
+        "under eye_calibration's, fitted to the recording.",
+        (("kind", "map (both eyes' new maps), shift (a drift correction, which moves the map before it), or a "
+              "row that changes no map, as written: choice, switch or setting."),
+         ("version", "The map version in force after the row; a trial's mapping_version names one."),
+         ("was", "The version in force before it."),
+         ("trial_id", "The trial it came in or after (-1 if not recorded)."),
+         ("by_kind", "Who did it, by kind only: box, member or system (the rig itself) ('' if not recorded)."),
+         ("choice", "What a choice row chose, in the rig's word ('' for any other row)."),
+         ("why", "Why, in the rig's words ('' if not recorded)."),
+         ("details", "The whole row as wl-xcon wrote it, as JSON text: each eye's map, its scores and the "
+                 "fixations it rests on, or its shift, net being the sum since the map was put in force. Any "
+                 "actor in it is its kind only, never its name or account."),
+         ("rig_clock_s", "The rig's own instant, POSIX seconds on its clock: its bookkeeping, not a time on the "
+                     "session's clock (NaN if none).")),
+    ),
 }
 
 
@@ -188,6 +210,15 @@ def _module(nwb: NWBFile, description: str = DESCRIPTION):
     if "rig_record" in nwb.processing:
         return nwb.processing["rig_record"]
     return nwb.create_processing_module(name="rig_record", description=description)
+
+
+def eye_map_rows(log: EyeMapLog | None) -> list[dict]:
+    """The rig's eye-map record as `eye_map_log`'s rows, in its order."""
+    return [{"kind": row.row, "version": row.version, "was": row.was,
+             "trial_id": -1 if row.trial_number is None else row.trial_number, "by_kind": row.by_kind or "",
+             "choice": row.choice or "", "why": row.why or "", "details": row.text,
+             "rig_clock_s": math.nan if row.at is None else row.at}
+            for row in (() if log is None else log.rows)]
 
 
 def add_rig_tables(nwb: NWBFile, tables: dict[str, list[dict]]) -> None:

@@ -8,7 +8,7 @@ module imports nothing, so the reader can read it without the writer's
 libraries."""
 
 #: The layout the builder writes.
-LAYOUT = 1
+LAYOUT = 2
 
 #: The one-row table that carries the layout number and the file's identity.
 IDENTITY_MODULE = "wl_xpreproc"

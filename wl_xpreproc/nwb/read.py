@@ -28,7 +28,7 @@ from wl_xpreproc.nwb.layout import IDENTITY_PATH
 Table = dict[str, np.ndarray]
 
 # Each layout this reader has a branch for.
-_BRANCHES = (1,)
+_BRANCHES = (1, 2)
 
 
 class ReadRefused(Exception):
@@ -148,6 +148,9 @@ def _branch(number: int):
     if number == 1:
         from wl_xpreproc.nwb.read_layouts import v1
         return v1
+    if number == 2:
+        from wl_xpreproc.nwb.read_layouts import v2
+        return v2
     raise LayoutUnknown(f"layout {number} has no branch")  # unreachable: `_layout` refused it
 
 

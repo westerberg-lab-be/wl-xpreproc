@@ -67,6 +67,12 @@ COLUMNS: dict[str, str] = {
                        "Each realization's macaque_row is its calibration's macaque luminance row, and a set's design "
                        "is how it was generated (null for one written by hand). As JSON text ('' where its run had realized every luminance it drew, as its "
                        "run's color_sets or an earlier trial's color_realized give them, or if not recorded)."),
+    "mapping_version": ("The rig's version of the eye's map in force when the trial started, as its line says: a key "
+                        "into rig_record/eye_map_log's version, not eye_calibration's map_number. 0 is the rig saying"
+                        " it had no map; -1 where the trial has no line or the session had no gaze."),
+    "interlude": ("eye_calibration for a trial of a rerun of the eye-calibration dots, shown in the middle of a"
+                  " run: no trial of its task, so it is in no condition's counts or settings ('' for every "
+                  "other trial)."),
 }
 PLANNED_COLUMNS: dict[str, str] = {
     "planned_cycle": f"A sequence-balanced block's planned cycle for it, from 0; {_NONE}.",
@@ -106,7 +112,7 @@ def _value(name: str, rig: RigTrial | None, place: dict, unplaced: list[int]):
     if name == "fluid_ml":
         return math.nan if rig is None or rig.fluid_ml is None else rig.fluid_ml
     if rig is None:
-        return -1 if name in ("shown", "repeat_of", "at_once", "drummed", "stepped") else ""
+        return -1 if name in ("shown", "repeat_of", "at_once", "drummed", "stepped", "mapping_version") else ""
     if name == "rig_outcome":
         return rig.outcome
     if name == "repeat_of":
@@ -119,6 +125,8 @@ def _value(name: str, rig: RigTrial | None, place: dict, unplaced: list[int]):
         return found
     if name in ("shown", "at_once", "drummed", "stepped"):
         return _flag(getattr(rig, name))
+    if name == "mapping_version":
+        return _whole(rig.mapping_version)
     if name in ("aids", "overridden", "live", "eased"):
         return _joined(getattr(rig, name))
     if name in ("drawn", "color_realized"):

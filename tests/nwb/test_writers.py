@@ -434,8 +434,8 @@ def test_an_eye_with_no_calibration_has_no_gaze(tmp_path):
 def test_the_eye_tables(tmp_path):
     from wl_xpreproc.nwb.eye import add_eye_tables
 
-    calibration = [{"eye": "left", "calibration_source": "fitted", "calibration_model": "affine",
-                    "gx_const": 0.1, "gx_dx": 1.0, "gx_dy": 0.0, "gx_dx2": None, "gx_dy2": None, "gx_dxdy": None,
+    calibration = [{"eye": "left", "map_number": 1, "start_s": None,
+                    "calibration_source": "fitted", "calibration_model": "affine", "gx_const": 0.1, "gx_dx": 1.0, "gx_dy": 0.0, "gx_dx2": None, "gx_dy2": None, "gx_dxdy": None,
                     "gy_const": 0.0, "gy_dx": 0.0, "gy_dy": 1.0, "gy_dx2": None, "gy_dy2": None, "gy_dxdy": None,
                     "validation_error_deg": 0.4, "n_points": 9, "residual_deg_rms": 0.3, "residual_deg_max": 0.8,
                     "reason": ""}]

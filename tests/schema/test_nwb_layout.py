@@ -1,7 +1,8 @@
-"""Every file the builder writes matches layout 1's declaration (design spec
+"""Every file the builder writes matches its layout's declaration (design spec
 `2026-12-08-nwb-reader-design.md` section 6, guard test 1): an eye session
 with every detector, a session whose rig wrote every field, and a session
-with two montages, both its files. A writer change to anything the builder
+with two montages, both its files; a session with two eye maps is
+`test_nwb_eye_maps.py`'s. A writer change to anything the builder
 writes fails here until the layout number moves."""
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from tests.schema.test_nwb_probes import _canonical, _new_session, _position, _p
 from tests.schema.test_spikeglx_restart import RESTART
 from tests.schema.test_spikeglx_restart import _session as _restart_session
 from tests.synth.test_peripherals import CONSOLE_RIG, MIX_BLOCKS, MIX_MONTAGES
+from wl_xpreproc.nwb.layout import LAYOUT
 
 
 @pytest.fixture(scope="module")
@@ -87,9 +89,9 @@ def built(daemon_module, prefix, tmp_path_factory):
 
 
 @pytest.mark.parametrize("case", ["eye", "rig", "montages"])
-def test_every_built_file_matches_layout_1(built, case):
+def test_every_built_file_matches_its_layout(built, case):
     from wl_xpreproc.nwb.read_layouts.declared import findings, load
 
     for result in built[case]:
         assert result.status == "written", (result.reason, result.findings)
-        assert findings(result.path, load(1)) == []
+        assert findings(result.path, load(LAYOUT)) == []

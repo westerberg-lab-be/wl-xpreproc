@@ -94,18 +94,38 @@ def add_eye_series(nwb: NWBFile, times: np.ndarray, gaze: dict, pupil: dict) -> 
         module.add(PupilTracking(time_series=pupil_series))
 
 
+def map_notes(calibration: list[dict]) -> list[str]:
+    """One note per later map, for a session calibrated again partway."""
+    later = sorted({row["map_number"]: row["start_s"] for row in calibration if row["map_number"] > 1}.items())
+    notes = []
+    for number, start_s in later:
+        how = ", ".join(f"{row['eye']} {row['calibration_source'].replace('_', ' ')}"
+                        for row in sorted(calibration, key=lambda row: row["eye"]) if row["map_number"] == number)
+        notes.append(f"the session has {later[-1][0]} eye maps: the eyes were calibrated again, and gaze from "
+                     f"{start_s:.3f} s on is under map {number} ({how}; eye_calibration)")
+    return notes
+
+
 def add_eye_tables(nwb: NWBFile, calibration: list[dict], validity: dict, repairs: dict) -> None:
-    """`eye_calibration` (one row per calibrated eye), and per eye the
+    """`eye_calibration` (one row per calibrated eye and map; the map's
+    number and start only where a session has more than one, design spec
+    `2026-12-13-eye-maps-per-rerun-design.md`), and per eye the
     stretches the mask withheld (`eye_validity_{eye}`, with their label) and
     the stretches `glitch.py` repaired (`eye_glitch_repairs_{eye}`), each
     `(start_s, stop_s[, label])`."""
     module = behavior_module(nwb)
     if calibration:
-        rows = sorted(calibration, key=lambda row: row["eye"])
+        rows = sorted(calibration, key=lambda row: (row["eye"], row["map_number"]))
+        numbered = [] if all(row["map_number"] == 1 for row in rows) else [
+            column("map_number", "Which of the eye's maps, counted from 1: the eye was calibrated again during the "
+                                 "session, and each stretch's gaze is under its own.", [r["map_number"] for r in rows]),
+            column("start_time", "When the map starts to hold, session seconds, to the eye's next map (NaN for the "
+                                 "first, which holds from the session's start).",
+                   [np.nan if r["start_s"] is None else r["start_s"] for r in rows])]
         module.add(DynamicTable(
             name="eye_calibration",
             description="EyeCalibration: each eye's calibration map and its quality (NaN where not applicable).",
-            columns=[column("eye", "left or right.", [r["eye"] for r in rows]),
+            columns=[column("eye", "left or right.", [r["eye"] for r in rows]), *numbered,
                      *[column(field, field.replace("_", " ") + ".",
                               [(np.nan if r.get(field) is None else r[field]) if field not in ("calibration_source", "calibration_model", "reason")
                                else (r.get(field) or "") for r in rows])

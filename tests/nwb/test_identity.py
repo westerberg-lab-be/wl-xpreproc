@@ -8,6 +8,7 @@ import datetime
 import json
 
 from tests.nwb.test_describe import SESSION, _gathered
+from wl_xpreproc.nwb.layout import LAYOUT
 
 ORDER = ["layout", "identifier", "subject", "session_id", "session_datetime", "rig", "montage_id", "role",
          "activation_id", "supersedes_activation_id", "demo"]
@@ -21,7 +22,7 @@ def test_identity_row_carries_every_field():
     row = identity_row(data)
 
     assert list(row) == ORDER
-    assert row["layout"] == 1
+    assert row["layout"] == LAYOUT
     assert row["supersedes_activation_id"] == -1
     assert row["demo"] == ""
     assert row["rig"] == ""
