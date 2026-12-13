@@ -23,6 +23,15 @@ Three tests hold them:
 - `tests/schema/test_nwb_frozen_rebuild.py`: each file, rebuilt from its inputs, still means what it
   meant.
 
+A case is frozen once, under the layout that first had something to show by it, and every later
+writer must still rebuild it.
+
+## v2's case
+
+| case | what it is |
+|---|---|
+| `eye-maps` | a synthetic session whose eye-calibration dots were run again partway and the new map put in use: two eye maps, and the rig's record of them |
+
 ## v1's cases
 
 | case | what it is |
