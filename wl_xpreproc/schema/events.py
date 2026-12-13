@@ -92,9 +92,10 @@ class KioskCut(dj.Manual):
     # Key: (subject, session_datetime).
     -> pipeline.Session
     ---
-    kept         : int            # events kept: the day's trials, the runs and blocks open at them and their ends, every decode error
+    kept         : int            # events kept: the day's trials (a decode error inside one with it), the runs and blocks open at them and their ends
     other_trials : int            # trials of another animal or another day dropped, each with its words
     unattributed : int            # events dropped as no one's: starts not this animal's or open at none of its trials, ends no ended row gives it or of no run of this day's, a numberless trial's words, the kiosk's own codes
+    stray_decode_errors : int     # the kiosk session's decode errors in no trial (or a numberless one): kept by no animal-day, the same count on each of its days
     behind       : varchar(1024)  # the files of the animal's record left short, ", "-joined; empty when whole
     """
 
@@ -491,7 +492,7 @@ def _cut_to_kiosk_day(session_key: dict, session_dir: Path, clock) -> tuple[list
             f"kiosk day: trial number {over[0]} is above {TRIAL_ID_MAX}{more}, the largest trial_id "
             "element-event can hold; the day is refused rather than the trial left out")
     row = {**session_key, "kept": counts.kept, "other_trials": counts.other_trials,
-           "unattributed": counts.unattributed,
+           "unattributed": counts.unattributed, "stray_decode_errors": counts.stray_decode_errors,
            "behind": _clip(", ".join(behind_files(session_dir, day.animal_folder)), 1024)}
     return kept, row
 

@@ -1234,6 +1234,20 @@ class TimingProvenance(dj.Computed):
                 # one clock has no fill, and its own words are its codes.
                 clock = clock_for(session_key, session_dir)
                 syncbox_events = clock.decoded()
+                from wl_xpreproc.contracts.kiosk import read_kiosk_day
+
+                if read_kiosk_day(session_dir) is not None:
+                    # A kiosk day's decode errors are its own day's: the
+                    # stream as its events were built from, cut down to the
+                    # animal's day (the user's decision on the kiosk intake's
+                    # final review, I4). A day the cut refuses has no events
+                    # to own an error, and keeps the stream's count, as before.
+                    from wl_xpreproc.schema.events import session_stream
+
+                    try:
+                        syncbox_events = session_stream(session_key, session_dir, clock)
+                    except ValueError:
+                        pass
                 n_session_words = len(clock.codes())
                 box = bridges.bridged_session(session_dir)
                 syncbox_pairs = box.own_codes()

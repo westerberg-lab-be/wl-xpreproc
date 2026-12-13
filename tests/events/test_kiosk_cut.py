@@ -1,8 +1,8 @@
 """The shared sync-box stream cut down to one kiosk animal's lab day, before
 assembly (design spec `2026-12-13-kiosk-intake-design.md` section 6.5): a
 trial's codes are kept when its `TRIAL_NUMBER` is the day's, a run or block
-start when it is the animal's and open at one of those trials, and every
-`DecodeError`; the rest is dropped and counted, never given to an animal by
+start when it is the animal's and open at one of those trials, and a
+`DecodeError` inside one of those trials; the rest is dropped and counted, never given to an animal by
 guessing. Ends are the next task's (plan `2026-12-13-kiosk-intake.md`,
 Task 7): here they are dropped and counted."""
 
@@ -180,22 +180,30 @@ def test_a_lost_marker_never_joins_two_animals_trials():
     assert counts.other_trials == 2
 
 
-def test_decode_errors_are_kept():
-    """A lost word is still seen: every `DecodeError` is kept in its place,
-    whoever's trial it fell in. A trial whose number was lost is no one's: its
-    words are dropped and counted, its error kept."""
+def test_a_decode_error_is_kept_only_by_the_day_whose_trial_holds_it():
+    """A decode error counts against the animal-day whose kept trial holds it
+    and no other (the user's decision on the final review's I4, "Only its
+    own day"): one inside another animal's trial goes with that trial, and
+    one in no trial, or in a trial whose number was lost, is kept by no
+    animal-day and counted as the kiosk session's (`stray_decode_errors`)."""
     s = _Stream()
-    a_one = s.trial(1)
-    first = s.error()  # between trials
+    s.code(Marker.TRIAL_START), s.number(1)
+    own = s.error()  # inside this animal's trial
+    s.code(Marker.TRIAL_CORRECT), s.code(Marker.TRIAL_END)
+    a_one = s.events[:]
+    s.error()  # between trials
     s.code(Marker.TRIAL_START)
-    second = s.error()  # where a trial's number was
+    s.error()  # where a trial's number was
     s.code(Marker.TRIAL_CORRECT), s.code(Marker.TRIAL_END)
     s.code(Marker.TRIAL_START), s.number(2)
-    third = s.error()  # inside another animal's trial
+    s.error()  # inside another animal's trial
     s.code(Marker.TRIAL_END)
 
     kept, counts = cut_for_day(s.events, frozenset({1}), frozenset(), frozenset())
+    other, other_counts = cut_for_day(s.events, frozenset({2}), frozenset(), frozenset())
 
-    assert kept == [*a_one, first, second, third]
+    assert own in kept and kept == a_one
     # The numberless trial's three markers; trial 2 is another's.
-    assert counts == CutCounts(kept=7, other_trials=1, unattributed=3)
+    assert counts == CutCounts(kept=5, other_trials=1, unattributed=3, stray_decode_errors=2)
+    assert [e for e in other if isinstance(e, DecodeError)] == [s.events[-2]]
+    assert other_counts.stray_decode_errors == 2

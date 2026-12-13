@@ -572,11 +572,20 @@ class CutCounts:
     trials, an end no `ended` row gives this animal or whose run or block is
     not this day's, a trial's words whose number was lost, and every other
     code outside a trial (the kiosk's own run codes, the 4136 after a stop,
-    `SESSION_RESUMED`)."""
+    `SESSION_RESUMED`).
+
+    `stray_decode_errors` is the kiosk session's, not the day's: the decode
+    errors of the whole stream that fall in no trial, or in a trial whose
+    number was lost, so that no animal-day keeps them (the user's decision on
+    the final review's I4, "Only its own day"). The trials are the stream's,
+    the same for every animal, so every day of a kiosk session counts the
+    same number. A decode error inside a trial goes with its trial: kept by
+    that trial's day, dropped with it from every other."""
 
     kept: int
     other_trials: int
     unattributed: int
+    stray_decode_errors: int = 0
 
 
 def _trial_number(words: tuple[int, ...]) -> int:
@@ -619,8 +628,13 @@ def cut_for_day(decoded: list[DecodedEvent], trials: frozenset[int], wire_runs: 
       `animal_trials`, every trial number its record holds (without it, none
       is known). An end of the animal's closes its run or block either way.
       An end at no place, or at one no row gives this animal, is no one's.
-    - **every `DecodeError`**, wherever it falls, so a lost word is still
-      seen.
+    - **a `DecodeError` inside one of those trials**, with its trial's
+      words: a decode error counts against the animal-day whose kept trial
+      holds it, and no other (the user's decision on the final review's I4,
+      "Only its own day"; until then every error was kept in every day, so
+      one lost word put every animal-day of a kiosk session at tier D). One
+      in no trial, or in a trial whose number was lost, is kept by no day
+      and counted as the kiosk session's (`CutCounts.stray_decode_errors`).
 
     **Every start and end is out of a trial** on wl-xcon's wire (a block's
     `BLOCK_START` just before its trial's `TRIAL_START`, ends at a boundary;
@@ -633,7 +647,7 @@ def cut_for_day(decoded: list[DecodedEvent], trials: frozenset[int], wire_runs: 
     if places is not None and len(places) != len(decoded):
         raise ValueError(f"{len(places)} places for {len(decoded)} decoded events")
     keep: set[int] = set()
-    other_trials = unattributed = 0
+    other_trials = unattributed = stray = 0
     # The animal's most recent run and block start, and whether it is kept.
     latest: dict[Escape, int] = {}
     span: list[int] | None = None  # the open trial's words, by index
@@ -643,14 +657,16 @@ def cut_for_day(decoded: list[DecodedEvent], trials: frozenset[int], wire_runs: 
     own_day: bool | None = None
 
     def close() -> None:
-        nonlocal span, span_number, other_trials, unattributed
+        nonlocal span, span_number, other_trials, unattributed, stray
         if span is not None:
             if span_number in trials:
                 keep.update(span)
             elif span_number is not None:
                 other_trials += 1
             else:
-                unattributed += len(span)
+                errors = sum(1 for index in span if isinstance(decoded[index], DecodeError))
+                stray += errors
+                unattributed += len(span) - errors
         span, span_number = None, None
 
     def retire(level: Escape) -> None:
@@ -665,7 +681,11 @@ def cut_for_day(decoded: list[DecodedEvent], trials: frozenset[int], wire_runs: 
 
     for index, event in enumerate(decoded):
         if isinstance(event, DecodeError):
-            keep.add(index)
+            # Inside a trial it goes with the trial; in none, it is no day's.
+            if span is None:
+                stray += 1
+            else:
+                span.append(index)
             continue
         if isinstance(event, PayloadEvent) and event.escape in (Escape.RUN_START, Escape.BLOCK_START):
             close()
@@ -714,4 +734,5 @@ def cut_for_day(decoded: list[DecodedEvent], trials: frozenset[int], wire_runs: 
     close()
     unattributed += sum(1 for index in latest.values() if index not in keep)
     kept = [decoded[index] for index in sorted(keep)]
-    return kept, CutCounts(kept=len(kept), other_trials=other_trials, unattributed=unattributed)
+    return kept, CutCounts(kept=len(kept), other_trials=other_trials, unattributed=unattributed,
+                           stray_decode_errors=stray)

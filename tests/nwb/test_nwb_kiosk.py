@@ -221,6 +221,45 @@ def test_a_kiosk_day_whose_lines_disagree_with_its_codes_is_tier_d(daemon_module
     assert _tier(keys[(animal_id(second), DAY)]) == "C"
 
 
+def test_a_decode_error_inside_a_trial_puts_only_its_day_at_tier_d(daemon_module, prefix, tmp_path_factory):
+    """A decode error counts against the animal-day whose kept trial holds it
+    (the user's decision on the final review's I4, "Only its own day"): one
+    inside the first animal's first trial puts that day alone at D, and each
+    other animal-day stays C."""
+    import dataclasses
+
+    from tests.schema.frozen_cases import kiosk_spec, land_kiosk
+    from wl_xpreproc.contracts.animals import animal_id
+    from wl_xpreproc.schema import events
+
+    first, second, drinker = (new_animal().subject for _ in range(3))
+    spec = dataclasses.replace(kiosk_spec(first, second, drinker, DAY), garbled=((1, "in"),))
+
+    keys = land_kiosk(daemon_module, prefix, tmp_path_factory, f"{first}-garbled-in", spec)
+
+    tiers = {day: _tier(key) for day, key in keys.items()}
+    assert tiers.pop((animal_id(first), DAY)) == "D"
+    assert set(tiers.values()) == {"C"} and len(tiers) == 3
+    assert {(events.KioskCut & key).fetch1("stray_decode_errors") for key in keys.values()} == {0}
+
+
+def test_a_decode_error_between_trials_leaves_every_days_tier(daemon_module, prefix, tmp_path_factory):
+    """A decode error in no trial is kept by no animal-day: every day is C, as
+    without it, and each day's `KioskCut` counts it as the kiosk session's."""
+    import dataclasses
+
+    from tests.schema.frozen_cases import kiosk_spec, land_kiosk
+    from wl_xpreproc.schema import events
+
+    first, second, drinker = (new_animal().subject for _ in range(3))
+    spec = dataclasses.replace(kiosk_spec(first, second, drinker, DAY), garbled=((2, "after"),))
+
+    keys = land_kiosk(daemon_module, prefix, tmp_path_factory, f"{first}-garbled-after", spec)
+
+    assert len(keys) == 4 and {_tier(key) for key in keys.values()} == {"C"}
+    assert {(events.KioskCut & key).fetch1("stray_decode_errors") for key in keys.values()} == {1}
+
+
 # --- a kiosk day's training records: its own day's only, by kind only --------
 
 #: A staff member as a kiosk's records name one, with an account: neither

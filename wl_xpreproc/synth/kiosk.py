@@ -143,6 +143,11 @@ class KioskSpec:
     #: The restart after `restart_after_trial` kills the process inside that
     #: trial (the module docstring), not between two trials.
     kill_in_trial: bool = False
+    #: `(wire trial number, "in" or "after")`: a `CONDITION` payload sent with
+    #: a wrong checksum inside that trial (after its `TRIAL_NUMBER`) or just
+    #: after its `TRIAL_END`, as wl-xcon sent it, so the card and the word log
+    #: both hold it and it decodes as a `DecodeError` (the final review's I4).
+    garbled: tuple[tuple[int, str], ...] = ()
 
 
 #: Two animals interleaved over two lab days, a drinker, a restart between the
@@ -372,8 +377,12 @@ class _Kiosk:
         lane.starts.append({"run": lane.runs - 1, "task": TASK, **position, "at": start,
                             "at_local": _local(start), "lab_day": lab_day})
         self.emit(Marker.TRIAL_START.value, *encode_payload(Escape.TRIAL_NUMBER, [number >> 16, number & 0xFFFF]))
+        if (number, "in") in self.spec.garbled:
+            self.emit(*_garbled())
         self.t += TRIAL_S
         self.emit(OUTCOME_CODES[outcome], Marker.TRIAL_END.value)
+        if (number, "after") in self.spec.garbled:
+            self.emit(*_garbled())
         end = self.wall()
         if outcome != "animal_changed":
             lane.counted += 1
@@ -490,6 +499,12 @@ class _Kiosk:
         self.row("closed", by=STAFF, **({"behind": behind} if behind else {}))
 
 
+def _garbled() -> list[int]:
+    """A `CONDITION` payload whose checksum is wrong: one `DecodeError`."""
+    words = encode_payload(Escape.CONDITION, [0, 1])
+    return [*words[:-1], words[-1] ^ 1]
+
+
 def _validate(spec: KioskSpec) -> None:
     if spec.started_at.tzinfo is None or spec.started_at.utcoffset() is None:
         raise ValueError("started_at must be timezone-aware")
@@ -503,6 +518,9 @@ def _validate(spec: KioskSpec) -> None:
             raise ValueError(f"trial {number} names {animal!r}, which has no lane")
         if outcome not in OUTCOME_CODES:
             raise ValueError(f"trial {number}'s outcome {outcome!r} is none of {sorted(OUTCOME_CODES)}")
+    for number, where in spec.garbled:
+        if number not in numbers or where not in ("in", "after"):
+            raise ValueError(f"garbled {(number, where)} is not (a trial's number, 'in' or 'after')")
     for carried in spec.carried:
         if carried not in {(a, n) for a, n, _, _ in spec.trials}:
             raise ValueError(f"carried {carried} is not a trial of that animal")
