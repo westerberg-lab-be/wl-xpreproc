@@ -1,12 +1,12 @@
-"""Freeze layout 1's test files for wl-xeval (design spec
+"""Freeze the newest layout's test files for wl-xeval (design spec
 `docs/superpowers/specs/2026-12-08-nwb-reader-design.md` section 7).
 
     python tools/freeze_nwb_fixtures.py [OUT]
 
-Builds every case in `tests/schema/frozen_cases.py` on a test database (the
+Builds every case of that layout in `tests/schema/frozen_cases.py` on a test database (the
 suite's MySQL container, so Docker must run) and writes each one's `.nwb`,
 `expected.json`, `inputs.json` and, for a graft, `inputs/xcon/` under OUT
-(default `docs/fixtures/nwb/v1`). It refuses an OUT that holds anything: a
+(default `docs/fixtures/nwb/v<n>`). It refuses an OUT that holds anything: a
 published set is never edited, and a later layout freezes into `v<n>/`
 beside it."""
 
@@ -19,11 +19,14 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from wl_xpreproc.nwb.layout import LAYOUT  # noqa: E402
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("out", nargs="?", type=Path, default=ROOT / "docs" / "fixtures" / "nwb" / "v1")
+    parser.add_argument("out", nargs="?", type=Path, default=ROOT / "docs" / "fixtures" / "nwb" / f"v{LAYOUT}")
     args = parser.parse_args(argv)
     out = args.out.resolve()
     if out.exists() and any(out.iterdir()):

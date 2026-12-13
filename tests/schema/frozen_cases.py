@@ -13,6 +13,7 @@ is ours to choose (nothing reads the record's own)."""
 
 from __future__ import annotations
 
+import dataclasses
 import datetime
 from pathlib import Path
 
@@ -29,7 +30,16 @@ CASES: dict[str, dict] = {
     "demo": {"kind": "demo", "subject": "frzdemo1", "session_id": "2024-02-02_01"},
     "two-montages-m1": {"kind": "montages", "subject": "frzmont1", "session_id": "2024-02-03_01", "montage_id": 1},
     "two-montages-m2": {"kind": "montages", "subject": "frzmont1", "session_id": "2024-02-03_01", "montage_id": 2},
+    "kiosk-day": {"kind": "kiosk", "animals": ["frzkioa", "frzkiob"], "drinker": "frzkioc", "first_day": "2024-02-05",
+                  "animal": "frzkiob", "lab_day": "2024-02-06", "staff_control": True, "layout": 2},
 }
+
+
+def cases_of(layout: int) -> list[str]:
+    """The cases frozen under `layout`: each is frozen once, under the
+    layout that first had something to show by it, and rebuilt by every later
+    writer (`test_nwb_frozen_rebuild.py`)."""
+    return [case for case, spec in CASES.items() if spec.get("layout", 1) == layout]
 
 #: What each kind is, for `inputs.json`.
 KINDS = {
@@ -41,6 +51,9 @@ KINDS = {
     "demo": "a synthetic session the rig marked a demo (rig_record {'demo': true}), canonical over montage 1",
     "montages": "a synthetic session whose SpikeGLX restarts at 4 s inside run 1 with bank 1: two montages, "
                 "canonical over each (tests/schema/test_nwb_probes.py's bank change)",
+    "kiosk": "one animal's lab day of a synthetic group-cage kiosk session (wl_xpreproc/synth/kiosk.py's "
+             "KIOSK_SPEC for these animals, by kiosk_spec here): a trial staff asserted, one ended animal_changed "
+             "and a control staff made on the lane, landed by the scan and built canonical over montage 0",
 }
 
 
@@ -82,6 +95,101 @@ def _eye(daemon_module, prefix, tmp_path_factory, case, spec):
     activation = accept(_request(key, f"frozen-{case}", _montage(runs), runs), prefix=prefix)
     daemon_module.run_once(prefix=prefix)
     return key, activation
+
+
+#: A control a staff member made on a kiosk lane, in `controls.jsonl`'s shape
+#: (`events/rigrecords.py`), its actor named at the top and inside its own
+#: detail: what `kiosk_day_file(..., staff_control=True)` adds to the
+#: animal's record, so a file can be searched for the name.
+def _staff_control(at: float, run: int) -> dict:
+    from wl_xpreproc.synth.kiosk import STAFF
+
+    return {"kind": "pause", "by": STAFF, "at": at, "at_local": None, "trial_index": 0, "event_code": None,
+            "run": run, "asked": {"by": STAFF, "why": "a staff member paused the lane"}}
+
+
+def kiosk_spec(first: str, second: str, drinker: str, day: datetime.date):
+    """`synth/kiosk.py`'s `KIOSK_SPEC` for these animals, its first lab day
+    `day`: two animals over two lab days, a drinker, a restart between the
+    days, a trial ended `left`, and staff stopping the second animal's lane.
+    Its fifth trial is the second animal's, so that animal's second day holds
+    a trial staff asserted, one ended `animal_changed` and one counted: the
+    whole of what a kiosk day adds to a file, in one file."""
+    from wl_xpreproc.contracts.kiosk import LAB_ZONE
+    from wl_xpreproc.synth.kiosk import KIOSK_SPEC
+
+    names = {"monkA": first, "monkB": second}
+    days = {"2027-03-14": day.isoformat(), "2027-03-15": (day + datetime.timedelta(days=1)).isoformat()}
+    trials = tuple((second if number == 5 else names[animal], number, days[lab_day], outcome)
+                   for animal, number, lab_day, outcome in KIOSK_SPEC.trials)
+    stopped, after = KIOSK_SPEC.staff_stop
+    return dataclasses.replace(
+        KIOSK_SPEC, session_id=f"{day.isoformat()}_07",
+        started_at=datetime.datetime.combine(day, datetime.time(23, 58), tzinfo=LAB_ZONE),
+        animals=(first, second), drinker=drinker, trials=trials, staff_stop=(names[stopped], after))
+
+
+def kiosk_day_file(daemon_module, prefix, tmp_path_factory, key_prefix, spec, animal, lab_day,
+                   staff_control: bool = False):
+    """`animal`'s lab day `lab_day` of the synthetic kiosk session `spec`,
+    landed by the scan, processed, and accepted as a canonical over montage 0.
+    With `staff_control`, `animal`'s record gains a control a staff member
+    made in its day's run (`_staff_control`), its marker written again.
+    Returns its key, its activation and its landed folder.
+
+    **A task file stands in for a second record.** A session whose sync box
+    is its only full-code record, with no strobe witness and no task file to
+    cross-check, is timing tier D, which the builder refuses
+    (`events/agreement.py::resolve_tier`), and a kiosk records nothing else.
+    So the kiosk's `syncbox/task.json` (`synth/peripherals.py`'s synthetic
+    format) is written for this animal-day's trials, its marker written
+    again: tier C for this day alone. What a real kiosk day's tier rests on
+    is the kiosk intake's open question (Task 8's report)."""
+    import json
+
+    from tests.schema.test_nwb_build import _montage, _request
+    from wl_xpreproc.contracts.animals import animal_id
+    from wl_xpreproc.contracts.paths import DONE_MARKER_FILENAME, XCON_DIRNAME
+    from wl_xpreproc.ingest.sentinel import read_marker_at
+    from unittest import mock
+
+    from wl_xpreproc.ingest import watcher
+    from wl_xpreproc.ingest.watcher import Outcome, scan_once
+    from wl_xpreproc.responder.jobs import accept
+    from wl_xpreproc.schema import core, ingest
+    from wl_xpreproc.synth.kiosk import write_kiosk_session
+    from wl_xpreproc.synth.session import write_done_marker
+
+    root = tmp_path_factory.mktemp(key_prefix).resolve()
+    kiosk = write_kiosk_session(root, spec)
+    day_trials = [number for name, number, day, _outcome in spec.trials
+                  if name == animal and day == lab_day.isoformat()]
+    syncbox = kiosk / "syncbox"
+    (syncbox / "task.json").write_text(json.dumps({"format": "synthetic-task-file", "version": 1, "trials": [
+        {"trial_id": number, "block_id": 0, "condition": 1, "outcome": "correct"} for number in day_trials]}) + "\n")
+    _state, marker = read_marker_at(syncbox / DONE_MARKER_FILENAME)
+    write_done_marker(syncbox, "syncbox", marker.transfer_finished_at)
+    if staff_control:
+        xcon = kiosk / animal / XCON_DIRNAME
+        starts = [json.loads(line) for line in (xcon / "trial_starts.jsonl").read_text().splitlines()]
+        start = next(row for row in starts if row["lab_day"] == lab_day.isoformat())
+        (xcon / "controls.jsonl").write_text(json.dumps(_staff_control(start["at"] + 0.5, start["run"])) + "\n")
+        _state, marker = read_marker_at(xcon / DONE_MARKER_FILENAME)
+        write_done_marker(xcon, XCON_DIRNAME, marker.transfer_finished_at)
+    # The suite's healthy-scratch fixture is a test's, and this runs in a
+    # module's fixture before it: the scan must not read this machine's disk.
+    with mock.patch.object(watcher, "scratch_headroom", lambda path: (4000, True)):
+        scanned = scan_once(root, prefix=prefix)
+    assert scanned.root_error is None and set(scanned.outcomes.values()) == {Outcome.INGESTED}, scanned
+    (copied,) = (ingest.KioskCopy & {"subject": animal_id(animal), "lab_day": lab_day}).to_dicts()
+    key = {"subject": copied["subject"], "session_datetime": copied["session_datetime"]}
+    daemon_module.run_once(prefix=prefix)
+    runs = [{"run_number": row["run_number"], "start_s": row["run_start_time"], "end_s": row["run_stop_time"],
+             "works_run_id": f"wr-{row['run_number']}"}
+            for row in (core.Run & key).to_dicts(order_by="run_number")]
+    activation = accept(_request(key, key_prefix, _montage(runs), runs), prefix=prefix)
+    daemon_module.run_once(prefix=prefix)
+    return key, activation, Path((ingest.Ingestion & key).fetch1("session_dir"))
 
 
 def _demo(daemon_module, prefix, tmp_path_factory, case, spec):
@@ -136,6 +244,12 @@ def build_cases(daemon_module, prefix, tmp_path_factory, names, source_of) -> di
             key, activation = _eye(daemon_module, prefix, tmp_path_factory, case, spec)
         elif kind == "demo":
             key, activation = _demo(daemon_module, prefix, tmp_path_factory, case, spec)
+        elif kind == "kiosk":
+            first, second = spec["animals"]
+            kiosk = kiosk_spec(first, second, spec["drinker"], datetime.date.fromisoformat(spec["first_day"]))
+            key, activation, _dir = kiosk_day_file(
+                daemon_module, prefix, tmp_path_factory, f"frozen-{case}", kiosk, spec["animal"],
+                datetime.date.fromisoformat(spec["lab_day"]), staff_control=spec["staff_control"])
         else:
             shared = (spec["subject"], spec["session_id"])
             key = sessions.get(shared) or _montages(daemon_module, prefix, tmp_path_factory, spec)

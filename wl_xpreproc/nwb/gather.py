@@ -1005,6 +1005,15 @@ def _shared_groups_sentence(montage_id: int, stored) -> str:
             " in shared-group files that name the montages they span.")
 
 
+def _kiosk_names(session_dir: Path) -> dict:
+    """`kiosk_session` and `lab_day` (ISO) for a kiosk animal's lab day, from
+    its `kiosk-day.json`; none for a rig's session."""
+    from wl_xpreproc.contracts.kiosk import read_kiosk_day
+
+    day = read_kiosk_day(session_dir)
+    return {} if day is None else {"kiosk_session": day.session_id, "lab_day": day.lab_day.isoformat()}
+
+
 def gather(activation_key: dict) -> Gathered:
     """One activation's data, or `Refused` with the reason (section 10)."""
     from wl_xpreproc.schema import ingest, request, timebase
@@ -1119,6 +1128,9 @@ def gather(activation_key: dict) -> Gathered:
             "subject": _subject(key["subject"]),
             "clock": clock,
             "session_clock": session_clock.source,
+            # A kiosk animal's lab day names its kiosk session and the day
+            # (design spec `2026-12-13-kiosk-intake-design.md` section 6.9).
+            **_kiosk_names(session_dir),
         },
         systems=systems,
         runs=run_out,

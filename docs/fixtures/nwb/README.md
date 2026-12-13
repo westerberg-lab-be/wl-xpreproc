@@ -23,6 +23,15 @@ Three tests hold them:
 - `tests/schema/test_nwb_frozen_rebuild.py`: each file, rebuilt from its inputs, still means what it
   meant.
 
+A case is frozen once, under the layout that first had something to show by it, and every later
+writer must still rebuild it.
+
+## v2's case
+
+| case | what it is |
+|---|---|
+| `kiosk-day` | one animal's lab day of a synthetic group-cage kiosk session: a trial staff asserted, one ended `animal_changed`, and a control staff made on the lane |
+
 ## v1's cases
 
 | case | what it is |

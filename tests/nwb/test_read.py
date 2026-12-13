@@ -15,6 +15,8 @@ import h5py
 import numpy as np
 import pytest
 
+from wl_xpreproc.nwb.layout import LAYOUT
+
 _UTC = datetime.timezone.utc
 
 
@@ -61,10 +63,10 @@ def _instant(value) -> datetime.datetime:
     return value.replace(tzinfo=_UTC) if value.tzinfo is None else value.astimezone(_UTC)
 
 
-def _covered_tables() -> list[str]:
+def _covered_tables(layout: int = LAYOUT) -> list[str]:
     from wl_xpreproc.nwb.read_layouts.declared import load
 
-    return [key for key, spec in load(1)["objects"].items() if spec.get("covered") and spec["kind"] == "table"]
+    return [key for key, spec in load(layout)["objects"].items() if spec.get("covered") and spec["kind"] == "table"]
 
 
 def _session_table(session, path: str):
@@ -97,7 +99,7 @@ def _present(path) -> dict[str, h5py.Group]:
     declaration key, its row count)."""
     from wl_xpreproc.nwb.read_layouts.declared import load, match_name
 
-    declaration = load(1)
+    declaration = load(LAYOUT)
     covered = {key: declaration["objects"][key] for key in _covered_tables()}
     out = {}
     with h5py.File(path, "r") as handle:
@@ -126,7 +128,7 @@ def test_read_identity_matches_the_description(files):
     for case, (path, description) in files.items():
         identity, said = read_identity(path), description["identity"]
 
-        assert identity.layout == 1
+        assert identity.layout == LAYOUT
         assert identity.identifier == said["identifier"] == _identifier(path)
         assert identity.subject == said["subject"]
         assert identity.session_id == said["session_id"]
@@ -146,7 +148,7 @@ def test_read_identity_matches_the_description(files):
 def test_layout_of_reads_the_number(files):
     from wl_xpreproc.nwb.read import layout_of
 
-    assert {layout_of(path) for path, _description in files.values()} == {1}
+    assert {layout_of(path) for path, _description in files.values()} == {LAYOUT}
 
 
 def test_read_session_returns_every_covered_table(files):
@@ -155,7 +157,7 @@ def test_read_session_returns_every_covered_table(files):
     seen = set()
     for case, (path, _description) in files.items():
         session = read_session(path)
-        assert session.layout == 1
+        assert session.layout == LAYOUT
         for where, (key, n_rows) in _present(path).items():
             table = _session_table(session, where)
             if table is ...:
@@ -451,21 +453,28 @@ def test_the_reader_holds_no_handle(files, tmp_path):
     assert type(held[2].values) is np.ndarray
 
 
-def test_v1_reads_what_its_declaration_covers():
-    """Guard test 3: v1's column lists are its declaration's covered ones."""
+@pytest.mark.parametrize("layout", range(1, LAYOUT + 1))
+def test_a_branch_reads_what_its_declaration_covers(layout):
+    """Guard test 3: each branch's column lists are its declaration's covered
+    ones. What the branches share is `v1.py`'s."""
+    import importlib
+
     from wl_xpreproc.nwb.read_layouts import v1
     from wl_xpreproc.nwb.read_layouts.declared import load
 
-    declaration = load(1)
+    declaration = load(layout)
+    branch = importlib.import_module(f"wl_xpreproc.nwb.read_layouts.v{layout}")
     objects = declaration["objects"]
-    covered = set(_covered_tables())
+    covered = set(_covered_tables(layout))
 
-    assert set(v1.TABLES) == covered
+    assert declaration["layout"] == branch.LAYOUT == branch.BRANCH.layout == layout
+    assert branch.TABLES is branch.BRANCH.tables
+    assert set(branch.TABLES) == covered
     assert v1.ALWAYS == {key for key in covered if "when" not in objects[key]}
     for key in covered:
         spec = objects[key]
-        assert v1.TABLES[key] == ({c: s["kind"] for c, s in spec["required"].items()},
-                                  {c: s["kind"] for c, s in spec.get("optional", {}).items()}), key
+        assert branch.TABLES[key] == ({c: s["kind"] for c, s in spec["required"].items()},
+                                      {c: s["kind"] for c, s in spec.get("optional", {}).items()}), key
     for key, (required, optional) in (("/", v1.ROOT), ("/general/subject", v1.SUBJECT)):
         assert objects[key]["covered"]
         assert required == {c: s["kind"] for c, s in objects[key]["datasets"].items()}, key

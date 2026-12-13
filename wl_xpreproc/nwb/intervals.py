@@ -207,7 +207,8 @@ def add_conditions(nwb: NWBFile, conditions: list[dict]) -> None:
                    ["" if row["settings"] is None else json.dumps(row["settings"], sort_keys=True) for row in rows]),
             column("varying", "Each setting that varied within it: a range for numbers, else its distinct values, as JSON.",
                    ["" if row["varying"] is None else json.dumps(row["varying"], sort_keys=True) for row in rows]),
-            column("n_trials", "How many of the file's trials ran under it.", [row["trials"]["total"] for row in rows]),
+            column("n_trials", "How many of the file's trials ran under it (none a kiosk ended animal_changed).",
+                   [row["trials"]["total"] for row in rows]),
             *_apart_columns(rows),
         ],
     ))

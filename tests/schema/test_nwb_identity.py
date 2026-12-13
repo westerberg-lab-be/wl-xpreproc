@@ -10,6 +10,7 @@ import pytest
 
 from tests.schema.test_nwb_probes import _canonical, _position_each_probe, _session
 from tests.schema.test_nwb_trials import _no_task_file
+from wl_xpreproc.nwb.layout import LAYOUT
 
 SUBJECT = "rdnwb1"
 
@@ -42,7 +43,7 @@ def test_a_built_file_carries_its_identity(built):
         table = handle["/processing/wl_xpreproc/file_identity"]
         value = {name: table[name][0] for name in table if name != "id"}
     text = {name: item.decode() if isinstance(item, bytes) else item for name, item in value.items()}
-    assert text["layout"] == 1
+    assert text["layout"] == LAYOUT
     assert text["activation_id"] == activation["activation_id"]
     assert text["montage_id"] == str(activation["montage_id"])
     stored = key["session_datetime"]
