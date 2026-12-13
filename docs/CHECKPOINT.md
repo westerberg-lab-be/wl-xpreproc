@@ -1,6 +1,18 @@
 # Where this build actually is
 
-**Last updated 2026-12-12**, describing `main` at `b78f3f2`: the merges of `perf/ohdpi-one-pass` and
+**Last updated 2026-12-13**, describing `main` at `cc7eb6e`: the merges of `docs/xcon-asks-current` and
+`test/xcon-manifest-demo`.
+- **What is waited on, checked against the other repositories' code:** `docs/pending-wl-xcon-amendments.md` and
+  `docs/hardware-checks.md` name what wl-xcon and wl-xtasks still owe, read off their mains.
+- **A session wl-xcon took in itself lands as written** (its XC-356): `tests/fixtures/xcon/manifest-demo-testmonk/`
+  is wl-xcon's own folder, its manifest and DONE byte for byte, and `tests/schema/test_xcon_manifest_demo.py` lands it.
+- Full suite on the merged tree: 4259 passed on 3.11 and on 3.13. CI read off `cc7eb6e` is green on both interpreters
+  (`gh run view 49129943444`).
+- Next: the kiosk intake (wl-xcon's XC-678) is built on `feat/kiosk-intake` and awaits the owner's merge; its last
+  task waits on wl-xcon's kiosk merge. `GAZE_CALIBRATION_TASK_CODE` once wl-xtasks allocates it; wl-xcon's 9-point
+  calibration-block demo; a reader for wl-xeyes' `xeyes/` folder once the owner gives the go-ahead.
+
+**Before that, `b78f3f2`**: the merges of `perf/ohdpi-one-pass` and
 `docs/public-visibility`.
 - **One pass over each eye file:** `eye/ohdpi.py::read_columns`' first parse reads every column a stage uses
   (`STAGE_COLUMNS`, 23 columns, about 215 MB on the reference recording), where a session's stages made seven passes
