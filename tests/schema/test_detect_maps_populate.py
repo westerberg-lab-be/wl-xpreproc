@@ -1,0 +1,145 @@
+"""The mask and the detectors over a session with more than one eye map
+(design spec `2026-12-13-eye-maps-per-rerun-design.md`, "What happens" 5)."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from tests.schema.eye_maps_session import (
+    AFTER, BEFORE, CENTER, GRID, LINE, TRIAL_DURATION_S, True_, land, map_row, rerun, shown)
+
+CUT_S = 18 * TRIAL_DURATION_S
+
+
+@pytest.fixture(scope="module")
+def sessions(dj_conn, prefix, tmp_path_factory):
+    from wl_xpreproc import daemon
+
+    daemon.activate_all(prefix=prefix)
+    far = True_(40.0, 40.0)
+    lost = [*shown(GRID), *shown(LINE, truth=far, dot=True), *shown([CENTER] * 2, truth=far, version=2)]
+    landed = {"rerun": land(tmp_path_factory, *rerun()),
+              "lost after": land(tmp_path_factory, lost, [map_row(1, 0, BEFORE), map_row(2, 1, BEFORE)])}
+    daemon.run_once(prefix=prefix)
+    return landed
+
+
+def _rows(session, side="left"):
+    """The recording's row times, and an eye's pieces."""
+    from wl_xpreproc.eye.ohdpi import read_ohdpi
+    from wl_xpreproc.schema import eye
+
+    key, session_dir, segment = session
+    numbers = read_ohdpi(session_dir / "ohdpi" / segment["segment_id"]).frame_numbers
+    offsets = numbers - numbers[0]
+    return (eye.row_session_times(segment, offsets),
+            eye.map_pieces(eye.session_maps(key, side), segment, offsets, None))
+
+
+def _mask(key, eye="left"):
+    from wl_xpreproc.schema import detect
+
+    where = {**key, "eye": eye}
+    return ((detect.EyeValidity & where).fetch1(),
+            (detect.EyeValidity.Run & where).to_dicts(order_by="run_index"))
+
+
+def test_the_gaze_either_side_is_under_its_own_map(sessions):
+    from wl_xpreproc.eye.detect.validity import DEFAULT_VALIDITY_PARAMS
+    from wl_xpreproc.schema import detect
+
+    _key, session_dir, segment = sessions["rerun"]
+    times, pieces = _rows(sessions["rerun"])
+    gaze, _repaired = detect._repaired_gaze(session_dir / "ohdpi" / segment["segment_id"], "Left", pieces, 500.0,
+                                            DEFAULT_VALIDITY_PARAMS)
+    assert len(pieces) == 2 and times[pieces[1].rows.start] == pytest.approx(CUT_S, abs=0.02)
+    for start_s, truth in ((4 * TRIAL_DURATION_S, BEFORE), (CUT_S, AFTER)):  # both hold the gaze at the center
+        held = (times > start_s + 1.3) & (times < start_s + 1.7)
+        assert np.abs(np.median(gaze[held], axis=0) - truth.of(CENTER)).max() < 0.3
+
+
+def test_the_first_row_under_a_new_map_is_withheld_and_no_run_spans_it(sessions):
+    from wl_xpreproc.schema import detect
+
+    key, _dir, _segment = sessions["rerun"]
+    _times, pieces = _rows(sessions["rerun"])
+    cut = pieces[1].rows.start
+    master, mask = _mask(key)
+    assert master["status"] == "computed" and master["reason"] == ""
+    assert [row["label"] for row in mask if row["run_start"] <= cut < row["run_stop"]] == ["invalid"]
+    runs = (detect.EyeDetection.Run & key).to_dicts()
+    assert runs
+    crossing = [row for row in runs if row["run_start"] < cut < row["run_stop"] and row["label"] != "invalid"]
+    assert crossing == []
+
+
+def test_no_event_is_measured_across_the_jump_between_two_maps(sessions):
+    """The maps differ by 5.8 degrees, so an event reaching over the change
+    would be that large whatever the eye did. The recording's own noise makes
+    events anywhere, so one near the change is no fault: each starts and ends
+    at gaze of its own side, as the detectors were handed it, short losses
+    filled, and its peak is a speed measured on that side alone."""
+    from wl_xpreproc.eye.detect.labels import Label, Run, labels_from_runs
+    from wl_xpreproc.eye.detect.validity import (
+        DEFAULT_VALIDITY_PARAMS, fill_lost, frame_numbers, rows_across_gaps)
+    from wl_xpreproc.eye.detect.velocity import local_velocity
+    from wl_xpreproc.eye.ohdpi import read_ohdpi
+    from wl_xpreproc.schema import detect
+
+    key, session_dir, segment = sessions["rerun"]
+    path = session_dir / "ohdpi" / segment["segment_id"]
+    gaps = read_ohdpi(path).frame_gaps
+    checked = 0
+    for eye in ("left", "right"):
+        _times, pieces = _rows(sessions["rerun"], eye)
+        gaze, _repaired = detect._repaired_gaze(path, eye.capitalize(), pieces, 500.0, DEFAULT_VALIDITY_PARAMS)
+        mask = labels_from_runs([Run(row["run_start"], row["run_stop"], Label(row["label"]))
+                                 for row in _mask(key, eye)[1]], len(gaze))
+        gaze = fill_lost(gaze, mask, frame_numbers(len(gaze), gaps), rows_across_gaps(len(gaze), gaps))
+        cut = pieces[1].rows.start
+        own_speeds = [np.hypot(*local_velocity(gaze[piece.read], 500.0).T) for piece in pieces]
+        before, after = [{tuple(row) for row in gaze[piece.read].tolist()} for piece in pieces]
+        for row in (detect.EyeDetection.Run & {**key, "trace": eye} & "start_x_deg IS NOT NULL").to_dicts():
+            own = before if row["run_start"] < cut else after
+            assert (row["start_x_deg"], row["start_y_deg"]) in own, row
+            assert (row["end_x_deg"], row["end_y_deg"]) in own, row
+            if row["peak_velocity_deg_s"] is not None:
+                speeds = own_speeds[row["run_start"] >= cut]
+                assert np.abs(speeds - row["peak_velocity_deg_s"]).min() < 1e-9, row
+            checked += abs(row["run_start"] - cut) < 60
+    assert checked
+    # Nor is the jump masked as too fast: only the first row is withheld, with
+    # what the mask withholds at any recording's two ends.
+    _master, mask = _mask(key)
+    (withheld,) = [row for row in mask if row["run_start"] <= cut < row["run_stop"]]
+    assert withheld["run_stop"] - withheld["run_start"] < 10
+
+
+def test_a_stretch_with_no_map_is_withheld_and_the_rest_detected(sessions):
+    from wl_xpreproc.schema import detect
+
+    key, _dir, _segment = sessions["lost after"]
+    _times, pieces = _rows(sessions["lost after"])
+    lost = pieces[1].rows
+    assert pieces[1].map_ is None
+    master, mask = _mask(key)
+    assert master["status"] == "computed"
+    assert f"rows {lost.start} to {lost.stop}" in master["reason"]
+    assert {row["label"] for row in mask if row["run_stop"] > lost.start} == {"invalid"}
+    assert any(row["label"] == "fixation" for row in mask)
+    per_eye = detect.EyeDetection & key & "trace != 'conjunction'"
+    assert {row["status"] for row in per_eye.to_dicts()} == {"computed"}
+    events = [row for row in (detect.EyeDetection.Run & key).to_dicts() if row["label"] != "invalid"]
+    assert events and max(row["run_stop"] for row in events) <= lost.start
+
+
+def test_every_stored_trace_still_tiles_the_recording(sessions):
+    from wl_xpreproc.schema import detect
+
+    for key, _dir, _segment in sessions.values():
+        for master in (detect.EyeDetection & key & {"status": "computed"}).to_dicts():
+            where = {field: master[field] for field in detect.EyeDetection.primary_key}
+            runs = (detect.EyeDetection.Run & where).to_dicts(order_by="run_index")
+            assert runs[0]["run_start"] == 0 and runs[-1]["run_stop"] == master["n_samples"]
+            assert all(a["run_stop"] == b["run_start"] for a, b in zip(runs, runs[1:]))

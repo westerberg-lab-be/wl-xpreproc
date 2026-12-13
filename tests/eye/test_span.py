@@ -48,11 +48,15 @@ def test_a_gap_inside_the_span_is_counted_from_its_first_row():
     assert _gaps_inside(gaps, slice(10, 30)) == (FrameGap(row=10, n_missing=3),)
 
 
-def test_a_value_made_inside_the_span_is_zero_outside_it():
-    """`schema/detect.py::_inside`: computed over the slice alone, zero around it."""
-    from wl_xpreproc.schema.detect import _inside
+def test_a_value_made_over_each_piece_is_zero_outside_them():
+    """`schema/detect.py::_over`: computed over each piece's rows alone, the
+    first after a change of map left out, as is a piece with no map; zero
+    elsewhere."""
+    from wl_xpreproc.eye.pieces import Piece
+    from wl_xpreproc.schema.detect import _over
 
-    values = np.arange(10.0).reshape(5, 2)
-    out = _inside(values, slice(1, 3), lambda inside: inside + 100.0)
-    assert out.tolist() == [[0.0, 0.0], [102.0, 103.0], [104.0, 105.0], [0.0, 0.0], [0.0, 0.0]]
-    assert _inside(values, None, lambda whole: whole * 2).tolist() == (values * 2).tolist()
+    values = np.arange(12.0).reshape(6, 2)
+    out = _over(values, [Piece(slice(1, 3), "a", False), Piece(slice(3, 5), "b", True), Piece(slice(5, 6), None, True)],
+                lambda inside: inside + 100.0)
+    assert out.tolist() == [[0.0, 0.0], [102.0, 103.0], [104.0, 105.0], [0.0, 0.0], [108.0, 109.0], [0.0, 0.0]]
+    assert _over(values, [Piece(slice(0, 6), "a", False)], lambda whole: whole * 2).tolist() == (values * 2).tolist()
