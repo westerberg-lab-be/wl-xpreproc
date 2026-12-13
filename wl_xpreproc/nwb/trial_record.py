@@ -132,7 +132,9 @@ def _value(name: str, rig: RigTrial | None, place: dict, unplaced: list[int]):
     if name in ("shown", "at_once", "drummed", "stepped"):
         return _flag(getattr(rig, name))
     if name == "trial_in_animal":
-        return _whole(rig.trial_in_animal)
+        # wl-xcon writes null for one ended animal_changed; -1 here whatever
+        # the line says, as the column's description promises.
+        return -1 if rig.outcome == "animal_changed" else _whole(rig.trial_in_animal)
     if name == "lab_day":
         return "" if rig.lab_day is None else rig.lab_day.isoformat()
     if name in ("aids", "overridden", "live", "eased"):

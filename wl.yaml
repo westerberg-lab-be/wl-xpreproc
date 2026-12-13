@@ -395,7 +395,7 @@ status:
 
 learnings:
   - at: docs/learnings.md
-    topics: [ci, linux, testing, processes, nwb, fixtures]
+    topics: [ci, linux, testing, processes, nwb, fixtures, kiosk, timing]
     what: >-
       What this repository paid to learn: Linux ps cutting command lines to
       $COLUMNS (use ps -ww), and trigonometric floats differing on CI's Linux
@@ -406,7 +406,11 @@ learnings:
       them; a file name another repository writes taken from a message
       rather than its code; a scaling ratio timed with the garbage
       collector on; a test clock read when pytest loads the file, and a
-      5 s client timeout on a loaded machine.
+      5 s client timeout on a loaded machine; a module fixture that runs
+      before the suite's per-test healthy-scratch patch, so its scan reads
+      the real disk; and a session whose only record is the sync box
+      landing at timing tier D, which a fixture's stand-in task file hid
+      for the kiosk.
 
 tools:
   - name: kiosk-lane-whole-lines

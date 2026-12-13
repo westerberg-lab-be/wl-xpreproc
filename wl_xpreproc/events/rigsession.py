@@ -216,7 +216,10 @@ def read_rig_session(session_dir: Path, subject: str) -> RigSession | None:
     calibration = _calibration(config.get("calibration"), problems)
     setup = _setup(config.get("setup"), problems)
     demo = _demo(config["demo"], problems) if "demo" in config else None
-    warnings = []
+    from wl_xpreproc.events.kiosk import day_window
+    from wl_xpreproc.events.rigrecords import kiosk_day_rows
+
+    rows = []
     record = xcon / WARNINGS_NAME
     lines = record.read_text(encoding="utf-8").splitlines() if record.is_file() else []
     for number_of_line, line in enumerate(lines, start=1):
@@ -230,6 +233,10 @@ def read_rig_session(session_dir: Path, subject: str) -> RigSession | None:
         if not isinstance(row, dict) or not isinstance(row.get("code"), str) or not row["code"]:
             problems.append(f"{WARNINGS_NAME} line {number_of_line}: not a warning naming its code")
             continue
-        warnings.append(_warning(row, number_of_line))
+        rows.append((number_of_line, line, row))
+    # A kiosk day's warnings are its own day's, by kind only, as its training
+    # records are (`events/rigrecords.py`).
+    warnings = [_warning(row, number_of_line) for number_of_line, _line, row
+                in kiosk_day_rows(rows, day_window(session_dir), WARNINGS_NAME, problems)]
     return RigSession(kind=kind, calibration=calibration, warnings=tuple(warnings), problems=tuple(problems),
                       setup=setup, demo=demo)

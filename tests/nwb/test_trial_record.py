@@ -167,3 +167,17 @@ def test_the_rig_outcome_names_the_kiosks_two():
     from wl_xpreproc.nwb.trial_record import COLUMNS
 
     assert "left" in COLUMNS["rig_outcome"] and "animal_changed" in COLUMNS["rig_outcome"]
+
+
+def test_a_trial_ended_animal_changed_is_minus_one_whatever_its_line_says():
+    """The column promises -1 for a trial ended `animal_changed`, no trial of
+    the animal's; wl-xcon writes null there, but a line that counted it
+    anyway is still -1 (the Task 8 review's Minor 3)."""
+    import dataclasses
+    import datetime
+
+    from wl_xpreproc.nwb.trial_record import record_columns
+
+    line = _rig(6, 1, trial_in_animal=4, identity_source="camera", lab_day=datetime.date(2024, 3, 10))
+    columns, _notes = record_columns(_trials(6), {6: dataclasses.replace(line, outcome="animal_changed")}, {})
+    assert columns["trial_in_animal"] == [-1]

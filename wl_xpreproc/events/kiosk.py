@@ -318,6 +318,31 @@ def whole_lines(directory: Path, name: str, log_rows, animal: str) -> list[str]:
 # --- a kiosk day's lines --------------------------------------------------------------------------
 
 
+def day_window(session_dir: Path) -> tuple[float, float] | None:
+    """A kiosk day's lab day as POSIX seconds, `[start, end)`: from the day's
+    start (`contracts.kiosk.day_start`, which the day copy's manifest already
+    holds) to the next lab day's. A record of the lane is this day's when its
+    wall-clock `at` falls inside (the kiosk intake's Task 8 fix round 1):
+    the day copy carries the animal's whole record, every day's rows, and a
+    row with no run, or of a run open across midnight, names no day itself.
+    `None` when the session is no kiosk day."""
+    import datetime
+
+    from wl_xpreproc.contracts.kiosk import day_start
+    from wl_xpreproc.contracts.manifest import SessionManifest
+    from wl_xpreproc.contracts.paths import MANIFEST_FILENAME
+
+    day = read_kiosk_day(session_dir)
+    if day is None:
+        return None
+    started_at = SessionManifest.from_yaml(
+        (Path(session_dir) / MANIFEST_FILENAME).read_bytes().decode("utf-8")).started_at
+    start = day_start(day.lab_day, started_at)
+    end = day_start(day.lab_day + datetime.timedelta(days=1), started_at)
+    return start.timestamp(), end.timestamp()
+
+
+
 def day_lines(session_dir: Path, name: str) -> list[tuple[str, str]] | None:
     """File `name` of a kiosk day's `xcon/`, read by wl-xcon's rule
     (`whole_lines`) for the day's animal, each line with where it is from:

@@ -269,7 +269,11 @@ class Branch:
             rig=str(row["rig"]) or None, montage_id=str(row["montage_id"]), role=str(row["role"]),
             activation_id=int(row["activation_id"]), supersedes_activation_id=None if replaced == -1 else replaced,
             demo=json.loads(row["demo"]) if str(row["demo"]) else None,
-            session_start_time=_instant(root["session_start_time"]), subject_details=subject)
+            session_start_time=_instant(root["session_start_time"]), subject_details=subject,
+            # A layout that declares a kiosk's two names (2 on) has them in
+            # its row; '' there is a rig's session.
+            kiosk_session=str(row.get("kiosk_session", "")) or None,
+            lab_day=datetime.date.fromisoformat(str(row["lab_day"])) if str(row.get("lab_day", "")) else None)
 
     def _series_group(self, handle: h5py.File, named: str, name: str) -> h5py.Group | None:
         """The pupil series `name`, its data held to the layout, without reading a

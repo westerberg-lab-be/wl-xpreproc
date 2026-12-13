@@ -42,11 +42,11 @@ def kiosk_file(daemon_module, prefix, tmp_path_factory):
 
     first, second, drinker = (new_animal().subject for _ in range(3))
     spec = kiosk_spec(first, second, drinker, DAY)
-    _key, activation, _dir = kiosk_day_file(daemon_module, prefix, tmp_path_factory, f"{second}-kiosk", spec,
-                                            second, LAB_DAY, staff_control=True)
+    key, activation, landed = kiosk_day_file(daemon_module, prefix, tmp_path_factory, f"{second}-kiosk", spec,
+                                             second, LAB_DAY, staff_control=True)
     result = build(activation, tmp_path_factory.mktemp("kiosk-nwb"))
     assert result.status == "written", (result.reason, result.findings)
-    return result, spec
+    return result, spec, key, landed
 
 
 def _identity(path) -> dict:
@@ -96,7 +96,7 @@ def test_a_kiosk_day_file_has_its_columns_and_names(kiosk_file):
     from wl_xpreproc.nwb.read import layout_of, read_session
     from wl_xpreproc.nwb.read_layouts.declared import findings, load
 
-    result, spec = kiosk_file
+    result, spec, _key, _landed = kiosk_file
     trials = read_session(result.path).trials
 
     assert layout_of(result.path) == LAYOUT == 2
@@ -119,7 +119,7 @@ def test_animal_changed_is_in_no_condition_count(kiosk_file):
     the file's conditions and its runs' count trials 5 and 7 alone."""
     from wl_xpreproc.nwb.read import read_session
 
-    result, _spec = kiosk_file
+    result, _spec, _key, _landed = kiosk_file
     conditions = read_session(result.path).conditions
 
     assert list(conditions["condition"]) == ["touch"]
@@ -137,7 +137,7 @@ def test_no_staff_name_in_the_file(kiosk_file):
     from wl_xpreproc.nwb.read import read_session
     from wl_xpreproc.synth.kiosk import STAFF
 
-    result, _spec = kiosk_file
+    result, _spec, _key, _landed = kiosk_file
     strings = _every_string(result.path)
 
     assert strings
@@ -146,11 +146,13 @@ def test_no_staff_name_in_the_file(kiosk_file):
     assert controls is not None and list(controls["by_kind"]) == ["person"]
 
 
-def test_a_rig_session_file_is_byte_stable_but_for_layout(daemon_module, prefix, tmp_path_factory):
+def test_a_rig_session_file_gains_no_kiosk_column_or_name(daemon_module, prefix, tmp_path_factory):
     """A rig session's file gains no kiosk column and names no kiosk: its
     identity's two kiosk fields are empty, and its trials have none of the
     three. The name its record gives who accepted a warning is in no string
-    of it, as before (`nwb/rig_record.py`: by kind only)."""
+    of it, as before (`nwb/rig_record.py`: by kind only). That the rest of
+    a rig's file is unchanged but for its layout number is guard test 4's
+    (`tests/schema/test_nwb_frozen_rebuild.py`)."""
     from tests.schema.test_nwb_layout import _rig_file
     from wl_xpreproc.nwb.read import read_session
     from wl_xpreproc.nwb.read_layouts.declared import findings, load
@@ -163,3 +165,190 @@ def test_a_rig_session_file_is_byte_stable_but_for_layout(daemon_module, prefix,
     assert (identity["layout"], identity["kiosk_session"], identity["lab_day"]) == (LAYOUT, "", "")
     assert not set(KIOSK_COLUMNS) & set(read_session(result.path).trials)
     assert not [text for text in _every_string(result.path) if "Typed Name" in text]
+
+
+def test_the_reader_names_the_kiosk_day(kiosk_file):
+    """`nwb.read.read_identity` gives a kiosk file's two names (the Task 8
+    review's Minor 2); a rig's file has neither (`test_identity_row` and the
+    frozen v1 files)."""
+    from wl_xpreproc.nwb.read import read_identity
+
+    result, spec, _key, _landed = kiosk_file
+    identity = read_identity(result.path)
+    assert (identity.kiosk_session, identity.lab_day) == (spec.session_id, LAB_DAY)
+
+
+# --- the trial-count cross-check on a kiosk day ------------------------------
+
+
+def _tier(key) -> str:
+    from wl_xpreproc.schema import timebase
+
+    return (timebase.TimingProvenance & key).fetch1("tier")
+
+
+def test_a_kiosk_day_with_no_task_file_reaches_tier_c(kiosk_file):
+    """A kiosk's sync box is its one full-code record and it writes no task
+    file: the codes' trial count, cross-checked against the animal's trial
+    lines for the day, earns C (the controller's ruling, Task 8 fix round 1).
+    The file above was built from exactly this."""
+    _result, _spec, key, landed = kiosk_file
+
+    assert not (landed / "syncbox" / "task.json").exists()
+    assert _tier(key) == "C"
+
+
+def test_a_kiosk_day_whose_lines_disagree_with_its_codes_is_tier_d(daemon_module, prefix, tmp_path_factory):
+    """A trial line for the day that the stream never framed: its lines count
+    four, its codes three, so the cross-check fails and the day is D; the
+    animal's other day, whose lines agree, is C."""
+    import json
+
+    from tests.schema.frozen_cases import append_lane_rows, kiosk_spec, land_kiosk
+    from wl_xpreproc.contracts.animals import animal_id
+
+    first, second, drinker = (new_animal().subject for _ in range(3))
+    spec = kiosk_spec(first, second, drinker, DAY)
+
+    def stray(kiosk) -> None:
+        lines = [json.loads(line) for line in (kiosk / second / "xcon" / "trials.jsonl").read_text().splitlines()]
+        last = [line for line in lines if line.get("lab_day") == LAB_DAY.isoformat() and "trial_number" in line][-1]
+        append_lane_rows(kiosk, second, "trials.jsonl", [{**last, "trial_number": 99, "index": last["index"] + 1}])
+
+    keys = land_kiosk(daemon_module, prefix, tmp_path_factory, f"{second}-stray", spec, stray)
+
+    assert _tier(keys[(animal_id(second), LAB_DAY)]) == "D"
+    assert _tier(keys[(animal_id(second), DAY)]) == "C"
+
+
+# --- a kiosk day's training records: its own day's only, by kind only --------
+
+#: A staff member as a kiosk's records name one, with an account: neither
+#: may be stored or published for a kiosk day.
+ACTOR = {"kind": "person", "name": "staff-1", "account": "staff-account-1"}
+FIRST_DAY = datetime.date(2024, 3, 20)
+SECOND_DAY = FIRST_DAY + datetime.timedelta(days=1)
+
+
+@pytest.fixture(scope="module")
+def two_days(daemon_module, prefix, tmp_path_factory):
+    """A kiosk with no restart, so the first animal's run is open on both
+    of its lab days; that animal's record holds, on each day, a control in
+    that run, a control with no run, a change in the run and a warning with
+    no run, each marked with its day, each by `ACTOR`. Both days built:
+    `{day: (key, built file)}`, and the run each day's starts are in."""
+    from tests.schema.frozen_cases import append_lane_rows, kiosk_canonical, kiosk_spec, land_kiosk, lane_starts
+    from wl_xpreproc.contracts.animals import animal_id
+    from wl_xpreproc.nwb.build import build
+
+    first, second, drinker = (new_animal().subject for _ in range(3))
+    spec = kiosk_spec(first, second, drinker, FIRST_DAY, restart=False)
+    runs = {}
+
+    def records(kiosk) -> None:
+        controls, changes, warnings = [], [], []
+        for day in (FIRST_DAY, SECOND_DAY):
+            start = lane_starts(kiosk, first, day)[0]
+            runs[day] = start["run"]
+            at = start["at"]
+            controls += [
+                {"kind": "pause", "by": ACTOR, "at": at + 0.5, "at_local": None, "trial_index": 0,
+                 "event_code": None, "run": start["run"], "mark": f"in-run-{day}", "asked": {"by": ACTOR}},
+                {"kind": "note", "by": ACTOR, "at": at + 0.7, "at_local": None, "trial_index": None,
+                 "event_code": None, "run": None, "mark": f"no-run-{day}"}]
+            changes.append({"name": f"hold_{day.day}", "was": 1, "now": 2, "run": start["run"], "sequence": day.day,
+                            "kind": "set", "at": at + 0.9, "event_code": None, "by": ACTOR,
+                            "staged_by": ACTOR})
+            warnings.append({"code": f"warned-{day}", "run": None, "at": at + 0.3, "at_local": None,
+                             "accepted_in": ["training"], "how": "start", "by": ACTOR})
+        append_lane_rows(kiosk, first, "controls.jsonl", controls)
+        append_lane_rows(kiosk, first, "parameter_changes.jsonl", changes)
+        append_lane_rows(kiosk, first, "warnings.jsonl", warnings)
+
+    keys = land_kiosk(daemon_module, prefix, tmp_path_factory, f"{first}-days", spec, records)
+    out = {}
+    for day in (FIRST_DAY, SECOND_DAY):
+        key = keys[(animal_id(first), day)]
+        result = build(kiosk_canonical(daemon_module, prefix, key, f"{first}-day-{day}"),
+                       tmp_path_factory.mktemp(f"kiosk-day-{day}"))
+        assert result.status == "written", (result.reason, result.findings)
+        out[day] = (key, result)
+    return out, runs
+
+
+def _marks(path) -> dict[str, set[str]]:
+    """What the file holds of the records: each control's mark, each
+    change's setting and each warning's code."""
+    import json
+
+    from wl_xpreproc.nwb.read import read_session
+
+    session = read_session(path)
+    with h5py.File(path, "r") as handle:
+        group = handle.get("/processing/rig_record/accepted_warnings")
+        codes = set() if group is None else {
+            value.decode() if isinstance(value, bytes) else str(value) for value in group["code"][()]}
+    return {
+        "controls": set() if session.controls is None else {
+            json.loads(detail).get("mark") for detail in session.controls["detail"]},
+        "changes": set() if session.parameter_changes is None else set(session.parameter_changes["setting"]),
+        "warnings": codes,
+    }
+
+
+def _stored(key) -> dict[str, set[str]]:
+    import json
+
+    from wl_xpreproc.schema import core
+
+    return {
+        "controls": {json.loads(row["detail"]).get("mark") for row in (core.RigControl & key).to_dicts()},
+        "changes": {row["name"] for row in (core.ParameterChange & key).to_dicts()},
+        "warnings": {row["code"] for row in (core.AcceptedWarning & key).to_dicts()},
+    }
+
+
+def test_the_run_is_open_on_both_days(two_days):
+    """The premise of the next test: both days' trials are in one run of the
+    lane's, which each day's session measures."""
+    from wl_xpreproc.schema import core
+
+    built, runs = two_days
+    assert runs[FIRST_DAY] == runs[SECOND_DAY]
+    assert all(len(core.Run & key) for key, _result in built.values())
+
+
+@pytest.mark.parametrize("day", [FIRST_DAY, SECOND_DAY])
+def test_a_kiosk_days_records_are_its_own_days_only(two_days, day):
+    """Each day's file, and its database rows, hold that day's control in the
+    run open on both days, its control with no run, its change and its
+    warning, and none of the other day's: a record is a day's by its
+    wall-clock instant (design spec `2026-12-13-kiosk-intake-design.md`, the
+    Task 8 review's Important 1)."""
+    built, _runs = two_days
+    key, result = built[day]
+    own = {"controls": {f"in-run-{day}", f"no-run-{day}"}, "changes": {f"hold_{day.day}"},
+           "warnings": {f"warned-{day}"}}
+
+    assert _marks(result.path) == own
+    assert _stored(key) == own
+
+
+def test_no_staff_name_or_account_is_stored_for_a_kiosk_day(two_days):
+    """A kiosk day's controls, changes and accepted warnings keep who acted
+    by kind only: no name, account, issuer or token in any column, the
+    stored line included (the intake's global constraint; the Task 8 review's fix 3)."""
+    from wl_xpreproc.schema import core
+
+    built, _runs = two_days
+    for key, result in built.values():
+        rows = [*(core.RigControl & key).to_dicts(), *(core.ParameterChange & key).to_dicts(),
+                *(core.AcceptedWarning & key).to_dicts()]
+        assert len(rows) == 4
+        assert {row["by_kind"] for row in rows} == {"person"}
+        assert all(row[field] is None for row in rows for field in ("by_name", "by_account", "by_issuer",
+                                                                    "by_token_id"))
+        text = repr(rows)
+        assert ACTOR["name"] not in text and ACTOR["account"] not in text
+        assert not [string for string in _every_string(result.path)
+                    if ACTOR["name"] in string or ACTOR["account"] in string]

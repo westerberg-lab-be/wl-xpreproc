@@ -1390,9 +1390,22 @@ class TimingProvenance(dj.Computed):
         # trial list) versus the task file. `None` when there is no task file
         # to read at all, or the one present is not this reader's format --
         # both are "nothing corroborated this session", never a pass.
+        # **A kiosk day** has no task file and no second recorder: its codes'
+        # trials are checked against the animal's trial lines for the day,
+        # the set the stream's cut keeps (`events/rigtrials.py`), so agreeing
+        # codes earn C and a disagreement D (the controller's ruling, the
+        # kiosk intake's Task 8 fix round 1). None where it has no lines.
+        from wl_xpreproc.contracts.kiosk import read_kiosk_day
+
         trial_count_agreement = None
         task_file = session_dir / "syncbox" / "task.json"
-        if task_file.is_file() and not under_the_ni:
+        if read_kiosk_day(session_dir) is not None:
+            from wl_xpreproc.events.rigtrials import read_rig_trials
+
+            kiosk_lines = None if under_the_ni else read_rig_trials(session_dir, session_key["subject"])
+            if kiosk_lines is not None:
+                trial_count_agreement = len(kiosk_lines.trials) == len(pipeline.trial.Trial & session_key)
+        elif task_file.is_file() and not under_the_ni:
             try:
                 task_trials = SyntheticTaskFileReader().trials(task_file)
             except UnsupportedTaskFile:
