@@ -115,7 +115,9 @@ class KioskSpec:
     lab day ISO, rig outcome)` in stream order; `restart_after_trial` and
     `staff_stop` name wire trial numbers. `behind` puts `(animal, file, rows)`
     on the session log's `closed` row, a shortfall declared final (design
-    section 5.7)."""
+    section 5.7). `carried` names `(animal, wire trial number)` trials whose
+    line the animal's `trials.jsonl` refused: each is carried on the session
+    log as a `lane_row` instead (wl-xcon's `record.LANE_ROW`)."""
 
     session_id: str
     started_at: datetime.datetime
@@ -125,6 +127,7 @@ class KioskSpec:
     restart_after_trial: int | None = None
     staff_stop: tuple[str, int] | None = None
     behind: tuple[tuple[str, str, int], ...] = ()
+    carried: tuple[tuple[str, int], ...] = ()
 
 
 #: Two animals interleaved over two lab days, a drinker, a restart between the
@@ -329,11 +332,15 @@ class _Kiosk:
         if outcome != "animal_changed":
             lane.counted += 1
         identity, asserted_by = ("staff_asserted", STAFF) if asserted else ("camera", None)
-        lane.trials.append({
+        line = {
             "index": lane.in_run - 1, "run": lane.runs - 1, **position, "subject": animal, "outcome": outcome,
             "params": {}, "block": "block-1", "condition": "touch",
             "trial_in_animal": None if outcome == "animal_changed" else lane.counted,
-            "identity_source": identity, "asserted_by": asserted_by, "lab_day": lab_day})
+            "identity_source": identity, "asserted_by": asserted_by, "lab_day": lab_day}
+        if (animal, number) in self.spec.carried:
+            self.row("lane_row", animal=animal, file="trials.jsonl", row=line)
+        else:
+            lane.trials.append(line)
         for at, fields in self.owed:
             self.log.append(_line({"kind": "numbered", "at": at, "at_local": _local(at), **fields}))
         self.owed.clear()
@@ -437,6 +444,9 @@ def _validate(spec: KioskSpec) -> None:
             raise ValueError(f"trial {number} names {animal!r}, which has no lane")
         if outcome not in OUTCOME_CODES:
             raise ValueError(f"trial {number}'s outcome {outcome!r} is none of {sorted(OUTCOME_CODES)}")
+    for carried in spec.carried:
+        if carried not in {(a, n) for a, n, _, _ in spec.trials}:
+            raise ValueError(f"carried {carried} is not a trial of that animal")
     if spec.restart_after_trial is not None and spec.restart_after_trial not in numbers:
         raise ValueError(f"restart_after_trial {spec.restart_after_trial} is no trial's number")
     if spec.staff_stop is not None:

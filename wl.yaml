@@ -408,6 +408,22 @@ learnings:
       collector on; a test clock read when pytest loads the file, and a
       5 s client timeout on a loaded machine.
 
+tools:
+  - name: kiosk-lane-whole-lines
+    at: wl_xpreproc/events/kiosk.py
+    topics: [kiosk, records, wl-xcon]
+    what: >-
+      wl-xcon's reader's rule for a kiosk lane's own record file
+      (record.whole_lines, with behind, line_of and unwritten): the file's
+      rows, then the rows the kiosk's session log carried for it as
+      lane_row rows that the file does not already end with, each once
+      whether or not the file was mended. Ported as written; only the
+      readers, not wl-xcon's writers.
+    forked_from:
+      package: wl-xcon
+      at: wl_xcon/record.py
+      commit: 3cbac9783940c4fe922638e29c4d7f0b2192d178
+
 runs_on: [serv]
 # The pipeline is deployed to the preprocessing server, but it is written and
 # tested on workstations. Its 2026-08-23 handoff records that Phase 2b's

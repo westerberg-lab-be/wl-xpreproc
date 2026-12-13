@@ -50,11 +50,14 @@ carries its field.
 from __future__ import annotations
 
 import dataclasses
+import datetime
 import json
 from pathlib import Path
 
 from wl_xpreproc.contracts.animals import same_animal
+from wl_xpreproc.contracts.kiosk import read_kiosk_day
 from wl_xpreproc.contracts.paths import XCON_DIRNAME
+from wl_xpreproc.events.kiosk import day_lines
 from wl_xpreproc.events.rigfields import (
     BOOLEAN,
     DRAWN,
@@ -72,6 +75,11 @@ from wl_xpreproc.events.rigfields import (
 
 RECORD_NAME = "trials.jsonl"
 _FIELDS = ("index", "subject", "outcome", "block", "condition", "params")
+# A kiosk lane's line beside a rig's (wl-xcon's amendments, "What a kiosk's
+# record adds, beside a rig's"): the fields read on a kiosk day, and the kind
+# of the one row of the file that is no trial.
+KIOSK_FIELDS = ("trial_in_animal", "identity_source", "lab_day")
+GAP_KIND = "gap"
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -303,6 +311,20 @@ class RigTrial:
     stepped: bool | None = None
     stimuli: tuple[Stimulus, ...] | None = None
     carries: frozenset[str] = frozenset()
+    # A kiosk lane's line only (`KIOSK_FIELDS`; None on a rig's): the
+    # animal's own count of its trials, from 1 (None for a trial ended
+    # `animal_changed`, no trial of that animal's), who confirmed the animal
+    # (`camera` or `staff_asserted`), and the Brussels date its trial started
+    # on. The line's `asserted_by`, a staff member's name, is read nowhere:
+    # `staff_asserted` is all this record keeps of it.
+    trial_in_animal: int | None = None
+    identity_source: str | None = None
+    lab_day: datetime.date | None = None
+
+    @property
+    def staff_asserted(self) -> bool:
+        """Whether a staff member, not the camera, confirmed the animal."""
+        return self.identity_source == "staff_asserted"
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -311,45 +333,81 @@ class RigRecord:
     problems: tuple[str, ...]
 
 
+def _lab_day(value: object) -> datetime.date | None:
+    try:
+        return datetime.date.fromisoformat(value) if isinstance(value, str) else None
+    except ValueError:
+        return None
+
+
 def read_rig_trials(session_dir: Path, subject: str) -> RigRecord | None:
     """This subject's trials from `<session>/xcon/trials.jsonl`, or `None`
-    when the session has no such record."""
+    when the session has no such record.
+
+    **A kiosk day** (a session with `kiosk-day.json`, `contracts/kiosk.py`)
+    reads the animal's file by wl-xcon's rule, its rows the file refused read
+    back from the session log (`events.kiosk.day_lines`), and keeps only the
+    lines of the copy's lab day. A `gap` row stands between two trials: it is
+    a break, never a trial or a problem. Each line's `trial_in_animal`,
+    `identity_source` and `lab_day` are read (`KIOSK_FIELDS`); a line with no
+    readable `lab_day` is on no day, so it is reported and left out."""
     path = Path(session_dir) / XCON_DIRNAME / RECORD_NAME
-    if not path.is_file():
-        return None
+    day = read_kiosk_day(session_dir)
+    if day is None:
+        if not path.is_file():
+            return None
+        lines = [(f"line {number}", line)
+                 for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1)]
+    else:
+        lines = day_lines(session_dir, RECORD_NAME)
+        if not path.is_file() and not lines:
+            return None
     trials, problems = [], []
     fields = Fields(("trial line", "trial lines"))
-    for number_of_line, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+    for where, line in lines:
         if not line.strip():
             continue
         try:
             row = json.loads(line)
         except json.JSONDecodeError:
-            problems.append(f"line {number_of_line}: not JSON")
+            problems.append(f"{where}: not JSON")
+            continue
+        if day is not None and isinstance(row, dict) and row.get("kind") == GAP_KIND:
             continue
         if not isinstance(row, dict) or any(field not in row for field in _FIELDS):
-            problems.append(f"line {number_of_line}: missing one of {', '.join(_FIELDS)}")
+            problems.append(f"{where}: missing one of {', '.join(_FIELDS)}")
             continue
         if not isinstance(row["index"], int) or isinstance(row["index"], bool) or not isinstance(row["params"], dict):
-            problems.append(f"line {number_of_line}: index is not an integer or params is not an object")
+            problems.append(f"{where}: index is not an integer or params is not an object")
             continue
         if not (isinstance(row["subject"], str) and same_animal(row["subject"], subject)):
             continue
         if "trial_number" in row:
             number = row["trial_number"]
             if not isinstance(number, int) or isinstance(number, bool):
-                problems.append(f"line {number_of_line}: trial_number is not an integer")
+                problems.append(f"{where}: trial_number is not an integer")
                 continue
         elif "run" in row:
-            problems.append(f"line {number_of_line}: it names a run but carries no trial_number, so it has no "
+            problems.append(f"{where}: it names a run but carries no trial_number, so it has no "
                             "number across the session and joins nothing")
             continue
         else:
             number = row["index"]
+        kiosk = {}
+        if day is not None:
+            lab_day = _lab_day(row.get("lab_day"))
+            if lab_day is None:
+                problems.append(f"{where}: trial {number} names no lab day, so it is on no day's record")
+                continue
+            if lab_day != day.lab_day:
+                continue
+            kiosk = {"trial_in_animal": fields.read(row, "trial_in_animal", WHOLE),
+                     "identity_source": fields.read(row, "identity_source", TEXT), "lab_day": lab_day}
+        carries = frozenset(name for name in (*OPTIONAL, "stimuli", *(KIOSK_FIELDS if kiosk else ()))
+                            if name in row)
         trials.append(RigTrial(number=number, index=row["index"], outcome=str(row["outcome"]),
                                block=str(row["block"]), condition=str(row["condition"]), params=row["params"],
                                run=fields.read(row, "run", WHOLE),
                                **{name: fields.read(row, name, kind) for name, kind in OPTIONAL.items()},
-                               stimuli=_stimuli(row, fields),
-                               carries=frozenset(name for name in (*OPTIONAL, "stimuli") if name in row)))
+                               stimuli=_stimuli(row, fields), carries=carries, **kiosk))
     return RigRecord(trials=tuple(trials), problems=(*problems, *fields.problems()))
