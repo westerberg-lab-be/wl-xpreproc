@@ -1,6 +1,19 @@
 # Amendments to wl-xcon
 
-**Five are outstanding, opened 2026-09-29, 2026-10-01, 2026-10-11, 2026-10-18 and 2026-10-19.** wl-xcon (formerly wl-expcontroller) is
+**What is still waited on, checked 2026-12-13 against wl-xcon's `main` at `a5f1b819`, its branch
+`calibration-block` at `8f597d80` and wl-xtasks' `main` at `a5896a4`**, and sent to wl-xcon the same day:
+1. **The session manifest and `xcon/DONE`** (its XC-356): nothing in its `wl_xcon/` writes either, and no
+   real session can be taken in without the manifest.
+2. **The calibration task's code**, from wl-xtasks, for `GAZE_CALIBRATION_TASK_CODE`.
+3. **A 9-point calibration demo**, to test a real fit end to end.
+4. **The calibration block's new records:** `eye_maps.jsonl`, the trial keys `mapping_version`,
+   `interlude` and `index` -1, and reruns between 258 and 259. Reading them needs its own design here.
+5. **`CONDITION`** (its XC-197), and the two field names it brings.
+
+Later: `reasons.jsonl`, the `id` on controls rows and the states file (its XC-383). Raw eye video waits on
+the rig (`hardware-checks.md`, row 25). A section below marked DONE keeps its text as it was written.
+
+wl-xcon (formerly wl-expcontroller) is
 the rig's experiment controller. What it asked of this repository is recorded in
 [`HANDOVER-wl-expcontroller.md`](../HANDOVER-wl-expcontroller.md) and in its own
 `docs/pending-wl-preproc-amendments.md`; this file is the other direction.
@@ -8,10 +21,13 @@ the rig's experiment controller. What it asked of this repository is recorded in
 *Until 2026-10-11 this said two were outstanding; true when written.*
 *Until 2026-10-18 this said three were outstanding; true when written.*
 *Until 2026-10-19 this said four were outstanding; true when written.*
+*Until 2026-12-13 this said five were outstanding, two of them built by then; true when written.*
 
 ---
 
-# OPEN — what a session without the sync box is timed by: every word with its instant, the open, and the clock pairs
+# DONE — what a session without the sync box is timed by: every word with its instant, the open, and the clock pairs
+
+**Built 2026-12-03**, wl-xcon's merge `7c0845b6` (XC-391 to XC-393): `xcon/words.jsonl` and `xcon/clock.jsonl`.
 
 **Opened 2026-10-19** with part 4 of
 [`specs/2026-10-18-training-records-and-backup-clock-design.md`](superpowers/specs/2026-10-18-training-records-and-backup-clock-design.md)
@@ -51,7 +67,10 @@ until wl-xcon has measured its rig's clock.
 
 ---
 
-# OPEN — say which code each training record strobed, and three asks for later
+# PARTLY OPEN — say which code each training record strobed, and three asks for later
+
+**The code is done** (2026-10-18), as are the timed event log and the grown change log. The manifest and
+`reasons.jsonl` are open.
 
 **Opened 2026-10-18** with the design for wl-xcon's ask 1, its XC-321
 ([`specs/2026-10-18-training-records-and-backup-clock-design.md`](superpowers/specs/2026-10-18-training-records-and-backup-clock-design.md)),
@@ -164,7 +183,10 @@ this rig's.
 
 ---
 
-# OPEN — mark each run and each block, and resume after a crash
+# DONE — mark each run and each block, and resume after a crash
+
+**All three are on wl-xcon's `main`**, read 2026-12-13 at `a5f1b819`: its `taskd.py` strobes `RUN_START`,
+`BLOCK_START` and `RUN_END`, and its XC-026 is closed.
 
 **Opened 2026-10-01** with runs and trials
 ([`specs/2026-10-01-runs-and-trials-design.md`](superpowers/specs/2026-10-01-runs-and-trials-design.md)),
@@ -215,7 +237,9 @@ block is a stretch of trials under one block type (spec §0).
 
 ---
 
-# OPEN — the stream must carry each trial's number and condition
+# PARTLY OPEN — the stream must carry each trial's number and condition
+
+**The number is done** (2026-10-01). The condition is open, its XC-197.
 
 **Opened 2026-09-29** while planning NWB publishing
 ([`specs/2026-09-29-nwb-publishing-design.md`](superpowers/specs/2026-09-29-nwb-publishing-design.md)
