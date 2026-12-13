@@ -126,8 +126,8 @@ stretch beside the sync box's covered span, which already limits them to a slice
    - The word a "kept the old one" row uses is not settled, so nothing here reads it.
    - A hold accepted by key may carry no 256/257, so it is not one of our points.
 3. **A person may choose last session's map after a poor result** (a whole block, not a rerun). Our map is still
-   fitted from the dots, as today, and the choice is recorded in `eye_map_log`. To be put to the requester at the
-   merge.
+   fitted from the dots, as today, and the choice is recorded in `eye_map_log`. The requester confirmed this on
+   2026-12-13: our fit from the dots, the person's choice recorded and not applied.
 4. **A map borrowed from another stretch** is stored as `carried_forward`, carried from this same session, with
    the map's number in `reason`. The database's list of sources stays as it is.
 
