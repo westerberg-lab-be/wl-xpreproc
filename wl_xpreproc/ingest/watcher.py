@@ -6,6 +6,14 @@ a week so latency is irrelevant.
 
 Each immediate child of `root` is one candidate session; this does not recurse.
 A session directory's internal structure is `SessionLayout`'s business.
+
+A child holding `kiosk/` and no manifest of its own is a group-cage kiosk
+session instead (design spec `2026-12-13-kiosk-intake-design.md`): never a
+candidate itself, its animals are each checked in place and each of their lab
+days copied under `<root>/kiosk-animals/` and landed as a session of its own
+(`_scan_kiosk`). `kiosk-animals/` holds no manifest at its top, so it is no
+candidate either, and nothing here walks into it: a copy is scanned by its
+exact path, so a `.part-` folder a killed copy left beside it never is.
 """
 
 from __future__ import annotations
@@ -37,6 +45,7 @@ from wl_xpreproc.contracts.manifest import SCHEMA_VERSION, SessionManifest
 from wl_xpreproc.contracts.paths import MANIFEST_FILENAME, SessionLayout
 from wl_xpreproc.ingest import landing
 from wl_xpreproc.ingest.discover import discover_topology
+from wl_xpreproc.ingest.kiosk import animal_dirs, build_day_copy, check_animal, day_root, kiosk_folders, lab_days
 from wl_xpreproc.ingest.params import register_session_params
 from wl_xpreproc.ingest.sentinel import is_stalled, session_complete
 from wl_xpreproc.ingest.verify import verify_session
@@ -575,6 +584,139 @@ def _scan_one(
         return Outcome.QUARANTINED
 
 
+def _kiosk_entries(kiosk_dir: Path) -> list[str]:
+    """What a refused scan reports for a kiosk folder: one entry per animal
+    with a manifest, keyed by its folder, as nothing was copied to key it by;
+    the kiosk folder itself when its animals cannot be listed."""
+    try:
+        return [str(animal_dir) for animal_dir in animal_dirs(kiosk_dir)]
+    except Exception:
+        return [str(kiosk_dir)]
+
+
+def _scan_kiosk(
+    kiosk_dir: Path,
+    prefix: str,
+    verify: bool,
+    now: datetime.datetime,
+    outcomes: dict[str, Outcome],
+) -> None:
+    """Every animal of one kiosk session folder, each through
+    `_scan_kiosk_animal`, adding to `outcomes` as it goes.
+
+    A fault listing the animals (`animal_dirs` raises rather than return a
+    list missing one) is `_scan_one`'s `unexpected_failure`, written against
+    the kiosk folder: no animal of it can be taken in until it is cleared.
+    """
+    try:
+        animals = animal_dirs(kiosk_dir)
+    except Exception as exc:
+        _quarantine_unexpected(kiosk_dir, exc, prefix, now)
+        outcomes[str(kiosk_dir)] = Outcome.QUARANTINED
+        return
+    for animal_dir in animals:
+        _scan_kiosk_animal(kiosk_dir, animal_dir, prefix, verify, now, outcomes)
+
+
+def _scan_kiosk_animal(
+    kiosk_dir: Path,
+    animal_dir: Path,
+    prefix: str,
+    verify: bool,
+    now: datetime.datetime,
+    outcomes: dict[str, Outcome],
+) -> None:
+    """One kiosk animal: checked in place (`check_animal`), then each of its
+    lab days copied (`build_day_copy`) and the copy landed by `_scan_one`, its
+    day root as the copy's root (design spec section 6.1 to 6.4).
+
+    - Waiting on a marker: one `DEFERRED` entry, keyed by the animal's folder.
+      No row, as a rig session's INCOMPLETE has none; the next scan looks
+      again.
+    - Refused by `check_animal`: one `QUARANTINED` entry, keyed by the
+      animal's folder, its reason and detail written by `landing.quarantine`.
+      Nothing of it is copied.
+    - Ready: one entry per lab day, keyed by the copy's folder, whatever
+      `_scan_one` made of it. A copy already in place is not copied again
+      (`build_day_copy`), and is landed ALREADY when it has landed before.
+      `ingest.KioskCopy` is written once the copy has landed
+      (`landing.record_kiosk_copy`, which writes nothing over a row already
+      there and nothing for a key another folder landed under).
+
+    The files are hashed where they lie only while a day is still to be
+    copied: they are checked to be copied, and a copy, once in place, was
+    checked file by file as it was made. So a kiosk folder waiting to be
+    freed is not hashed again on every scan, and a byte changed in it after
+    every day has landed is never held against days already landed, as
+    `_evaluate_session` never re-judges a landed rig session.
+
+    Under one broad guard, for `_scan_one`'s own reason: an animal's fault
+    anywhere here, a failed copy check included, is an `unexpected_failure`
+    against the animal's folder and costs that animal alone. Days already
+    landed keep their entries.
+    """
+    try:
+        status, manifest = check_animal(kiosk_dir, animal_dir, verify=False)
+        if status == "ready" and verify and not _all_copied(kiosk_dir, animal_dir, manifest):
+            status, manifest = check_animal(kiosk_dir, animal_dir, verify=True)
+        if status == "waiting":
+            outcomes[str(animal_dir)] = Outcome.DEFERRED
+            return
+        if status != "ready":
+            _, reason, detail = status
+            landing.quarantine(
+                str(animal_dir),
+                reason=reason,
+                detail=detail,
+                prefix=prefix,
+                subject=manifest.subject if manifest is not None else None,
+                session_dt=manifest.started_at if manifest is not None else None,
+                now=now,
+            )
+            outcomes[str(animal_dir)] = Outcome.QUARANTINED
+            return
+        for lab_day in lab_days(animal_dir, manifest.subject):
+            copy_dir = build_day_copy(kiosk_dir, animal_dir, manifest, lab_day, kiosk_dir.parent)
+            outcome = _scan_one(copy_dir, prefix, verify, now)
+            outcomes[str(copy_dir)] = outcome
+            if outcome in (Outcome.INGESTED, Outcome.ALREADY):
+                day_manifest = SessionManifest.from_yaml(
+                    (copy_dir / MANIFEST_FILENAME).read_bytes().decode("utf-8"))
+                landing.record_kiosk_copy(
+                    str(copy_dir), day_manifest, str(kiosk_dir), lab_day, prefix=prefix, now=now)
+    except Exception as exc:
+        _quarantine_unexpected(animal_dir, exc, prefix, now)
+        outcomes[str(animal_dir)] = Outcome.QUARANTINED
+
+
+def _all_copied(kiosk_dir: Path, animal_dir: Path, manifest: SessionManifest) -> bool:
+    """Whether every lab day of the animal already has its copy in place. Not
+    so when its days cannot be read: then the files are hashed first, so a
+    changed byte is named as one rather than as the read's failure."""
+    try:
+        days = lab_days(animal_dir, manifest.subject)
+    except Exception:
+        return False
+    root = kiosk_dir.parent
+    return bool(days) and all(
+        (day_root(root, manifest.animal_folder, day) / manifest.session_id).is_dir() for day in days)
+
+
+def _quarantine_unexpected(folder: Path, exc: Exception, prefix: str, now: datetime.datetime) -> None:
+    """`_scan_one`'s `unexpected_failure`, for a kiosk folder or animal: the
+    write itself guarded, for that boundary's reason."""
+    try:
+        landing.quarantine(
+            str(folder),
+            reason="unexpected_failure",
+            detail={"error_type": type(exc).__name__, "error": str(exc)[:2000]},
+            prefix=prefix,
+            now=now,
+        )
+    except Exception:
+        pass
+
+
 def refuses_new_sessions(root: Path) -> bool:
     """True when scratch is too tight to accept another session at `root`.
 
@@ -657,6 +799,7 @@ def scan_once(
 
     candidates, root_fault = _candidate_dirs(Path(root))
     root_error = f"{type(root_fault).__name__}: {root_fault}" if root_fault else None
+    kiosks = kiosk_folders(Path(root))
 
     if refuses_new_sessions(Path(root)):
         # Parent spec section 8.4: refuse every waiting candidate rather
@@ -666,15 +809,20 @@ def scan_once(
         # itself, a fact this branch does not touch, so a root that is BOTH
         # unreadable and refused for headroom still reports the walk fault
         # rather than losing it to this branch.
+        # A kiosk's animals are refused with them, before anything is
+        # copied: a copy is exactly the scratch this refusal protects.
         return ScanResult(
-            outcomes={str(session_dir): Outcome.REFUSED for session_dir in candidates},
+            outcomes={
+                **{str(session_dir): Outcome.REFUSED for session_dir in candidates},
+                **{key: Outcome.REFUSED for kiosk_dir in kiosks for key in _kiosk_entries(kiosk_dir)},
+            },
             root_error=root_error,
         )
 
-    return ScanResult(
-        outcomes={
-            str(session_dir): _scan_one(session_dir, prefix, verify, at)
-            for session_dir in candidates
-        },
-        root_error=root_error,
-    )
+    outcomes = {
+        str(session_dir): _scan_one(session_dir, prefix, verify, at)
+        for session_dir in candidates
+    }
+    for kiosk_dir in kiosks:
+        _scan_kiosk(kiosk_dir, prefix, verify, at, outcomes)
+    return ScanResult(outcomes=outcomes, root_error=root_error)

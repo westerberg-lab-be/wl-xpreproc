@@ -89,6 +89,23 @@ class Ingestion(dj.Manual):
 
 
 @schema
+class KioskCopy(dj.Manual):
+    definition = """
+    # A session that is one animal's lab day of a group-cage kiosk session,
+    # copied out of the kiosk folder and landed (design spec
+    # 2026-12-13-kiosk-intake-design.md section 6.4). Written by the scan once
+    # the copy has landed; what freeing the kiosk folder waits on, and what the
+    # listing names the other animals by. Key: (subject, session_datetime).
+    -> pipeline.Session
+    ---
+    kiosk_dir     : varchar(255)  # the kiosk session folder it was copied from, its full path
+    animal_folder : varchar(64)   # the animal's folder in it, as wl-xcon named it
+    lab_day       : date          # the lab day (Brussels) this session holds
+    copied_at     : datetime(6)   # when the scan that landed it ran
+    """
+
+
+@schema
 class SessionChange(dj.Manual):
     definition = """
     # Every change to a landed session's entry in GET /sessions (design spec
