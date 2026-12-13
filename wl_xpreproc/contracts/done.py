@@ -17,6 +17,7 @@ import blake3 as _blake3
 import yaml
 from pydantic import BaseModel, ConfigDict, field_validator
 
+from wl_xpreproc.contracts.kiosk import KIOSK_DIRNAME
 from wl_xpreproc.contracts.paths import SYSTEMS, XCON_DIRNAME
 
 DONE_SCHEMA_VERSION = 1
@@ -80,8 +81,11 @@ class DoneMarker(BaseModel):
         # `xcon` too: the rig's record, whose marker lists its files as a
         # system's does (design spec
         # `2026-10-18-training-records-and-backup-clock-design.md`, amendment 35).
-        if value not in (*SYSTEMS, XCON_DIRNAME):
-            raise ValueError(f"unknown system: {value!r}, expected from {[*SYSTEMS, XCON_DIRNAME]}")
+        # `kiosk` too: a group-cage kiosk's marker. Accepted here and nowhere
+        # else -- never a `SYSTEMS` entry, so `system_dir("kiosk")` still refuses.
+        allowed = (*SYSTEMS, XCON_DIRNAME, KIOSK_DIRNAME)
+        if value not in allowed:
+            raise ValueError(f"unknown system: {value!r}, expected from {list(allowed)}")
         return value
 
     @field_validator("transfer_finished_at")
