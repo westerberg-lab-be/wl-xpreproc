@@ -102,3 +102,6 @@ layout. "Only the center was shown" was fitted instead of refused, and four test
 - **Rule:** compute a target from the position the recipe asks for, never from the recording. A real target is
   strobed, so it is exact, and the fitter is right to trust its layout. Averaging the recording per position is not
   enough: three positions on a line then make a thin triangle, which is fitted too (the second run's failure).
+- **And:** the synthetic recording's jitter is a fixed 6 px. Hold positions tens of pixels apart under a gain of
+  0.2 deg/px made it 1.2 deg of noise, ten times a real tracker's, and a frozen file seven times v1's. Place holds
+  hundreds of pixels apart, under a gain near 0.02 deg/px.

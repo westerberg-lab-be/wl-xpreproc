@@ -22,23 +22,28 @@ from wl_xpreproc.synth.recipe import SyntheticTask
 from wl_xpreproc.synth.session import generate_session
 from wl_xpreproc.synth.syncbox import write_syncbox_log
 
-GRID = [(x, y) for x in (-35.0, 0.0, 35.0) for y in (-25.0, 0.0, 25.0)]
+# Raw positions in the tracker's pixels, hundreds apart as a real field is:
+# the synthetic recording's fixed jitter of some pixels is then about a tenth
+# of a degree, as a real tracker's is. At tens of pixels and a larger gain it
+# was over a degree, and the mask broke a hold into a run every few rows.
+GRID = [(x, y) for x in (-350.0, 0.0, 350.0) for y in (-250.0, 0.0, 250.0)]
 CENTER = (0.0, 0.0)
-LINE = [(-35.0, 0.0), (35.0, 0.0)]  # with the center, no map can be fitted
+GAIN = 0.02  # degrees per pixel
+LINE = [(-350.0, 0.0), (350.0, 0.0)]  # with the center, no map can be fitted
 
 
 @dataclasses.dataclass(frozen=True)
 class True_:
-    """A true map: `gaze = offset + 0.2 * raw`."""
+    """A true map: `gaze = offset + 0.02 * raw`."""
 
     x: float
     y: float
 
     def of(self, raw) -> tuple[float, float]:
-        return (self.x + 0.2 * raw[0], self.y + 0.2 * raw[1])
+        return (self.x + GAIN * raw[0], self.y + GAIN * raw[1])
 
     def coefficients(self) -> dict:
-        return {"x": [self.x, 0.2, 0.0], "y": [self.y, 0.0, 0.2]}
+        return {"x": [self.x, GAIN, 0.0], "y": [self.y, 0.0, GAIN]}
 
 
 BEFORE = True_(0.0, 0.0)

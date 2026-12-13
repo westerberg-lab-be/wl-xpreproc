@@ -38,7 +38,7 @@ def _maps(key, eye="left"):
 
 def _error(session_map, truth) -> float:
     """The map's worst error against the true one over the calibrated field.
-    The recording's own noise puts each fixation some 0.07 degrees off."""
+    The recording's own noise moves each fixation's mean a little."""
     from wl_xpreproc.eye.calibration import apply_map
 
     return float(np.abs(apply_map(session_map.map_, PROBE) - np.array([truth.of(raw) for raw in PROBE])).max())

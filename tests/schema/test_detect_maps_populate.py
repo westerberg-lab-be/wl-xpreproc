@@ -143,3 +143,23 @@ def test_every_stored_trace_still_tiles_the_recording(sessions):
             runs = (detect.EyeDetection.Run & where).to_dicts(order_by="run_index")
             assert runs[0]["run_start"] == 0 and runs[-1]["run_stop"] == master["n_samples"]
             assert all(a["run_stop"] == b["run_start"] for a, b in zip(runs, runs[1:]))
+
+
+def test_every_velocity_is_taken_over_one_maps_rows(sessions, tmp_path_factory, prefix, monkeypatch):
+    """What the mask and every detector read is computed over one piece at a
+    time: never over the whole recording, across the change of map. The
+    stored events cannot show it on a quiet session, where none happens to
+    peak beside the change."""
+    from wl_xpreproc import daemon
+    from wl_xpreproc.eye.detect import velocity as module
+
+    lengths = []
+    for name in ("velocity", "local_velocity"):
+        real = getattr(module, name)
+        monkeypatch.setattr(module, name, lambda values, fs_hz, _real=real: (lengths.append(len(values)),
+                                                                            _real(values, fs_hz))[1])
+    session = land(tmp_path_factory, *rerun())
+    daemon.run_once(prefix=prefix)
+    _times, pieces = _rows(session)
+    assert len(pieces) == 2 and lengths
+    assert max(lengths) == max(piece.read.stop - piece.read.start for piece in pieces)
