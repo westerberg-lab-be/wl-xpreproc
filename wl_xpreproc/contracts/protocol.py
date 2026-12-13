@@ -15,7 +15,7 @@ import datetime
 import re
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_serializer, model_validator
 from pydantic_core import PydanticCustomError
 
 SCHEMA_VERSION = 1
@@ -1049,6 +1049,21 @@ class ListedDemo(BaseModel):
     stand_in_housings: bool | None
 
 
+class ListedKiosk(BaseModel):
+    """A kiosk animal's lab day names the kiosk session it is a day of (design
+    spec `2026-12-13-kiosk-intake-design.md`): `session_id` as wl-xcon named the
+    kiosk session, `lab_day` (`YYYY-MM-DD`, Brussels) the day this session
+    holds, and `others`, the other animals landed from the same kiosk session,
+    sorted, each once, by the id this host stores them under. No staff
+    member's name is in it."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    session_id: str
+    lab_day: str
+    others: list[str]
+
+
 class SessionEntry(BaseModel):
     """One landed session, as it stands now. A naive `session_datetime` is
     UTC, as every one this host issues is. `tier` is the timing tier, null
@@ -1099,6 +1114,17 @@ class SessionEntry(BaseModel):
     retired_montages: list[ListedRetiredMontage] = []
     retired_groups: list[ListedRetiredGroup] = []
     reopens: list[ListedReopen] = []
+    # A kiosk animal's lab day names its kiosk session; ABSENT (not null) for a
+    # rig session, so a rig session's entry, and its digest, are what they were
+    # before the field existed (`_without_absent_kiosk`).
+    kiosk: ListedKiosk | None = None
+
+    @model_serializer(mode="wrap")
+    def _without_absent_kiosk(self, handler):
+        body = handler(self)
+        if body.get("kiosk") is None:
+            body.pop("kiosk", None)
+        return body
 
 
 class SessionListing(BaseModel):

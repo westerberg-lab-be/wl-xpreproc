@@ -308,6 +308,34 @@
       "title": "ListedFlag",
       "type": "object"
     },
+    "ListedKiosk": {
+      "additionalProperties": false,
+      "description": "A kiosk animal's lab day names the kiosk session it is a day of (design\nspec `2026-12-13-kiosk-intake-design.md`): `session_id` as wl-xcon named the\nkiosk session, `lab_day` (`YYYY-MM-DD`, Brussels) the day this session\nholds, and `others`, the other animals landed from the same kiosk session,\nsorted, each once, by the id this host stores them under. No staff\nmember's name is in it.",
+      "properties": {
+        "lab_day": {
+          "title": "Lab Day",
+          "type": "string"
+        },
+        "others": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Others",
+          "type": "array"
+        },
+        "session_id": {
+          "title": "Session Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id",
+        "lab_day",
+        "others"
+      ],
+      "title": "ListedKiosk",
+      "type": "object"
+    },
     "ListedMontage": {
       "additionalProperties": false,
       "description": "A span of the session over which every probe holds one position and\none selection (design spec `2026-11-24-montages-design.md` section 4.5).\n`run_numbers` are the runs whose start lies in `[start_s, end_s)`.",
@@ -1121,6 +1149,17 @@
           },
           "title": "Flags",
           "type": "array"
+        },
+        "kiosk": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ListedKiosk"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "montages": {
           "anyOf": [

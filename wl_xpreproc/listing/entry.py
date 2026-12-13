@@ -100,6 +100,8 @@ class SessionFacts:
     run_configs: dict[int, dict] = dataclasses.field(default_factory=dict)
     # Its core.SessionDemo row; None for a session that is not a demo (the demo marking).
     demo: dict | None = None
+    # A kiosk animal's lab day: {session_id, lab_day, others}; None for a rig session (kiosk intake, Task 9).
+    kiosk: dict | None = None
 
 
 def _repeats(numbers: list[int]) -> list[tuple[int, int]]:
@@ -262,6 +264,8 @@ def build_entry(facts: SessionFacts) -> dict:
             else bool(facts.demo["stand_in_housings"])},
         **_montages(facts, ordered_runs),
     }
+    if facts.kiosk is not None:
+        entry["kiosk"] = facts.kiosk
     return SessionEntry.model_validate(entry).model_dump(mode="json")
 
 
@@ -319,6 +323,9 @@ def _rig_session(facts: SessionFacts) -> dict:
     `2026-10-18-training-records-and-backup-clock-design.md` section 0,
     decision 7)."""
     row = facts.rig_session or {}
+    # A staff member's name is never published: a kiosk day lists who accepted a warning by kind alone, whatever
+    # the table holds (the kiosk intake's global constraint; the ListedActor fields are required, so null).
+    kiosk = facts.kiosk is not None
     recorded = any(row.get(column) is not None for column in _CALIBRATION_COLUMNS)
     return {
         "session_kind": row.get("session_kind"),
@@ -332,7 +339,8 @@ def _rig_session(facts: SessionFacts) -> dict:
             "accepted_in": [kind for kind in (warning["accepted_in"] or "").split(",") if kind],
             "how": warning["how"], "run_number": warning["run_number"], "at_local": warning["at_local"],
             "by": None if warning["by_kind"] is None and warning["by_name"] is None else {
-                "kind": warning["by_kind"], "name": warning["by_name"], "account": warning["by_account"]},
+                "kind": warning["by_kind"], "name": None if kiosk else warning["by_name"],
+                "account": None if kiosk else warning["by_account"]},
         } for warning in sorted(facts.warnings, key=lambda warning: warning["warning_number"])],
         "training_records": None if facts.rig_session is None else {
             "parameter_changes": facts.parameter_changes, "pauses": facts.control_kinds.get("pause", 0) - facts.system_pauses,
@@ -401,6 +409,7 @@ def gather_all(keys: list[dict]) -> dict[tuple[str, datetime.datetime], SessionF
     records = _by_session((core.RunRecord & keys).to_dicts())
     run_configs = _by_session((core.RunConfig & keys).to_dicts())
     demos = {_session(row): row for row in (core.SessionDemo & keys).to_dicts()}
+    kiosks = _kiosk_days(ingest, keys)
     blocks = _by_session(core.measured_blocks(keys))
     segments = _by_session((core.Segment & keys & {"system": "spikeglx"}).to_dicts())
     strobed_runs, strobed_blocks = strobed("RUN_START", "run_number"), strobed("BLOCK_START", "block_id")
@@ -441,6 +450,7 @@ def gather_all(keys: list[dict]) -> dict[tuple[str, datetime.datetime], SessionF
             records={row["run_number"]: row for row in records.get(session, [])},
             run_configs={row["run_number"]: row for row in run_configs.get(session, [])},
             demo=demos.get(session),
+            kiosk=kiosks.get(session),
             blocks=blocks.get(session, []),
             block_attributes=dict(attributes.get(session, {})),
             trial_counts=trials.get(session, {}),
@@ -468,6 +478,32 @@ def gather_all(keys: list[dict]) -> dict[tuple[str, datetime.datetime], SessionF
             reopens=reopens.get(session, []),
         )
     return facts
+
+
+def _kiosk_days(ingest, keys: list[dict]) -> dict[tuple[str, datetime.datetime], dict]:
+    """Each kiosk animal-day among `keys` by session: its kiosk session's id (from the day file the scan wrote in
+    the landed folder), its lab day, and `others`, the animals with an `ingest.KioskCopy` row from the same
+    `kiosk_dir`, this one excluded, sorted, each once (whatever their lab day). A session with no `KioskCopy`
+    row is a rig's, and has none."""
+    from wl_xpreproc.contracts.kiosk import read_kiosk_day
+
+    mine = (ingest.KioskCopy & keys).to_dicts()
+    if not mine:
+        return {}
+    folders = {row["kiosk_dir"] for row in mine}
+    animals = collections.defaultdict(set)
+    for row in (ingest.KioskCopy & [{"kiosk_dir": folder} for folder in folders]).proj("kiosk_dir").to_dicts():
+        animals[row["kiosk_dir"]].add(row["subject"])
+    landed = {_session(row): row["session_dir"]
+              for row in (ingest.Ingestion & keys).proj("session_dir").to_dicts()}
+    found = {}
+    for row in mine:
+        session = _session(row)
+        day = read_kiosk_day(Path(landed[session]))
+        found[session] = {
+            "session_id": day.session_id, "lab_day": row["lab_day"].isoformat(),
+            "others": sorted(animals[row["kiosk_dir"]] - {row["subject"]})}
+    return found
 
 
 def gather_facts(session_key: dict) -> SessionFacts:

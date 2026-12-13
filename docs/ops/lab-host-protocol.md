@@ -1053,6 +1053,12 @@ Authorization: Bearer <token>
     the eye, `mouse`), `noise_deg` (the noise added to each of its samples, in degrees) and
     `stand_in_housings` (whether the light sensors' housings were stand-ins). Each part is null where
     wl-xcon's `config.json` could not be read for it, and that is flagged as a `rig_record_problem`;
+  - `kiosk`, **since 2026-12-13** (design spec `2026-12-13-kiosk-intake-design.md`): present only on one
+    animal's lab day of a group-cage kiosk session, and **absent**, not null, from a rig session's entry.
+    `session_id` is the kiosk session as wl-xcon named it, `lab_day` the lab day (`YYYY-MM-DD`, Brussels) this
+    session holds, and `others` the other animals this host landed from the same kiosk session, on any of
+    its days, by their stored ids, sorted, each once. On a kiosk day an accepted warning's `by` names its
+    `kind` only: `name` and `account` are null, because a staff member's name is never published;
   - `training_records`, how many of wl-xcon's training records the session has (design spec
     `2026-10-18-training-records-and-backup-clock-design.md` §3.4): its `parameter_changes`, and of
     its console controls its `pauses` (a person's) and `manual_rewards`, and `system_pauses`, the
