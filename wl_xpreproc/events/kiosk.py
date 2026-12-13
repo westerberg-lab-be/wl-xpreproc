@@ -409,9 +409,17 @@ def join_places(decoded: list[DecodedEvent], codes: list[tuple[float, int]], log
     sent and lost from the log (an overflow), and a process with no `close`
     clock row (not in `closed`) may have died before its last flush, so the
     stream can go on past its last logged word: there the log takes up again
-    at the first stream word from which its next rows (`_RESUME_MATCH` of
-    them) match. Those words have no place. Without `card`, the stream is the
-    log's own words, every one placed.
+    at the one stream word from which its next unbroken rows (`_RESUME_MATCH`
+    of them at most) match, no later than leaves a stream word for each row
+    still to come. Those words have no place. **That place must be unique**
+    (the Task 7 review, M1): a killed tail holding a copy of the next
+    process's words would otherwise give the killed process's own words, an
+    end among them, the next one's places. Two matches refuse the day. On
+    wl-xcon's wire they never occur: a resumed process's first word is its
+    own `SESSION_RESUMED` (its `taskd.py`), which no killed tail holds before
+    it, and the words after it carry run, block and trial numbers never
+    strobed twice. Without `card`, the stream is the log's own words, every
+    one placed.
 
     Each decoded event's first word is found by its time, which decoding
     copies from the word (`decode_stream`); its value is checked too."""
@@ -428,11 +436,19 @@ def join_places(decoded: list[DecodedEvent], codes: list[tuple[float, int]], log
                     if other != process or m != n + later:
                         break
                     ahead.append(value)
-                skip = next((s for s in range(len(codes) - k - len(ahead) + 1)
-                             if [w for _, w in codes[k + s:k + s + len(ahead)]] == ahead), None)
-                if skip is None:
+                # Every remaining row of the log is a word of the stream, so
+                # the log can take up again no later than leaves room for them.
+                latest = len(codes) - k - (len(log) - index)
+                offsets = [s for s in range(max(latest + 1, 0))
+                           if [w for _, w in codes[k + s:k + s + len(ahead)]] == ahead]
+                if not offsets:
                     raise _disagree(f"the stream holds no run of words where process {process} takes up again "
                                     f"(its first logged word, n {n}, is {word})")
+                if len(offsets) > 1:
+                    raise _disagree(f"process {process}'s logged words ({len(ahead)} from n {n}) are in the stream "
+                                    f"at stream words {k + offsets[0] + 1} and {k + offsets[1] + 1}, so where the "
+                                    "log takes up again after the killed process before it is not one place")
+                skip = offsets[0]
             else:
                 skip = n - (previous[1] + 1 if previous is not None and process == previous[0] else 0)
                 if skip < 0:

@@ -368,3 +368,49 @@ def test_an_end_two_animals_rows_name_refuses_the_day(tmp_path):
 
     with pytest.raises(ValueError, match=r"kiosk day: .*give the word at process 1, n \d+ to both monkB and monkA"):
         schema_events.session_stream(key, copy, Clock("syncbox", copy))
+
+
+def _words(*values: int) -> list[tuple[float, int]]:
+    """A stream's words, one a millisecond."""
+    return [(round(0.001 * index, 3), value) for index, value in enumerate(values)]
+
+
+def test_a_resync_matching_twice_refuses_the_day():
+    """The review's probe (Task 7 review, M1): a killed process's unlogged
+    tail holding a copy of the next process's whole logged stretch would let
+    the join take the first copy, and give the killed process's own words
+    the next one's places. The log taking up again at two places refuses the
+    day, naming both."""
+    from wl_xpreproc.contracts.events import decode_stream
+    from wl_xpreproc.events.kiosk import join_places
+
+    codes = _words(300, 301, 4, 302, 303, 4, 302, 303)
+    log = [(0, 0, 300), (0, 1, 301), (1, 0, 4), (1, 1, 302), (1, 2, 303)]
+
+    with pytest.raises(ValueError, match=r"kiosk day: process 1's logged words .* stream words 3 and 6"):
+        join_places(decode_stream(codes), codes, log, card=True, closed=frozenset())
+
+    # Unique, it joins: the killed tail is unplaced.
+    codes = _words(300, 301, 4, 9, 9, 4, 302, 303)
+    joined = join_places(decode_stream(codes), codes, log, card=True, closed=frozenset())
+    assert joined.events == [(0, 0), (0, 1), None, None, None, (1, 0), (1, 1), (1, 2)]
+
+
+def test_an_overflow_is_that_many_unlogged_words_of_the_stream():
+    """A gap in a process's `n` is words wl-xcon sent and its log lost
+    (`codelog.py`: an overflowed word is still strobed): exactly that many
+    stream words go unplaced there, inside a process and at a process's
+    start, and the words after them are still checked one for one."""
+    from wl_xpreproc.contracts.events import decode_stream
+    from wl_xpreproc.events.kiosk import join_places
+
+    codes = _words(300, 301, 302, 303, 304, 400, 401, 402)
+    log = [(0, 0, 300), (0, 1, 301), (0, 4, 304), (1, 2, 402)]
+
+    joined = join_places(decode_stream(codes), codes, log, card=True, closed=frozenset({0, 1}))
+
+    assert joined.events == [(0, 0), (0, 1), None, None, (0, 4), None, None, (1, 2)]
+
+    with pytest.raises(ValueError, match=r"kiosk day: .*process 0, n 4 \(305\)"):
+        join_places(decode_stream(codes), codes, [*log[:2], (0, 4, 305), log[3]], card=True,
+                    closed=frozenset({0, 1}))
