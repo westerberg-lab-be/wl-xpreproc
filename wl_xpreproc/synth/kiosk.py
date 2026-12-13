@@ -24,8 +24,9 @@ stream's `TRIAL_NUMBER`, and given by the spec. Run and block numbers on the
 wire are session-wide counters; each lane keeps its own, from 1, and the
 session log's `numbered` rows map the two. A restart of `wlx taskd` skips one
 of each (its `restarted` row's `skipped`). Here the restart is a kill: the
-killed process sends no ends, its runs stay open on the wire, and each lane
-still running starts a new run as the next process opens it.
+killed process sends no ends and its runs stay open on the wire; the new
+process strobes `SESSION_RESUMED` (4137) once, and each lane still running is
+rebuilt, starting a new run, as its animal next arrives.
 
 **Words.** A lane's run is opened as its lane opens: the allocation's 4135,
 then `RUN_START` (its wire number, task code 0, as wl-xcon sends until
@@ -78,6 +79,9 @@ OUTCOME_CODES = {
 #: `docs/design/architecture.md`, XC-205); stored, never read, by this pipeline.
 ALLOCATION_RUN_START = 4135
 ALLOCATION_RUN_END = 4136
+#: Strobed once, through the kiosk's word log, as a restarted process opens
+#: (wl-xcon's `Kiosk.resume`, its allocation's `resumed_code`).
+SESSION_RESUMED = 4137
 
 TASK = "touch_train"
 TASK_CODE = 0
@@ -167,6 +171,9 @@ class _Lane:
     block_open: bool = False
     wire_run: int = 0
     stopped: bool = False
+    # Its run is open in this process: a restart leaves it to be rebuilt as
+    # its animal next arrives (wl-xcon's `Kiosk.resume`).
+    live: bool = False
     in_run: int = 0
     in_block: int = 0
     in_task: int = 0
@@ -260,7 +267,7 @@ class _Kiosk:
         wall = self.wall()
         lane.run_rows.append({"event": "start", "run": lane.runs - 1, "at": wall,
                               "at_local": _local(wall), "task": TASK, "run_in_session": lane.runs})
-        lane.block_open, lane.in_run, lane.blocks_in_run = False, 0, 0
+        lane.block_open, lane.in_run, lane.blocks_in_run, lane.live = False, 0, 0, True
 
     def end_lane(self, lane: _Lane, why: str) -> None:
         self.emit(*((Marker.BLOCK_END.value,) if lane.block_open else ()), Marker.RUN_END.value,
@@ -284,9 +291,9 @@ class _Kiosk:
             for other in self.lanes.values():
                 other.lab_days += entered
             self.day = day
-        if lane.runs == 0:
+        if not lane.live:
             self.t += LANE_OPEN_S
-            self.open_lane(lane, resumed=False)
+            self.open_lane(lane, resumed=lane.runs > 0)
         self.t += TURN_GAP_S
         if not lane.block_open:
             lane.blocks += 1
@@ -357,8 +364,11 @@ class _Kiosk:
         if drinker != lane.animal:
             self.drinker_doses.append({**attributed, "subject": drinker})
 
-    def restart(self) -> None:
-        """A kill and a new process: no ends, one run and one block number skipped."""
+    def restart(self, issued: int) -> None:
+        """A kill and a new process: no ends, one run and one block number
+        skipped, `SESSION_RESUMED` strobed as the new process opens, and each
+        lane still running rebuilt as its animal next arrives. `issued` is the
+        last trial number taken (wl-xcon's `_issued`)."""
         killed = self.wall()
         self.pairs_until(self.t)
         self.t += RESTART_DOWN_S
@@ -367,16 +377,15 @@ class _Kiosk:
         for level in self.wired:
             self.wired[level] += 1
             skipped[level] = self.wired[level]
-        self.row("restarted", by=TASKD, held=None, torn=0, issued=self.dose, doses=self.dose * DOSE_PUMP,
+        self.row("restarted", by=TASKD, held=None, torn=0, issued=issued, doses=self.dose,
                  skipped=skipped, lanes={a: "stopped" if lane.stopped else "running"
                                          for a, lane in sorted(self.lanes.items()) if lane.runs})
         self.open_process()
-        for animal, lane in sorted(self.lanes.items()):
+        self.emit(SESSION_RESUMED)
+        for lane in self.lanes.values():
             lane.restarts += 1
             lane.killed_at = killed
-            if lane.runs and not lane.stopped:
-                self.t += LANE_OPEN_S
-                self.open_lane(lane, resumed=True)
+            lane.live = lane.block_open = False
 
     def run(self) -> None:
         spec = self.spec
@@ -400,12 +409,12 @@ class _Kiosk:
                 lane.stopped = True
                 self.row("lane_stopped", animal=animal, by=STAFF, why="stopped by staff at the kiosk")
             if spec.restart_after_trial == number:
-                self.restart()
+                self.restart(number)
                 restarted = True
         self.t += TURN_GAP_S
         for animal in spec.animals:
             lane = self.lanes[animal]
-            if lane.runs and not lane.stopped:
+            if lane.live and not lane.stopped:
                 self.end_lane(lane, "the kiosk session ended")
         self.pairs_until(self.t)
         self.clock("close", self.t)

@@ -12,6 +12,7 @@ against those markers before anything is copied.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Literal
 
@@ -71,14 +72,18 @@ def kiosk_folders(root: Path) -> list[Path]:
 
 def animal_dirs(kiosk_dir: Path) -> list[Path]:
     """`kiosk_dir`'s children holding a manifest: its animals with a lane. A
-    drinker with no lane has none, and is no session here.
+    drinker with no lane has none, and is no session here. The shared
+    folders, `kiosk/` and each system's, are never animals, whatever they hold
+    (wl-xcon gives no animal the kiosk folder's name, XC-683): a stray
+    manifest in one is a file no marker lists (`unlisted_files`).
 
     **Raises** on any fault listing the folder, rather than guarding as
     `kiosk_folders` does: freeing the kiosk folder waits on every animal
     listed here (design section 6.11), so a list missing one animal must
     never be returned as if it were whole."""
+    shared = {KIOSK_DIRNAME, *SYSTEMS}
     return sorted(child for child in Path(kiosk_dir).iterdir()
-                  if child.is_dir() and (child / MANIFEST_FILENAME).is_file())
+                  if child.name not in shared and child.is_dir() and (child / MANIFEST_FILENAME).is_file())
 
 
 def _markers(kiosk_dir: Path, animal_dir: Path, manifest: SessionManifest) -> list[tuple[str, Path]]:
@@ -130,12 +135,20 @@ def check_animal(kiosk_dir: Path, animal_dir: Path, *,
 def unlisted_files(kiosk_dir: Path) -> list[str]:
     """Every file under `kiosk_dir` that no marker under it lists, relative to
     `kiosk_dir`, sorted: the markers are `kiosk/DONE`, each system's `DONE`
-    and each child folder's `xcon/DONE` (an animal's, or a drinker's when it
-    has one). The markers themselves and the animals' manifests are left
-    out. A marker that cannot be read lists nothing, so its files are named.
+    and each child folder's `xcon/DONE` (an animal's, or a drinker's: wl-xcon
+    gives every animal folder it writes into its own). The markers themselves
+    and the manifests of the animals `animal_dirs` finds are left out; a
+    manifest anywhere else is named. A marker that cannot be read lists
+    nothing, so its files are named.
 
-    **Raises** on a fault walking the folder: a file left unseen would let
-    the kiosk folder be freed with it (design section 6.11)."""
+    **A symlink is named, never followed**, a file's or a folder's, whatever
+    a marker lists: a link out of the folder would hide what it points at,
+    and freeing the folder would leave it dangling.
+
+    **Raises** `OSError` on any fault walking the folder (`os.walk` with an
+    `onerror` that raises: `Path.rglob` skips a folder it cannot read without
+    a word, on 3.11 and 3.13 alike): a file left unseen would let the kiosk
+    folder be freed with it (design section 6.11)."""
     kiosk_dir = Path(kiosk_dir)
     folders = [kiosk_dir / KIOSK_DIRNAME, *(kiosk_dir / system for system in SYSTEMS)]
     folders += [child / XCON_DIRNAME for child in kiosk_dir.iterdir() if child.is_dir()]
@@ -146,6 +159,19 @@ def unlisted_files(kiosk_dir: Path) -> list[str]:
         state, marker = read_marker_at(marker_path)
         if state is MarkerState.PARSED and marker is not None:
             covered |= {folder / entry.path for entry in marker.files}
-    covered |= {child / MANIFEST_FILENAME for child in kiosk_dir.iterdir() if child.is_dir()}
-    return sorted(path.relative_to(kiosk_dir).as_posix() for path in kiosk_dir.rglob("*")
-                  if path.is_file() and path not in covered)
+    covered |= {animal / MANIFEST_FILENAME for animal in animal_dirs(kiosk_dir)}
+
+    def fault(error: OSError) -> None:
+        raise error
+
+    unlisted = []
+    for top, dirnames, filenames in os.walk(kiosk_dir, onerror=fault, followlinks=False):
+        here = Path(top)
+        for name in dirnames:
+            if (here / name).is_symlink():
+                unlisted.append(here / name)
+        for name in filenames:
+            path = here / name
+            if path.is_symlink() or path not in covered:
+                unlisted.append(path)
+    return sorted(path.relative_to(kiosk_dir).as_posix() for path in unlisted)

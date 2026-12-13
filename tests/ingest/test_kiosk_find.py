@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import pytest
 import yaml
 
 from wl_xpreproc.contracts.kiosk import KIOSK_ANIMALS_DIRNAME, KIOSK_DIRNAME
@@ -144,3 +145,40 @@ def test_unlisted_files_names_what_a_missing_marker_would_list(tmp_path):
     assert "stray.txt" in unlisted
     assert "monkB/xcon/trials.jsonl" in unlisted
     assert not [path for path in unlisted if path.startswith(("monkA/", "kiosk/", "syncbox/"))]
+
+
+def test_a_stray_manifest_outside_an_animal_folder_is_named(tmp_path):
+    kiosk = _kiosk(tmp_path)
+    (kiosk / KIOSK_DIRNAME / MANIFEST_FILENAME).write_text("x", encoding="utf-8")
+    (kiosk / "syncbox" / MANIFEST_FILENAME).write_text("x", encoding="utf-8")
+    assert unlisted_files(kiosk) == ["kiosk/session_manifest.yaml", "syncbox/session_manifest.yaml"]
+
+
+def test_an_unreadable_folder_raises_rather_than_hiding_its_files(tmp_path):
+    kiosk = _kiosk(tmp_path)
+    hidden = kiosk / KIOSK_DIRNAME / "hidden"
+    hidden.mkdir()
+    (hidden / "stray.txt").write_text("x", encoding="utf-8")
+    hidden.chmod(0)
+    try:
+        with pytest.raises(OSError):
+            unlisted_files(kiosk)
+    finally:
+        hidden.chmod(0o755)
+
+
+def test_a_symlink_is_named_never_followed(tmp_path):
+    kiosk = _kiosk(tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "inside.txt").write_text("x", encoding="utf-8")
+    (kiosk / KIOSK_DIRNAME / "linked").symlink_to(elsewhere, target_is_directory=True)
+    (kiosk / KIOSK_DIRNAME / "linked.txt").symlink_to(elsewhere / "inside.txt")
+    assert unlisted_files(kiosk) == ["kiosk/linked", "kiosk/linked.txt"]
+
+
+def test_a_shared_folder_holding_a_manifest_is_no_animal(tmp_path):
+    kiosk = _kiosk(tmp_path)
+    (kiosk / KIOSK_DIRNAME / MANIFEST_FILENAME).write_text("x", encoding="utf-8")
+    (kiosk / "syncbox" / MANIFEST_FILENAME).write_text("x", encoding="utf-8")
+    assert animal_dirs(kiosk) == [kiosk / animal for animal in sorted(KIOSK_SPEC.animals)]

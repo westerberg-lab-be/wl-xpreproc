@@ -169,3 +169,41 @@ def _actors(value):
     elif isinstance(value, list):
         for inner in value:
             yield from _actors(inner)
+
+
+def test_a_resumed_lane_opens_at_its_animals_next_trial(tmp_path):
+    """wl-xcon rebuilds a lane after a restart as its animal next arrives
+    (`Kiosk.resume`), so its new run starts just before that trial, here on
+    the second lab day, and never on the day of the restart."""
+    kiosk = write_kiosk_session(tmp_path, KIOSK_SPEC)
+    for animal in KIOSK_SPEC.animals:
+        starts = [row for row in _rows(kiosk / animal / "xcon" / "runs.jsonl") if row["event"] == "start"]
+        assert [row["at_local"][:10] for row in starts] == ["2027-03-14", "2027-03-15"]
+    log = _rows(kiosk / KIOSK_DIRNAME / "session.jsonl")
+    kinds = [(row["kind"], row.get("animal"), row.get("resumed")) for row in log]
+    day = kinds.index(("lab_day", None, None))
+    assert kinds.index(("lane_opened", "monkA", True)) > day
+    assert kinds.index(("lane_opened", "monkB", True)) > day
+    decoded = decode_stream(_stream(kiosk))
+    for wire, trial in ((4, 5), (5, 6)):
+        start = next(i for i, e in enumerate(decoded)
+                     if isinstance(e, PayloadEvent) and e.escape is Escape.RUN_START and e.words[0] == wire)
+        number = next(i for i, e in enumerate(decoded)
+                      if isinstance(e, PayloadEvent) and e.escape is Escape.TRIAL_NUMBER and e.words[1] == trial)
+        between = decoded[start + 1:number]
+        assert [type(e).__name__ for e in between] == ["PayloadEvent", "SimpleEvent"]  # BLOCK_START, TRIAL_START
+        assert between[0].escape is Escape.BLOCK_START and between[0].words[0] == wire
+
+
+def test_the_restart_strobes_session_resumed_once_and_counts_as_wl_xcon_does(tmp_path):
+    """`SESSION_RESUMED` (4137) goes out once, through the kiosk's word log,
+    as the new process opens; `issued` is the trial counter and `doses` the
+    reward counter (wl-xcon's `_issued` and `_issued_doses`)."""
+    kiosk = write_kiosk_session(tmp_path, KIOSK_SPEC)
+    words = _rows(kiosk / KIOSK_DIRNAME / "words.jsonl")
+    assert [row["word"] for row in words].count(4137) == 1
+    first = next(row for row in words if row["process"] == 1)
+    assert first["n"] == 0 and first["word"] == 4137
+    assert [word for _, word in _stream(kiosk)].count(4137) == 1
+    (restarted,) = [row for row in _rows(kiosk / KIOSK_DIRNAME / "session.jsonl") if row["kind"] == "restarted"]
+    assert (restarted["issued"], restarted["doses"]) == (4, 2)
