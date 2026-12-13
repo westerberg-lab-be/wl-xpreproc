@@ -294,9 +294,19 @@ def test_a_trial_number_over_the_cap_refuses_the_day(...): ...     # spec with t
 - [ ] **Step 4: Run the task's tests, plus `tests/events tests/schema/test_events_populate*.py`, and watch them pass.**
 - [ ] **Step 5: Commit** as `feat(events): a kiosk day's stream holds only its animal's trials`.
 
-### Task 7 (GATED: wl-xcon's end rows): ends and killed blocks from the record
+### Task 7 (shapes amended 2026-12-13 from wl-xcon `3cbac978`): ends and killed blocks from the record
 
-**Before Step 1:** read wl-xcon's committed end-row and killed-block code at the sha Xcon sends. Write here the exact `kind` value, the key naming the lane, the key naming the animal, the key giving the word's place in `kiosk/words.jsonl`, and the shape of the skipped-numbers record. Commit that amendment to this plan, then start.
+**The shapes, from wl-xcon `kiosk-design` at `3cbac978`** (read in its `wl_xcon/kiosk.py` and `docs/pending-wl-preproc-amendments.md`, 2026-12-13; amended into this plan before Task 7 started):
+- **End row**, one per `RUN_END` or `BLOCK_END`, in `kiosk/session.jsonl`:
+  `{"kind": "ended", "at", "at_local", "animal", "level": "run"|"block", "own", "wire", "word": 4|3, "process", "n"}`.
+  - `(process, n)` is the word's row in `kiosk/words.jsonl`.
+  - An End or interrupt sends every running lane's ends; its end row says `strobed: true`.
+  - wl-xcon's XC-743 is not covered: a lane whose own trial an interrupt lands in sends no ends, so its run stays open (assembled as unclosed, as on a rig).
+  - The allocation's 4136 after a staff stop follows its marker at `n+1` and has no row: count it `unattributed`.
+- **Killed block:** an ordinary `numbered` row (`animal`, `level: "block"`, `own`, `wire`) plus `by: {"kind": "system", "name": "taskd"}` and `trial`, the `TRIAL_NUMBER` its `BLOCK_START` framed. It is written just before its `restarted` row.
+- **`restarted` row:** gains `skipped: {"run": int, "block": int}`, the numbers this process never issues. A skipped number with no `numbered` row (its `trial_starts.jsonl` row lost to a power cut) is counted `unattributed`.
+
+So `end_words(session_dir, animal) -> frozenset[tuple[int, int]]` gives `(process, n)` pairs, and the places Task 7 joins on are `(process, n)` pairs, not single integers.
 
 **Files:**
 - Modify: `wl_xpreproc/events/kiosk.py`, `wl_xpreproc/synth/kiosk.py`
@@ -305,8 +315,8 @@ def test_a_trial_number_over_the_cap_refuses_the_day(...): ...     # spec with t
 **Interfaces:**
 - Consumes: Task 6's `cut_for_day`; lab time's word order (`timebase/labtime.py`).
 - Produces:
-  - `end_words(session_dir: Path, animal: str) -> frozenset[int]`: the places in `kiosk/words.jsonl` of every end word the session log gives to `animal`.
-  - `cut_for_day(..., ends: frozenset[int] = frozenset(), places: list[int] | None = None)`, where `places[i]` is decoded event `i`'s word place. An end marker is kept when its place is in `ends`; one at another place is counted `unattributed`.
+  - `end_words(session_dir: Path, animal: str) -> frozenset[tuple[int, int]]`: the `(process, n)` of every `ended` row naming `animal`.
+  - `cut_for_day(..., ends: frozenset[tuple[int, int]] = frozenset(), places: list[tuple[int, int]] | None = None)`, where `places[i]` is decoded event `i`'s `(process, n)` in `kiosk/words.jsonl`. An end marker is kept when its place is in `ends`; one at another place is counted `unattributed`.
   - Joining decoded events to word places checks each word's value against `kiosk/words.jsonl` and raises `ValueError` on the first disagreement. The session's events then refuse to build with that reason.
   - The synthetic kiosk writes wl-xcon's end rows and killed-block rows in their committed shape.
 
