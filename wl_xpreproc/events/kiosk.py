@@ -313,8 +313,11 @@ def cut_for_day(decoded: list[DecodedEvent], trials: frozenset[int], wire_runs: 
       from the animal's own trial lines, `day_trial_numbers`). A trial runs
       from its `TRIAL_START` to its `TRIAL_END`, inclusive, as `assemble`
       reads it: a `TRIAL_END` lost ends it at the next `TRIAL_START`, and a
-      `TRIAL_START` lost opens it at its `TRIAL_NUMBER`, so is a second
-      `TRIAL_NUMBER` in one trial. Another trial is dropped whole, counted in
+      `TRIAL_START` lost opens it at its `TRIAL_NUMBER`. A second
+      `TRIAL_NUMBER` in one trial also opens a new one, where `assemble` and
+      `nwb/event_rows._in_trial` rename the open trial instead: deliberate,
+      since renaming would keep the first trial's words with the second's
+      number, and those may be another animal's. Do not "fix" it to match. Another trial is dropped whole, counted in
       `other_trials`; one whose number was lost is no one's.
     - **a `RUN_START` or `BLOCK_START`** whose wire number is the animal's
       (`wire_runs`, `wire_blocks`: every one its `numbered` rows map,

@@ -85,7 +85,7 @@ class KioskCut(dj.Manual):
     ---
     kept         : int            # events kept: the day's trials, the runs and blocks open at them, every decode error
     other_trials : int            # trials of another animal or another day dropped, each with its words
-    unattributed : int            # events dropped as no one's: starts and ends not this animal's, a numberless trial's words
+    unattributed : int            # events dropped as no one's: starts not this animal's or open at none of its trials, ends, a numberless trial's words, the kiosk's own codes
     behind       : varchar(1024)  # the files of the animal's record left short, ", "-joined; empty when whole
     """
 
@@ -459,6 +459,21 @@ def _cut_to_kiosk_day(session_key: dict, session_dir: Path, decoded: list) -> tu
     return kept, row
 
 
+def session_stream(session_key: dict, session_dir: Path, clock=None) -> list:
+    """The session's decoded code stream as everything published from it
+    reads it: its clock's decode (`clock`, else `clock_for`), cut down on a
+    kiosk day to the animal's day (`_cut_to_kiosk_day`), and as decoded on a
+    rig. The one path: `populate_session` builds `Event` and the trials from
+    it, and the NWB build its events table (`nwb/gather.py::_events`), so no
+    other animal's code reaches either (design spec
+    `2026-12-13-kiosk-intake-design.md` sections 6.5 and 8; the Task 6
+    review's Critical 1). Raises `_cut_to_kiosk_day`'s `ValueError` for a
+    kiosk day over the trial-number cap."""
+    if clock is None:
+        clock = clock_for(session_key, session_dir)
+    return _cut_to_kiosk_day(session_key, session_dir, clock.decoded())[0]
+
+
 def populate_session(key: dict, session_dir: Path) -> None:
     """Populate one session's `BehaviorRecording`, `EventType`, `Event`,
     `Trial`, `TrialType`, `Block` and `BlockTrial` from the sync box's decoded
@@ -485,13 +500,13 @@ def populate_session(key: dict, session_dir: Path) -> None:
 
     # Decoded through the clock: under the sync box, a restart left unfilled
     # is decoded one placed clock at a time (ruling R9).
-    decoded = clock_for(session_key, session_dir).decoded()
     # A kiosk day: the kiosk's one stream, every animal's, cut down to this
     # animal's day before anything is built from it, so no other animal's or
     # day's code reaches its `Event`, trials, runs or blocks (design spec
     # `2026-12-13-kiosk-intake-design.md` section 6.5). A rig session is
-    # read as it always was.
-    decoded, kiosk_cut = _cut_to_kiosk_day(session_key, session_dir, decoded)
+    # read as it always was. `session_stream`'s cut, its counts kept too.
+    decoded, kiosk_cut = _cut_to_kiosk_day(session_key, session_dir,
+                                           clock_for(session_key, session_dir).decoded())
     assembly = assemble(decoded)
 
     stream_end_s = max(

@@ -155,3 +155,36 @@ def test_a_trial_number_over_the_cap_refuses_the_day(events_activated, tmp_path)
     assert len(pipeline.event.Event & key) == 0
     assert len(pipeline.event.BehaviorRecording & key) == 0
     assert len(events.KioskCut & key) == 0
+
+
+def _published_events(key: dict, copy) -> list[dict]:
+    """The task event rows `nwb/gather.py` would publish for `key`'s runs,
+    built by its own `_events` over the runs the event stage measured."""
+    from wl_xpreproc.nwb import gather
+    from wl_xpreproc.schema import core
+    from wl_xpreproc.timebase.clock import clock_for
+
+    run_rows = [{"run_number": row["run_number"], "start_s": float(row["run_start_time"]),
+                 "end_s": float(row["run_stop_time"])} for row in (core.Run & key).to_dicts()]
+    assert run_rows
+    return gather._events(run_rows, key, clock_for(key, copy))
+
+
+@pytest.mark.parametrize(("animal", "day"), [("monkA", DAY1), ("monkA", DAY2), ("monkB", DAY1), ("monkB", DAY2)])
+def test_a_kiosk_days_published_events_hold_no_other_animals_code(events_activated, tmp_path, animal, day):
+    """The NWB file's events table is read from the stream, not from `Event`
+    (`nwb/event_rows.py`), so it must read the same cut stream: on a kiosk
+    the animals' trials interleave inside each one's runs, and the uncut
+    stream published the other animal's trials (Task 6 review, Critical 1).
+    Every `TRIAL_NUMBER` row and every row's trial is the day's own."""
+    from wl_xpreproc.events.kiosk import day_trial_numbers
+
+    key, copy = _day_copy(tmp_path, animal, day)
+    events.populate_session(key, copy)
+    trials = day_trial_numbers(copy, key["subject"])
+
+    rows = _published_events(key, copy)
+
+    assert {row["trial_id"] for row in rows if row["event_type"] == "TRIAL_NUMBER"} == set(trials)
+    assert {row["in_trial"] for row in rows} <= {*trials, -1}
+    assert not {row["code"] for row in rows} & {4135, 4136, 4137}
