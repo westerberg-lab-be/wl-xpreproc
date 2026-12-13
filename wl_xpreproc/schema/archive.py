@@ -112,6 +112,25 @@ class AutoReclaimRefusal(dj.Manual):
 
 
 @schema
+class KioskReclamation(dj.Manual):
+    definition = """
+    # A group-cage kiosk session folder freed from scratch, once every
+    # animal-day copied from it was archived and verified and every file in
+    # it was in an archived, verified copy (design spec
+    # 2026-12-13-kiosk-intake-design.md section 6.11). Keyed by the folder,
+    # not a session: a kiosk folder is no pipeline session, so
+    # `ScratchReclamation` cannot hold it. Written in one transaction with the
+    # rename that takes the folder off its path
+    # (`archive/kiosk.py::free_kiosk`). Key: (kiosk_dir).
+    kiosk_dir   : varchar(255)   # its full path, as `ingest.KioskCopy.kiosk_dir` names it
+    ---
+    freed_at    : datetime(6)
+    bytes_freed : bigint unsigned
+    freed_by    : varchar(32)    # 'person' or 'daemon', as `ScratchReclamation.freed_by`
+    """
+
+
+@schema
 class ScratchRehydration(dj.Manual):
     definition = """
     # A session restored from its NAS artifact to its recorded

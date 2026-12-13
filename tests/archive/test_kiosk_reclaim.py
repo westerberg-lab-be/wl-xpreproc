@@ -1,20 +1,28 @@
-"""A kiosk animal-day's copy, archived (design spec
-`2026-12-13-kiosk-intake-design.md` sections 6.3 and 6.11).
+"""Freeing a kiosk session folder (design spec
+`2026-12-13-kiosk-intake-design.md` section 6.11): only once every animal-day
+copied from it is archived and verified, and never while any file in it is in
+no archived, verified copy.
 
-Every test lands the synthetic kiosk without its drinker under the four keys
-`tests/ingest/test_kiosk_scan.py` lands it under, in the database the whole
-suite shares, so the fixture deletes those sessions before and after each
-test. A day copy is archived by `wlxpp archive`.
+Every test lands the synthetic kiosk (`KIOSK_SPEC`, or the same without its
+drinker) under the four keys `tests/ingest/test_kiosk_scan.py` lands it under,
+in the database the whole suite shares, so the fixture deletes those sessions
+before and after each test. A day copy is made ready to free as
+`tests/cli/test_reclaim_and_rehydrate.py::_ready` makes a rig session ready:
+archived by `wlxpp archive`, its timing resolved, and forced, since no
+canonical NWB is built here.
 """
 
 from __future__ import annotations
 
 import dataclasses
+from pathlib import Path
 
 import pytest
 
-from tests.ingest.test_kiosk_scan import DAY1, DAY2, DAY_TIMES, _forget_the_kiosk_sessions
+from tests.cli.test_reclaim_and_rehydrate import _timing, _verdict
+from tests.ingest.test_kiosk_scan import DAY1, DAY2, DAY_TIMES, KEYS, _forget_the_kiosk_sessions
 from wl_xpreproc.cli.main import main
+from wl_xpreproc.contracts.kiosk import KIOSK_ANIMALS_DIRNAME
 from wl_xpreproc.ingest.kiosk import day_root
 from wl_xpreproc.ingest.watcher import scan_once
 from wl_xpreproc.schema import archive, ingest
@@ -29,6 +37,10 @@ def _key(animal, day):
     return {"subject": SUBJECTS[animal], "session_datetime": DAY_TIMES[day]}
 
 
+def _files(folder: Path) -> dict[str, bytes]:
+    return {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+
 @pytest.fixture
 def kiosk(tmp_path, dj_conn, prefix):
     """Factory: the synthetic kiosk written under a scratch root and scanned,
@@ -38,19 +50,25 @@ def kiosk(tmp_path, dj_conn, prefix):
     archive.activate(prefix=prefix)
     ingest.activate(prefix=prefix)
     _forget_the_kiosk_sessions()
+    made = []
 
-    def _make(spec=NO_DRINKER):
+    def _make(spec=NO_DRINKER, before_scan=None):
         root = (tmp_path / "scratch").resolve()
         root.mkdir()
         kiosk_dir = write_kiosk_session(root, spec)
+        if before_scan is not None:
+            before_scan(kiosk_dir)
         scan_once(root, prefix=prefix)
         nas_root = tmp_path.resolve() / "nas"
         nas_root.mkdir()
         (nas_root / ".wlxpp-archive-share").touch()  # `archive/stage.py::SHARE_MARKER`
+        made.append(kiosk_dir)
         return root, kiosk_dir, nas_root
 
     yield _make
     _forget_the_kiosk_sessions()
+    for kiosk_dir in made:
+        (archive.KioskReclamation & {"kiosk_dir": str(kiosk_dir)}).delete_quick()
 
 
 def _copy(root, animal, day):
@@ -61,6 +79,36 @@ def _archive(root, nas_root, animal, day, prefix):
     code = main(["archive", "--session", str(_copy(root, animal, day)), "--nas-root", str(nas_root),
                  "--host", "vault", "--share", "cold", "--prefix", prefix])
     assert code == 0
+
+
+def _ready(root, nas_root, animal, day, prefix):
+    """One animal-day archived, timed and forced: what `free_session` needs."""
+    _archive(root, nas_root, animal, day, prefix)
+    key = _key(animal, day)
+    _timing(key, prefix, tier="A")
+    _verdict(key, "force", hour=11, prefix=prefix)
+
+
+def _all_ready(root, nas_root, prefix, *, but=()):
+    for animal in SUBJECTS:
+        for day in (DAY1, DAY2):
+            if (animal, day) not in but:
+                _ready(root, nas_root, animal, day, prefix)
+
+
+def _refused_and_untouched(kiosk_dir, nas_root, prefix):
+    """`free_kiosk` refuses, the kiosk folder is as it was, and nothing is
+    recorded. Returns the refusal's message."""
+    from wl_xpreproc.archive.kiosk import free_kiosk
+    from wl_xpreproc.archive.scratch import Refused
+
+    before = _files(kiosk_dir)
+    with pytest.raises(Refused) as refused:
+        free_kiosk(kiosk_dir, nas_root=nas_root, prefix=prefix, freed_by="person")
+    assert _files(kiosk_dir) == before
+    assert len(archive.KioskReclamation & {"kiosk_dir": str(kiosk_dir)}) == 0
+    assert not (kiosk_dir.parent / f".{kiosk_dir.name}.reclaiming").exists()
+    return str(refused.value)
 
 
 # -- the archive keeps each lab day of an animal apart -------------------------
@@ -99,3 +147,205 @@ def test_a_day_copys_kiosk_folder_is_verified_against_its_marker(kiosk, prefix):
     shared = sorted(p.relative_to(kiosk_dir).as_posix() for p in (kiosk_dir / "kiosk").rglob("*")
                     if p.is_file() and p.name != "DONE")
     assert shared and all(recorded.get(path) == blake3_file(kiosk_dir / path) for path in shared)
+
+
+# -- what keeps the kiosk folder ------------------------------------------------
+
+
+def test_kept_while_an_animal_day_is_unarchived(kiosk, prefix):
+    from wl_xpreproc.archive.kiosk import kiosk_blockers
+
+    root, kiosk_dir, nas_root = kiosk()
+    _all_ready(root, nas_root, prefix, but={("monkB", DAY2)})
+
+    blockers = kiosk_blockers(kiosk_dir, prefix=prefix)
+
+    assert len(blockers) == 1
+    assert "monkB" in blockers[0] and "2027-03-15" in blockers[0] and "artifact_present" in blockers[0]
+    assert _refused_and_untouched(kiosk_dir, nas_root, prefix) == blockers[0]
+
+
+def test_kept_while_an_animal_is_quarantined(kiosk, prefix):
+    def change_a_byte(kiosk_dir):
+        trials = kiosk_dir / "monkA" / "xcon" / "trials.jsonl"
+        trials.write_bytes(trials.read_bytes().replace(b"correct", b"CORRECT", 1))
+
+    from wl_xpreproc.archive.kiosk import kiosk_blockers
+
+    root, kiosk_dir, nas_root = kiosk(before_scan=change_a_byte)
+    assert not (root / KIOSK_ANIMALS_DIRNAME / "monkA").exists()
+    for day in (DAY1, DAY2):
+        _ready(root, nas_root, "monkB", day, prefix)
+
+    blockers = kiosk_blockers(kiosk_dir, prefix=prefix)
+
+    assert blockers[0] == "monkA is quarantined (checksum_mismatch), so no day of it is copied"
+    assert any(b.startswith("monkA/: ") and "in no archived, verified copy" in b for b in blockers)
+    assert _refused_and_untouched(kiosk_dir, nas_root, prefix) == blockers[0]
+
+
+def test_an_animal_with_a_manifest_and_no_trial_lines_blocks_freeing(kiosk, prefix):
+    """Task 4's ruling: an animal with a manifest whose lab days have no copy
+    keeps the kiosk folder, even one with no trial line at all, or its `xcon/`
+    would be freed without ever landing."""
+    from wl_xpreproc.archive.kiosk import kiosk_blockers
+    from wl_xpreproc.synth.session import write_done_marker
+
+    root, kiosk_dir, nas_root = kiosk()
+    _all_ready(root, nas_root, prefix)
+    lone = kiosk_dir / "monkD"
+    (lone / "xcon").mkdir(parents=True)
+    (lone / "xcon" / "notes.txt").write_text("arrived, never worked\n", encoding="utf-8")
+    write_done_marker(lone / "xcon", "xcon", KIOSK_SPEC.started_at)
+    manifest = (kiosk_dir / "monkA" / "session_manifest.yaml").read_text(encoding="utf-8")
+    (lone / "session_manifest.yaml").write_text(manifest.replace("monkA", "monkD"), encoding="utf-8")
+
+    blockers = kiosk_blockers(kiosk_dir, prefix=prefix)
+
+    assert blockers[0] == "monkD has a manifest and no trial line, so no day of it is copied"
+    assert _refused_and_untouched(kiosk_dir, nas_root, prefix) == blockers[0]
+
+
+def test_an_unlisted_file_is_reported_and_blocks_freeing(kiosk, prefix):
+    from wl_xpreproc.archive.kiosk import kiosk_blockers
+    from wl_xpreproc.cli.report import _kiosk_folder_lines, build_report
+
+    root, kiosk_dir, nas_root = kiosk()
+    _all_ready(root, nas_root, prefix)
+    (kiosk_dir / "kiosk" / "stray.txt").write_text("no marker lists me\n", encoding="utf-8")
+
+    blockers = kiosk_blockers(kiosk_dir, prefix=prefix)
+
+    assert blockers == ["1 file(s) no marker lists: kiosk/stray.txt"]
+    assert _refused_and_untouched(kiosk_dir, nas_root, prefix) == blockers[0]
+    assert _kiosk_folder_lines(root, prefix=prefix) == [
+        f"- `{SID}` — waits on: 1 file(s) no marker lists: kiosk/stray.txt"]
+    body = build_report(root, prefix=prefix)
+    assert "## Kiosk folders awaiting freeing — 1" in body
+    assert f"- `{SID}` — waits on: 1 file(s) no marker lists: kiosk/stray.txt" in body
+
+
+def test_a_drinkers_doses_block_freeing(kiosk, prefix):
+    """The drinker lands nothing, so its `doses.jsonl` is in no copy, and the
+    kiosk folder is never freed with it (the controller's ruling; for the
+    requester to decide)."""
+    from wl_xpreproc.archive.kiosk import kiosk_blockers
+
+    root, kiosk_dir, nas_root = kiosk(spec=KIOSK_SPEC)
+    _all_ready(root, nas_root, prefix)
+
+    assert kiosk_blockers(kiosk_dir, prefix=prefix) == ["a drinker's doses (monkC) are in no archived copy"]
+    assert _refused_and_untouched(kiosk_dir, nas_root, prefix) == "a drinker's doses (monkC) are in no archived copy"
+
+
+def test_a_byte_changed_after_the_copies_landed_blocks_freeing(kiosk, prefix):
+    """The copies were checked as they were made; the kiosk folder's bytes are
+    looked at again only when freeing (Task 4's ruling)."""
+    from wl_xpreproc.archive.kiosk import kiosk_blockers
+
+    root, kiosk_dir, nas_root = kiosk()
+    _all_ready(root, nas_root, prefix)
+    words = kiosk_dir / "kiosk" / "words.jsonl"
+    words.write_bytes(words.read_bytes()[:-2] + b"9\n")
+
+    blockers = kiosk_blockers(kiosk_dir, prefix=prefix)
+
+    assert blockers == ["kiosk/: 1 file(s) differ from what their archived copies recorded: kiosk/words.jsonl"]
+    assert _refused_and_untouched(kiosk_dir, nas_root, prefix) == blockers[0]
+
+
+def test_a_changed_manifest_is_refused_against_the_archive(kiosk, prefix):
+    """An animal's manifest is named by no marker, so no recorded digest
+    holds it: `free_kiosk` compares it with the copy's archived copy of it."""
+    from wl_xpreproc.archive.kiosk import kiosk_blockers
+
+    root, kiosk_dir, nas_root = kiosk()
+    _all_ready(root, nas_root, prefix)
+    manifest = kiosk_dir / "monkB" / "session_manifest.yaml"
+    manifest.write_bytes(manifest.read_bytes() + b"# edited after landing\n")
+
+    assert kiosk_blockers(kiosk_dir, prefix=prefix) == []
+    refusal = _refused_and_untouched(kiosk_dir, nas_root, prefix)
+    assert "monkB/session_manifest.yaml" in refusal and "archive" in refusal
+
+
+# -- freeing --------------------------------------------------------------------
+
+
+def test_freeing_one_animal_day_leaves_the_kiosk_folder_and_the_others(kiosk, prefix):
+    from wl_xpreproc.archive.kiosk import kiosk_blockers
+    from wl_xpreproc.archive.scratch import free_session
+
+    root, kiosk_dir, nas_root = kiosk()
+    _ready(root, nas_root, "monkA", DAY1, prefix)
+    kept = {"kiosk": _files(kiosk_dir)}
+    kept |= {f"{a} {d}": _files(_copy(root, a, d)) for a in SUBJECTS for d in (DAY1, DAY2) if (a, d) != ("monkA", DAY1)}
+
+    free_session(_copy(root, "monkA", DAY1), _key("monkA", DAY1), nas_root, prefix=prefix)
+
+    assert not _copy(root, "monkA", DAY1).exists()
+    assert _files(kiosk_dir) == kept.pop("kiosk")
+    for name, files in kept.items():
+        animal, day = name.split()
+        assert _files(_copy(root, animal, DAY1 if day == str(DAY1) else DAY2)) == files
+    blockers = kiosk_blockers(kiosk_dir, prefix=prefix)
+    assert len([b for b in blockers if "artifact_present" in b]) == 3
+    assert any(b.startswith("monkB/: ") for b in blockers)
+
+
+def test_freed_once_every_day_is_archived(kiosk, prefix):
+    """One day copy freed first, so the kiosk folder is freed both beside a
+    copy on scratch and after one: a freed copy's files are known by what its
+    archive recorded."""
+    from wl_xpreproc.archive.kiosk import free_kiosk, kiosk_blockers
+    from wl_xpreproc.archive.scratch import free_session
+
+    root, kiosk_dir, nas_root = kiosk()
+    _all_ready(root, nas_root, prefix)
+    free_session(_copy(root, "monkB", DAY2), _key("monkB", DAY2), nas_root, prefix=prefix)
+    copies = {(a, d): _files(_copy(root, a, d)) for a in SUBJECTS for d in (DAY1, DAY2) if (a, d) != ("monkB", DAY2)}
+    size = sum(len(b) for b in _files(kiosk_dir).values())
+    assert kiosk_blockers(kiosk_dir, prefix=prefix) == []
+
+    assert free_kiosk(kiosk_dir, nas_root=nas_root, prefix=prefix, freed_by="person") == size
+
+    assert not kiosk_dir.exists()
+    assert not (kiosk_dir.parent / f".{kiosk_dir.name}.reclaiming").exists()
+    rows = (archive.KioskReclamation & {"kiosk_dir": str(kiosk_dir)}).to_dicts()
+    assert [(r["bytes_freed"], r["freed_by"]) for r in rows] == [(size, "person")]
+    for (animal, day), files in copies.items():
+        assert _files(_copy(root, animal, day)) == files
+
+
+def test_the_daemon_frees_a_kiosk_folder_after_its_sessions_and_reports_a_blocked_one(kiosk, prefix, monkeypatch):
+    from wl_xpreproc.archive import auto_reclaim
+
+    root, kiosk_dir, nas_root = kiosk()
+    _all_ready(root, nas_root, prefix)
+    order = []
+    real = auto_reclaim.free_kiosk_folders
+    monkeypatch.setattr(auto_reclaim, "eligible", lambda now, prefix, limit: order.append("sessions") or [])
+    monkeypatch.setattr(auto_reclaim, "free_kiosk_folders",
+                        lambda nas_root, *, prefix: order.append("kiosks") or real(nas_root, prefix=prefix))
+
+    freed, errors = auto_reclaim.auto_reclaim(nas_root, prefix=prefix)
+
+    assert order == ["sessions", "kiosks"]
+    assert errors == []
+    assert [row for row in freed if row.get("kiosk_dir") == str(kiosk_dir)][0]["bytes_freed"] > 0
+    assert not kiosk_dir.exists()
+    assert (archive.KioskReclamation & {"kiosk_dir": str(kiosk_dir)}).fetch1("freed_by") == "daemon"
+
+
+def test_the_daemon_leaves_a_blocked_kiosk_folder_without_an_error(kiosk, prefix):
+    from wl_xpreproc.archive import auto_reclaim
+
+    root, kiosk_dir, nas_root = kiosk(spec=KIOSK_SPEC)
+    _all_ready(root, nas_root, prefix)
+    before = _files(kiosk_dir)
+
+    freed, errors = auto_reclaim.free_kiosk_folders(nas_root, prefix=prefix)
+
+    assert [row for row in freed if row.get("kiosk_dir") == str(kiosk_dir)] == []
+    assert not [line for line in errors if str(kiosk_dir) in line]
+    assert _files(kiosk_dir) == before

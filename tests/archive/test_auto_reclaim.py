@@ -134,6 +134,8 @@ def test_auto_reclaim_frees_through_free_session_and_leaves_a_refusal(monkeypatc
     monkeypatch.setattr(auto_reclaim, "_record_refusal", lambda key, now, reason: recorded.append(key["subject"]))
     monkeypatch.setattr(scratch, "free_session", free)
     monkeypatch.setattr(scratch, "recorded_session_dir", lambda key, prefix: tmp_path / key["subject"])
+    # No database here: the kiosk folders' pass, which reads one, has its own tests.
+    monkeypatch.setattr(auto_reclaim, "free_kiosk_folders", lambda nas_root, *, prefix: ([], []))
     freed, errors = auto_reclaim.auto_reclaim(tmp_path, prefix="x", now=NOW)
     assert calls == [("ar6a", "daemon"), ("ar6b", "daemon")]
     assert freed == [{**second, "bytes_freed": 1234}]

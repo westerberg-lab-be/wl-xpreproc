@@ -22,6 +22,7 @@ from __future__ import annotations
 import datetime
 import os
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 from wl_xpreproc.schema import DEFAULT_PREFIX
@@ -173,8 +174,6 @@ def free_session(
     rather than trusted from a caller, so no caller can free a session the
     predicate blocks.
     """
-    import datajoint as dj
-
     from wl_xpreproc.archive import reclaim
     from wl_xpreproc.archive.proof import prove_artifact
     from wl_xpreproc.archive.verify import _expected_digests, hash_reconstruction, stored_sizes
@@ -271,35 +270,56 @@ def free_session(
         )
 
     bytes_freed = sum(p.stat().st_size for p in session_dir.rglob("*") if p.is_file())
-    staging = staging_dir(session_dir, RECLAIMING)
+    remove_through_staging(
+        session_dir,
+        lambda: archive.ScratchReclamation.insert1(
+            {**key, "reclaimed_at": now_utc(), "bytes_freed": bytes_freed, "freed_by": freed_by}
+        ),
+    )
+    return bytes_freed
+
+
+def remove_through_staging(target: Path, record: Callable[[], None]) -> None:
+    """Take `target` off its path and delete it, `record` writing the row
+    that says so: the deletion `free_session` makes, and `archive/kiosk.py::
+    free_kiosk` makes of a kiosk folder (design spec
+    `2026-12-13-kiosk-intake-design.md` section 6.11), so both go the same
+    way. Every check is the caller's, made before this is called.
+
+    `target` is moved into `staging_dir(target, RECLAIMING)` in one
+    transaction with `record`, then that directory is deleted. A failure
+    before the commit leaves `target` where it was and no row; a removal
+    that fails after it leaves the staging directory for a person, which
+    `refuse_leftovers` and `scratch_state` then name."""
+    import datajoint as dj
+
+    staging = staging_dir(target, RECLAIMING)
     staging.mkdir()
     moved = False
     try:
-        # One transaction: the row says the session is off its path, and the
+        # One transaction: the row says the folder is off its path, and the
         # rename is what takes it off. An insert that fails means no rename;
         # a rename that fails rolls the insert back.
         with dj.conn().transaction:
-            archive.ScratchReclamation.insert1(
-                {**key, "reclaimed_at": now_utc(), "bytes_freed": bytes_freed, "freed_by": freed_by}
-            )
-            os.rename(session_dir, staging / session_dir.name)
+            record()
+            os.rename(target, staging / target.name)
             moved = True
     except BaseException:
         if moved:
             # The commit failed AFTER the rename, so the row rolled back while
-            # the session left its path. Put it back where every record says
+            # the folder left its path. Put it back where every record says
             # it still is -- otherwise it would be freed with no record, and
             # the daemon, which skips only sessions recorded as freed, would
             # go on reading its absent directory. Best effort: if this fails
-            # too, the session stays in the staging directory, which
+            # too, the folder stays in the staging directory, which
             # `scratch_state` then names.
             try:
-                os.rename(staging / session_dir.name, session_dir)
+                os.rename(staging / target.name, target)
             except OSError:
                 pass
         # `rmdir` succeeds only on an empty directory -- that is, only when the
         # rename never happened. If it did and the commit then failed, the
-        # session sits inside the staging directory, and this leaves it there
+        # folder sits inside the staging directory, and this leaves it there
         # for a person rather than deleting it.
         try:
             staging.rmdir()
@@ -307,4 +327,3 @@ def free_session(
             pass
         raise
     shutil.rmtree(staging)
-    return bytes_freed

@@ -1797,6 +1797,28 @@ def _auto_reclaim_lines(at: datetime.datetime, *, prefix: str = DEFAULT_PREFIX) 
     return report_lines(freed, waiting(now, prefix=prefix), due(now, prefix=prefix))
 
 
+def _kiosk_folder_lines(root: Path, *, prefix: str = DEFAULT_PREFIX) -> list[str]:
+    """One line for each kiosk session folder on the scratch root, with what
+    keeps it there (`archive/kiosk.py::kiosk_blockers`; design spec
+    `2026-12-13-kiosk-intake-design.md` section 6.11), or that nothing does.
+    Not windowed: a folder waits until it is freed, and an animal that never
+    lands keeps it, which is what a person must see. A folder that cannot be
+    assessed says so rather than sinking the report."""
+    from wl_xpreproc.archive.kiosk import kiosk_blockers
+    from wl_xpreproc.ingest.kiosk import kiosk_folders
+
+    lines = []
+    for kiosk_dir in kiosk_folders(root):
+        try:
+            blockers = kiosk_blockers(kiosk_dir, prefix=prefix)
+        except Exception as exc:  # noqa: BLE001 -- one folder never sinks the report
+            lines.append(f"- `{kiosk_dir.name}` — could not be assessed: {type(exc).__name__}: {exc}")
+            continue
+        lines.append(f"- `{kiosk_dir.name}` — waits on: " + "; ".join(blockers) if blockers
+                     else f"- `{kiosk_dir.name}` — nothing keeps it; the daemon's automatic reclamation frees it")
+    return lines
+
+
 def _behaviour_lines(at: datetime.datetime, *, prefix: str = DEFAULT_PREFIX) -> list[str]:
     """`## Behaviour (24 h)` (design spec `2026-12-07-behaviour-job-design.md`
     section 5.1): how many results each outcome had in the last day, and one
@@ -1998,6 +2020,11 @@ def build_report(
             "are not counted above -- nothing on scratch is checked into this list "
             "until `wlxpp archive` runs on it._"
         ]
+    # Kiosk session folders still on scratch, each with what keeps it (design
+    # spec `2026-12-13-kiosk-intake-design.md` section 6.11).
+    kiosk_folders_waiting = _kiosk_folder_lines(root, prefix=prefix)
+    lines += ["", f"## Kiosk folders awaiting freeing — {len(kiosk_folders_waiting)}", ""]
+    lines += kiosk_folders_waiting or ["- none"]
     # Automatic reclamation's sections follow the blocked list and its note
     # (design spec `2026-12-06-auto-reclaim-design.md` goal 5).
     lines += [""] + _auto_reclaim_lines(at, prefix=prefix)
