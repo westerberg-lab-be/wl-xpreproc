@@ -12,12 +12,23 @@ against those markers before anything is copied.
 
 from __future__ import annotations
 
+import datetime
+import json
 import os
+import shutil
+import uuid
 from pathlib import Path
 from typing import Literal
 
 from wl_xpreproc.contracts.animals import same_animal
-from wl_xpreproc.contracts.kiosk import KIOSK_ANIMALS_DIRNAME, KIOSK_DIRNAME
+from wl_xpreproc.contracts.kiosk import (
+    KIOSK_ANIMALS_DIRNAME,
+    KIOSK_DIRNAME,
+    XCON_MANIFEST_COPY,
+    KioskDay,
+    day_start,
+    write_kiosk_day,
+)
 from wl_xpreproc.contracts.manifest import SessionManifest
 from wl_xpreproc.contracts.paths import DONE_MARKER_FILENAME, MANIFEST_FILENAME, SYSTEMS, XCON_DIRNAME
 from wl_xpreproc.ingest.sentinel import MarkerState, read_marker_at
@@ -175,3 +186,77 @@ def unlisted_files(kiosk_dir: Path) -> list[str]:
             if path.is_symlink() or path not in covered:
                 unlisted.append(path)
     return sorted(path.relative_to(kiosk_dir).as_posix() for path in unlisted)
+
+
+def lab_days(animal_dir: Path, subject: str) -> list[datetime.date]:
+    """The sorted, distinct `lab_day` of the trial lines in the animal's
+    `xcon/trials.jsonl`, `gap` rows skipped (they stand between trials, on no
+    day of their own). A line naming another subject than `subject` is not
+    this animal's and is skipped, compared as a subject is (`same_animal`)."""
+    days: set[datetime.date] = set()
+    path = Path(animal_dir) / XCON_DIRNAME / "trials.jsonl"
+    with path.open(encoding="utf-8") as handle:
+        for line in handle:
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            if row.get("kind") == "gap" or "lab_day" not in row:
+                continue
+            if isinstance(row.get("subject"), str) and not same_animal(row["subject"], subject):
+                continue
+            days.add(datetime.date.fromisoformat(row["lab_day"]))
+    return sorted(days)
+
+
+def day_root(root: Path, animal_folder: str, lab_day: datetime.date) -> Path:
+    return Path(root) / KIOSK_ANIMALS_DIRNAME / animal_folder / lab_day.isoformat()
+
+
+def build_day_copy(kiosk_dir: Path, animal_dir: Path, manifest: SessionManifest,
+                   lab_day: datetime.date, root: Path) -> Path:
+    """One animal's lab day as a self-contained session folder under `root`:
+    the day's manifest (wl-xcon's, `started_at` moved to `day_start`), wl-xcon's
+    own kept byte for byte, the day file, and the animal's `xcon/`, the shared
+    `kiosk/` and each expected system's folder, each whole. Never another
+    animal's folder.
+
+    Written beside its destination as `<dest>.part-<uuid4 hex>`, every copied
+    file hashed against the marker that lists it (`verify._check_files`, the
+    rig session's check), then moved into place with `os.rename`: a failed
+    check removes the part folder and raises `ValueError` naming the file, so
+    no half copy is ever a session. A destination already there is returned
+    unchanged."""
+    kiosk_dir, animal_dir = Path(kiosk_dir), Path(animal_dir)
+    dest = day_root(root, manifest.animal_folder, lab_day) / manifest.session_id
+    if dest.exists():
+        return dest
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    part = dest.with_name(f"{dest.name}.part-{uuid.uuid4().hex}")
+    try:
+        part.mkdir()
+        sources = [(XCON_DIRNAME, animal_dir / XCON_DIRNAME)] + [
+            (system, folder) for system, folder in _markers(kiosk_dir, animal_dir, manifest)[1:]]
+        for system, folder in sources:
+            shutil.copytree(folder, part / system)
+        raw = (animal_dir / MANIFEST_FILENAME).read_bytes()
+        (part / XCON_MANIFEST_COPY).write_bytes(raw)
+        day_manifest = manifest.model_copy(update={"started_at": day_start(lab_day, manifest.started_at)})
+        (part / MANIFEST_FILENAME).write_text(day_manifest.to_yaml(), encoding="utf-8")
+        write_kiosk_day(part, KioskDay(session_id=manifest.session_id, animal_folder=manifest.animal_folder,
+                                       lab_day=lab_day, kiosk_dir=kiosk_dir.name))
+        mismatches: list[Mismatch] = []
+        for system, _ in sources:
+            state, marker = read_marker_at(part / system / DONE_MARKER_FILENAME)
+            if state is not MarkerState.PARSED or marker is None:
+                mismatches.append(Mismatch(system, DONE_MARKER_FILENAME, "marker_unreadable"))
+            else:
+                _check_files(system, part / system, marker, mismatches)
+        if mismatches:
+            first = mismatches[0]
+            raise ValueError(f"copy of {dest} failed its check: {first.system}/{first.path}: {first.problem}"
+                             f" ({len(mismatches)} in all)")
+        os.rename(part, dest)
+    except BaseException:
+        shutil.rmtree(part, ignore_errors=True)
+        raise
+    return dest
