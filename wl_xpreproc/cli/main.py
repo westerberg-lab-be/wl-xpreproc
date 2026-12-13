@@ -546,9 +546,16 @@ def main(argv: list[str] | None = None) -> int:
         # below is namespaced by subject, which the CLI knows before
         # publishing happens, not only after.
         key = _session_key_from_dir(session_dir)
-        outcome = archive_session(
-            session_dir, nas_root_for_subject(args.nas_root, key), key, prefix=args.prefix
-        )
+        from wl_xpreproc.archive.scratch import Refused
+
+        try:
+            outcome = archive_session(
+                session_dir, nas_root_for_subject(args.nas_root, key), key, prefix=args.prefix
+            )
+        except Refused as exc:
+            # Another record owns the path: nothing was written or deleted.
+            print(f"refusing: {exc}")
+            return 1
         for verdict in outcome.verdicts:
             if not verdict.matched:
                 print(f"MISMATCH {verdict.relative_path}")

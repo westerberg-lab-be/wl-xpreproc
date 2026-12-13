@@ -456,6 +456,26 @@ def _evaluate_session(
         )
         return Outcome.QUARANTINED
 
+    if manifest.subject.startswith("_"):
+        # A name beginning with "_" is the share's own (`_kiosk/` holds kiosk
+        # folders' leftovers, `archive/kiosk.py::LEFTOVERS_AREA`): a subject
+        # so named would be archived where the share keeps something else
+        # (the kiosk intake's re-review, N2). Under the existing reason, so
+        # the reason column's enum is unchanged.
+        landing.quarantine(
+            str(session_dir),
+            reason="subject_unrepresentable",
+            detail={
+                "subject": manifest.subject,
+                "note": "a subject name beginning with '_' is reserved for the archive share's own "
+                        "folders, such as _kiosk/",
+            },
+            prefix=prefix,
+            session_dt=manifest.started_at,
+            now=now,
+        )
+        return Outcome.QUARANTINED
+
     layout = SessionLayout(session_dir.parent, manifest.session_id)
 
     # What a person landed the session without (`wlxpp land-without`) is not

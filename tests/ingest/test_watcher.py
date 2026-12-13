@@ -169,6 +169,26 @@ def test_a_subject_name_too_long_for_element_animal_quarantines(root):
     assert row["detail"]["subject"] == "Wilhelmina"
 
 
+def test_a_subject_named_like_the_shares_own_area_quarantines(root):
+    """A name beginning with "_" is the share's own, such as `_kiosk/` for a
+    kiosk folder's leftovers archive (`archive/kiosk.py::LEFTOVERS_AREA`): a
+    subject of that name would be archived where the share keeps something
+    else, so it is refused at landing, saying so (the re-review's N2)."""
+    tmp_path, prefix, session_dir = root
+    manifest_path = SessionLayout(tmp_path, CI_RECIPE.session_id).manifest_path
+    manifest_path.write_text(
+        manifest_path.read_text().replace(f"subject: {CI_RECIPE.subject}", "subject: _kiosk")
+    )
+
+    result = scan_once(tmp_path, prefix=prefix)
+
+    assert result.outcomes[session_dir] is Outcome.QUARANTINED
+    row = (ingest.Quarantine & {"session_dir": session_dir}).fetch1()
+    assert row["reason"] == "subject_unrepresentable"
+    assert row["detail"]["subject"] == "_kiosk"
+    assert "reserved" in row["detail"]["note"]
+
+
 def test_a_session_id_disagreeing_with_its_directory_quarantines(root):
     """Silently trusting either one files the session under a wrong identity.
 

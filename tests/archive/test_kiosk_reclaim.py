@@ -378,6 +378,54 @@ def test_a_leftovers_archive_changed_on_the_share_refuses_freeing(kiosk, prefix)
     assert "sentinel" in _refused_and_untouched(kiosk_dir, nas_root, prefix)
 
 
+def test_a_lane_animals_folder_without_its_manifest_blocks_and_is_not_archived_apart(kiosk, prefix):
+    """Only a drinker by wl-xcon's own record is archived apart: an animal on
+    the session log's roster that no `lane_opened` row names, whose folder
+    holds its doses alone. An animal with a lane whose manifest is missing
+    is not one: its days cannot land, so it keeps the kiosk folder, named,
+    and nothing of it goes into the leftovers archive (the controller's
+    ruling on the re-review's N1)."""
+    from wl_xpreproc.archive.kiosk import kiosk_blockers
+    from wl_xpreproc.contracts.paths import MANIFEST_FILENAME
+
+    root, kiosk_dir, nas_root = kiosk(before_scan=lambda folder: (folder / "monkB" / MANIFEST_FILENAME).unlink())
+    assert (kiosk_dir / "monkB" / "xcon" / "trials.jsonl").is_file()
+    for day in (DAY1, DAY2):
+        _ready(root, nas_root, "monkA", day, prefix)
+
+    assert _leftovers(nas_root, prefix) == (0, [])
+
+    assert len(archive.KioskLeftoverArtifact & {"kiosk_dir": str(kiosk_dir)}) == 0
+    assert not (nas_root / "_kiosk").exists()
+    said = ("monkB has an xcon/ and no manifest, and the kiosk's session log does not name it an animal with no "
+            "lane: none of its days can land")
+    assert kiosk_blockers(kiosk_dir, prefix=prefix) == [said]
+    assert _refused_and_untouched(kiosk_dir, nas_root, prefix) == said
+
+
+def test_the_leftovers_archive_refuses_a_path_a_session_archive_owns(kiosk, prefix):
+    """`_kiosk/<kiosk session>.zarr` shares the share's namespace with
+    `<subject>/<sid>.zarr`: a session archive recorded at that path is never
+    deleted or replaced by the leftovers archive (the re-review's N2)."""
+    from wl_xpreproc.archive.kiosk import archive_leftovers
+    from wl_xpreproc.archive.scratch import Refused
+
+    root, kiosk_dir, nas_root = kiosk(spec=KIOSK_SPEC)
+    _all_ready(root, nas_root, prefix)
+    owned = nas_root / "_kiosk" / f"{SID}.zarr"
+    owned.mkdir(parents=True)
+    (owned / "held").write_text("a verified session archive's bytes", encoding="utf-8")
+    key = _key("monkA", DAY1)
+    archive.ArchiveArtifact.update1({**key, "archive_path": f"_kiosk/{SID}.zarr"})
+    before = _files(owned)
+
+    with pytest.raises(Refused, match="ArchiveArtifact"):
+        archive_leftovers(kiosk_dir, nas_root, "vault", "cold", prefix=prefix)
+
+    assert _files(owned) == before
+    assert len(archive.KioskLeftoverArtifact & {"kiosk_dir": str(kiosk_dir)}) == 0
+
+
 def kiosk_blockers_of(kiosk_dir, prefix):
     from wl_xpreproc.archive.kiosk import kiosk_blockers
 

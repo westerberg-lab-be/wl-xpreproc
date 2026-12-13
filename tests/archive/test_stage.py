@@ -156,3 +156,32 @@ def test_the_archive_share_is_reachable_only_with_its_marker(tmp_path):
         reason = share_unreachable(root)
         assert SHARE_MARKER in reason and str(root) in reason
     assert list(empty.iterdir()) == [] and not gone.exists()
+
+
+def test_a_path_another_record_owns_is_refused_before_anything_changes(tmp_path, dj_conn, prefix):
+    """A kiosk folder's leftovers archive recorded at the path this session
+    would be published at (a subject named like the share's own area) is
+    never deleted: `archive_session` refuses before writing anything, and
+    the record and the bytes stay as they were (the re-review's N2)."""
+    from wl_xpreproc.archive.scratch import Refused
+    from wl_xpreproc.schema import archive
+
+    archive.activate(prefix=prefix)
+    generate_session(tmp_path / "in", CI_RECIPE)
+    session = tmp_path / "in" / CI_RECIPE.session_id
+    owned = tmp_path / "nas" / f"{CI_RECIPE.session_id}.zarr"
+    owned.mkdir(parents=True)
+    (owned / "held").write_text("a kiosk's leftovers", encoding="utf-8")
+    row = {"kiosk_dir": str(tmp_path / "kiosk"), "kiosk_session": CI_RECIPE.session_id,
+           "archive_host": "vault", "archive_share": "cold", "archive_path": f"{CI_RECIPE.session_id}.zarr",
+           "codec": "zstd", "clevel": 3, "compressed_bytes": 1, "manifest_digest": "0" * 64,
+           "compressed_at": datetime.datetime(2027, 3, 14, 9)}
+    archive.KioskLeftoverArtifact.insert1(row)
+    key = {"subject": "stgown1", "session_datetime": datetime.datetime(2027, 3, 14, 9, 0)}
+    try:
+        with pytest.raises(Refused, match="KioskLeftoverArtifact"):
+            archive_session(session, tmp_path / "nas", key, prefix=prefix)
+        assert [p.name for p in owned.iterdir()] == ["held"]
+        assert not (session.parent / f".{session.name}.archiving").exists()
+    finally:
+        (archive.KioskLeftoverArtifact & {"kiosk_dir": row["kiosk_dir"]}).delete_quick()

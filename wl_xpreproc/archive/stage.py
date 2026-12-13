@@ -86,12 +86,8 @@ def archive_session(
     # What a person landed the session without: stored as it is, verified
     # against no marker (part 3a's final review, I2).
     exclude = waived_systems(key, prefix=prefix)
-    scratch = session_dir.parent / f".{session_dir.name}.archiving"
-    result = write_store(session_dir, scratch, exclude=exclude)
-    verdicts = verify_store(result.path, session_dir, exclude)
-    all_matched = all(v.matched for v in verdicts)
-
-    published = nas_root / result.path.name
+    # The store is named by the session folder (`store.write_store`).
+    published = nas_root / f"{session_dir.name}.zarr"
     # A kiosk animal's lab days are folders all named by the kiosk session's
     # id (design spec `2026-12-13-kiosk-intake-design.md` section 6.3), so
     # named by the folder alone the second day's artifact would replace the
@@ -101,7 +97,20 @@ def archive_session(
 
     kiosk_day = read_kiosk_day(session_dir)
     if kiosk_day is not None:
-        published = nas_root / kiosk_day.lab_day.isoformat() / result.path.name
+        published = nas_root / kiosk_day.lab_day.isoformat() / published.name
+    # Before anything is written: what another record owns at the path is
+    # never deleted below (the kiosk intake's re-review, N2). `nas_root` is
+    # the subject's folder of the share when callers pass
+    # `nas_root_for_subject`, so the share is its parent then.
+    share_root = nas_root.parent if nas_root.name == key["subject"] else nas_root
+    refuse_a_path_owned_elsewhere(published, share_root, key=key, prefix=prefix)
+
+    scratch = session_dir.parent / f".{session_dir.name}.archiving"
+    result = write_store(session_dir, scratch, exclude=exclude)
+    if result.path.name != published.name:
+        raise AssertionError(f"the store was written as {result.path.name}, not {published.name}")
+    verdicts = verify_store(result.path, session_dir, exclude)
+    all_matched = all(v.matched for v in verdicts)
 
     # Invalidated HERE -- immediately before any NAS mutation below -- not
     # in `record_archive_outcome` after this function returns, which is
@@ -167,6 +176,39 @@ def archive_session(
             datetime.datetime.now(datetime.UTC).isoformat(), encoding="utf-8"
         )
     return ArchiveOutcome(published, verdicts, all_matched, result)
+
+
+def refuse_a_path_owned_elsewhere(published: Path, share_root: Path, *, key: dict | None = None,
+                                  kiosk_dir: str | None = None, prefix: str = DEFAULT_PREFIX) -> None:
+    """Raise `Refused`, changing nothing, when something is at `published`
+    and a record other than the writer's own owns that path: an
+    `ArchiveArtifact` row of another session than `key`, or a
+    `KioskLeftoverArtifact` row of another kiosk folder than `kiosk_dir`.
+    Both writers delete what is at their path before publishing
+    (`archive_session`, `kiosk.archive_leftovers`), and a session archive at
+    `<subject>/<sid>.zarr` shares the share's namespace with a kiosk's
+    leftovers at `_kiosk/<sid>.zarr`; deleting another record's artifact
+    would leave its row saying verified over bytes that are gone (the kiosk
+    intake's re-review, N2). Only a path where something already is is
+    checked: nothing else is deleted."""
+    from wl_xpreproc.archive.scratch import Refused
+    from wl_xpreproc.schema import archive as archive_schema
+
+    if not published.exists():
+        return
+    archive_schema.activate(prefix=prefix)
+    relative = str(published.relative_to(share_root))
+    sessions = [row for row in (archive_schema.ArchiveArtifact & {"archive_path": relative}).to_dicts()
+                if key is None or (row["subject"], row["session_datetime"])
+                != (key["subject"], key["session_datetime"])]
+    if sessions:
+        raise Refused(f"{relative} is recorded by ArchiveArtifact for session {sessions[0]['subject']} @ "
+                      f"{sessions[0]['session_datetime']}: it is not deleted or replaced")
+    kiosks = [row for row in (archive_schema.KioskLeftoverArtifact & {"archive_path": relative}).to_dicts()
+              if row["kiosk_dir"] != kiosk_dir]
+    if kiosks:
+        raise Refused(f"{relative} is recorded by KioskLeftoverArtifact for the kiosk folder "
+                      f"{kiosks[0]['kiosk_dir']}: it is not deleted or replaced")
 
 
 def nas_root_for_subject(nas_root: Path, key: dict) -> Path:

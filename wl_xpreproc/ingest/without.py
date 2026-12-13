@@ -47,6 +47,9 @@ def land_without(session_dir: Path, system: str, *, actor: str, reason: str, pre
         raise Refused(f"its manifest cannot be read: {exc}") from exc
     if len(manifest.subject) > landing.SUBJECT_MAX_LEN or len(str(session_dir)) > landing.INGESTION_SESSION_DIR_MAX_LEN:
         raise Refused("its subject or its folder's path is too long to land; the watcher quarantines it")
+    if manifest.subject.startswith("_"):
+        raise Refused("its subject begins with '_', which is reserved for the archive share's own folders; "
+                      "the watcher quarantines it")
     key = landing.manifest_session_key(manifest)
     if landing.already_ingested(key, prefix=prefix):
         raise Refused("it has already landed")

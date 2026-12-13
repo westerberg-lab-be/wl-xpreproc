@@ -27,7 +27,11 @@ so of every file in it.
   of an animal with no lane in a folder of its own -- that the kiosk
   folder's leftovers archive (`archive_leftovers`) did not record by path
   and BLAKE3, or whose bytes differ from what it recorded (the user's
-  decision on the final review, "Archive it apart").
+  decision on the final review, "Archive it apart");
+- a folder with an `xcon/` and no manifest that is no drinker by wl-xcon's
+  own record (`drinker_folders`): an animal with a lane whose manifest is
+  missing, whose days cannot land (the controller's ruling on the
+  re-review's N1).
 
 **What freeing adds** (`free_kiosk`, as `free_session` adds to its predicate):
 each copy's artifact, and the leftovers archive, proven on the share now
@@ -48,6 +52,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from wl_xpreproc.archive.scratch import Refused
+from wl_xpreproc.contracts.paths import DONE_MARKER_FILENAME as _DONE, XCON_DIRNAME as _XCON
 from wl_xpreproc.schema import DEFAULT_PREFIX
 
 #: How many file names a reason shows before "...".
@@ -236,6 +241,7 @@ def _assess(kiosk_dir: Path, prefix: str) -> _Assessment:
         return found
 
     rows = (ingest.KioskCopy & {"kiosk_dir": str(kiosk_dir)}).to_dicts(order_by=["animal_folder", "lab_day"])
+    drinker_names = drinker_folders(kiosk_dir)
     leftovers = (archive.KioskLeftoverArtifact & {"kiosk_dir": str(kiosk_dir)}).to_dicts()
     if leftovers:
         found.leftovers = leftovers[0]
@@ -259,6 +265,7 @@ def _assess(kiosk_dir: Path, prefix: str) -> _Assessment:
     skipped = set(unlisted)
     uncovered: dict[str, list[str]] = {}
     drinkers: list[str] = []
+    laneless: list[str] = []
     to_hash: list[tuple[str, set[str]]] = []
     for relative in files:
         if relative in skipped:
@@ -269,13 +276,23 @@ def _assess(kiosk_dir: Path, prefix: str) -> _Assessment:
         elif top in names:
             holders = [copy for copy in copies if same_animal(copy.animal, top)]
             place = XCON_MANIFEST_COPY if rest == MANIFEST_FILENAME else rest
-        else:
+        elif top in drinker_names:
             # No day copy carries it: held only by the leftovers archive.
             if relative in found.leftover_files:
                 to_hash.append((relative, {found.leftover_files[relative]}))
-            elif found.leftovers is None and (kiosk_dir / top / XCON_DIRNAME).is_dir():
+            elif found.leftovers is None:
                 if top not in drinkers:
                     drinkers.append(top)
+            else:
+                uncovered.setdefault(top, []).append(relative)
+            continue
+        else:
+            # An `xcon/` and no manifest, and no drinker by the session log:
+            # an animal with a lane whose days cannot land. Never archived
+            # apart, which would free the folder with the animal untaken.
+            if (kiosk_dir / top / XCON_DIRNAME).is_dir():
+                if top not in laneless:
+                    laneless.append(top)
             else:
                 uncovered.setdefault(top, []).append(relative)
             continue
@@ -295,6 +312,8 @@ def _assess(kiosk_dir: Path, prefix: str) -> _Assessment:
             to_hash.append((relative, digests))
         else:
             uncovered.setdefault(top, []).append(relative)
+    found.blockers += [f"{name} has an xcon/ and no manifest, and the kiosk's session log does not name it an "
+                       "animal with no lane: none of its days can land" for name in laneless]
     found.blockers += [f"a drinker's doses ({drinker}) are in no archive yet: the daemon archives the kiosk "
                        "folder's leftovers once every animal-day copied from it is archived" for drinker in drinkers]
     found.blockers += [f"{top}/: {len(names_)} file(s) are in no archived, verified copy: {_shown(names_)}"
@@ -415,22 +434,61 @@ class LeftoversOutcome:
     all_matched: bool
 
 
-def leftover_files(kiosk_dir: Path) -> list[str]:
-    """Every file under `kiosk_dir` no animal-day copy carries, relative and
-    sorted: each file outside the kiosk's shared folders (`kiosk/` and the
-    systems') and its animals' folders (`animal_dirs`), that a marker lists or
-    that is a marker -- a drinker's `xcon/`. A file no marker lists is not
-    one: it keeps the folder as unlisted (`unlisted_files`), archived or
-    not."""
+#: What a drinker's folder may hold: wl-xcon files the doses of an animal
+#: with no lane as `<drinker>/xcon/doses.jsonl` (`Kiosk._flush_doses`), and
+#: nothing else of it; the marker beside them is the synthetic kiosk's
+#: assumption (`synth/kiosk.py`), so it is allowed, never required.
+_DRINKER_FILES = frozenset({f"{_XCON}/doses.jsonl", f"{_XCON}/{_DONE}"})
+
+
+def drinker_folders(kiosk_dir: Path) -> set[str]:
+    """The folders of `kiosk_dir` that are a drinker's by wl-xcon's own
+    record: named on the session log's `opened` row's `roster`, named by no
+    `lane_opened` row's `animal` (an animal with no lane), holding no
+    manifest, and holding its doses alone (`_DRINKER_FILES`). wl-xcon
+    (3cbac978, `kiosk.py`) writes both rows, and so does the synthetic
+    kiosk. Any other folder outside the kiosk's shared folders and its
+    animals' is no drinker, whatever it holds (the controller's ruling on
+    the re-review's N1)."""
+    from wl_xpreproc.contracts.animals import same_animal
     from wl_xpreproc.contracts.kiosk import KIOSK_DIRNAME
-    from wl_xpreproc.contracts.paths import SYSTEMS
-    from wl_xpreproc.ingest.kiosk import animal_dirs, unlisted_files
+    from wl_xpreproc.contracts.paths import MANIFEST_FILENAME, SYSTEMS
+    from wl_xpreproc.events.kiosk import session_log_rows
 
     kiosk_dir = Path(kiosk_dir)
-    carried = {KIOSK_DIRNAME, *SYSTEMS, *(animal.name for animal in animal_dirs(kiosk_dir))}
+    rows = [row for row in session_log_rows(kiosk_dir) if isinstance(row, dict)]
+    opened = next((row for row in rows if row.get("kind") == "opened"), None)
+    roster = [name for name in (opened or {}).get("roster") or [] if isinstance(name, str)]
+    lanes = [row["animal"] for row in rows if row.get("kind") == "lane_opened" and isinstance(row.get("animal"), str)]
+    found = set()
+    for folder in sorted(kiosk_dir.iterdir()) if kiosk_dir.is_dir() else []:
+        name = folder.name
+        if not folder.is_dir() or name in {KIOSK_DIRNAME, *SYSTEMS} or (folder / MANIFEST_FILENAME).exists():
+            continue
+        if not any(same_animal(name, member) for member in roster):
+            continue
+        if any(same_animal(name, animal) for animal in lanes):
+            continue
+        held = {path.relative_to(folder).as_posix() for path in folder.rglob("*") if path.is_file()}
+        if held and held <= _DRINKER_FILES:
+            found.add(name)
+    return found
+
+
+def leftover_files(kiosk_dir: Path) -> list[str]:
+    """Every file under `kiosk_dir` no animal-day copy carries and that goes
+    into its leftovers archive, relative and sorted: each file of a drinker's
+    folder (`drinker_folders`) that a marker lists or that is a marker. A
+    file no marker lists is not one: it keeps the folder as unlisted
+    (`unlisted_files`), archived or not. A file of any other folder no day
+    copy carries is never one either: it keeps the folder, named."""
+    from wl_xpreproc.ingest.kiosk import unlisted_files
+
+    kiosk_dir = Path(kiosk_dir)
+    drinkers = drinker_folders(kiosk_dir)
     unlisted = set(unlisted_files(kiosk_dir))
     return [relative for relative in _walk(kiosk_dir)
-            if relative.partition("/")[0] not in carried and relative not in unlisted]
+            if relative.partition("/")[0] in drinkers and relative not in unlisted]
 
 
 def _leftover_digests(kiosk_dir: Path, files: list[str]) -> dict[str, str]:
@@ -487,7 +545,7 @@ def archive_leftovers(kiosk_dir: Path, nas_root: Path, host: str, share: str, *,
     id): a recorded archive is never replaced."""
     import datajoint as dj
 
-    from wl_xpreproc.archive.stage import SENTINEL_NAME, share_unreachable
+    from wl_xpreproc.archive.stage import SENTINEL_NAME, refuse_a_path_owned_elsewhere, share_unreachable
     from wl_xpreproc.archive.store import manifest_digest, write_store
     from wl_xpreproc.archive.verify import verify_against
     from wl_xpreproc.ingest import landing
@@ -513,6 +571,8 @@ def archive_leftovers(kiosk_dir: Path, nas_root: Path, host: str, share: str, *,
     other = (archive.KioskLeftoverArtifact & {"archive_path": archive_path}).to_dicts()
     if other:
         raise Refused(f"{archive_path} is recorded for another kiosk folder, {other[0]['kiosk_dir']}")
+    refuse_a_path_owned_elsewhere(Path(nas_root) / archive_path, Path(nas_root), kiosk_dir=str(kiosk_dir),
+                                  prefix=prefix)
     expected = _leftover_digests(kiosk_dir, files)
 
     # Only the leftovers, under a folder named by the kiosk session, so the
@@ -530,7 +590,7 @@ def archive_leftovers(kiosk_dir: Path, nas_root: Path, host: str, share: str, *,
 
     published = Path(nas_root) / archive_path
     if published.exists():
-        shutil.rmtree(published)  # no row names it: what is there was never recorded
+        shutil.rmtree(published)  # no row names it (checked above): what is there was never recorded
     published.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(result.path, published)
     if manifest_digest(published) != result.manifest_digest:
