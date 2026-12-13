@@ -188,3 +188,27 @@ def test_a_kiosk_days_published_events_hold_no_other_animals_code(events_activat
     assert {row["trial_id"] for row in rows if row["event_type"] == "TRIAL_NUMBER"} == set(trials)
     assert {row["in_trial"] for row in rows} <= {*trials, -1}
     assert not {row["code"] for row in rows} & {4135, 4136, 4137}
+
+
+def test_words_and_stream_disagreeing_refuse_the_day(events_activated, tmp_path):
+    """A kiosk day's ends are joined to the stream through `kiosk/words.jsonl`,
+    word for word (design 6.5): a word that disagrees refuses the whole day
+    with the first disagreement, before any row is written, as the
+    trial-number cap does (plan Task 7)."""
+    import json
+
+    from wl_xpreproc.schema import pipeline
+
+    key, copy = _day_copy(tmp_path, "monkA", DAY1)
+    path = copy / "kiosk" / "words.jsonl"
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    rows[3]["word"] = 9999
+    path.write_text("".join(json.dumps(row, sort_keys=True) + "\n" for row in rows), encoding="utf-8")
+
+    with pytest.raises(ValueError, match=r"kiosk day: .*kiosk/words.jsonl"):
+        events.populate_session(key, copy)
+
+    assert len(pipeline.trial.Trial & key) == 0
+    assert len(pipeline.event.Event & key) == 0
+    assert len(pipeline.event.BehaviorRecording & key) == 0
+    assert len(events.KioskCut & key) == 0

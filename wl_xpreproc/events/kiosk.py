@@ -16,6 +16,15 @@ of its row kinds are read here:
   as written.
 - **`closed`**, whose `behind` names, by animal, the files the End left short
   (`{animal: {file: rows}}`): a shortfall declared final (design section 5.7).
+- **`ended`** (`animal`, `level`, `own`, `wire`, `word`, `process`, `n`): one
+  per `BLOCK_END` (3) or `RUN_END` (4) a lane sent, naming its animal and the
+  word's place in `kiosk/words.jsonl` (design section 5.5). An end carries no
+  number, and lanes' ends interleave on the one card, so this row is the only
+  thing that gives an end to an animal (`end_words`, `join_places`).
+
+A restart's killed block (design section 5.6) needs nothing of its own here:
+the restart writes it an ordinary `numbered` row, with `by` and the `trial` it
+framed, which `read_numbered` reads as any other.
 """
 
 from __future__ import annotations
@@ -26,11 +35,27 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from wl_xpreproc.contracts.animals import same_animal
-from wl_xpreproc.contracts.events import DecodedEvent, DecodeError, Escape, Marker, PayloadEvent, SimpleEvent
+from wl_xpreproc.contracts.events import (
+    PAYLOAD_WORD_COUNTS,
+    DecodedEvent,
+    DecodeError,
+    Escape,
+    Marker,
+    PayloadEvent,
+    SimpleEvent,
+)
 from wl_xpreproc.contracts.kiosk import KIOSK_DIRNAME, read_kiosk_day
 from wl_xpreproc.contracts.paths import XCON_DIRNAME
 
 SESSION_LOG = "session.jsonl"
+WORD_LOG = "words.jsonl"
+ENDED = "ended"
+
+#: A word's place in `kiosk/words.jsonl`: its `(process, n)`.
+Place = tuple[int, int]
+#: Each end word and the level of the run or block it ends, as an `ended`
+#: row pairs them.
+_END_LEVELS = {Marker.BLOCK_END.value: "block", Marker.RUN_END.value: "run"}
 
 #: `(level, own)` to the wire's number, for one animal; `level` is `"run"` or
 #: `"block"`.
@@ -88,6 +113,50 @@ def behind_files(session_dir: Path, animal: str) -> tuple[str, ...]:
             if isinstance(who, str) and same_animal(who, animal) and isinstance(files, dict):
                 names |= {name for name in files if isinstance(name, str)}
     return tuple(sorted(names))
+
+
+def _ended_rows(session_dir: Path, animal: str) -> list[tuple[Place, int]]:
+    """`animal`'s `ended` rows, each as its word's place and the word: a row
+    with a whole `process` and `n`, a `word` of 3 or 4, and the `level` that
+    word ends. Another row cannot be joined (`n` is `null` on a kiosk with no
+    word log yet, which strobes nothing), so it gives no end to anyone."""
+    rows = []
+    for row in session_log_rows(session_dir):
+        if not (isinstance(row, dict) and row.get("kind") == ENDED and isinstance(row.get("animal"), str)
+                and same_animal(row["animal"], animal)):
+            continue
+        word = row.get("word")
+        if _whole(row.get("process")) and _whole(row.get("n")) and _whole(word) \
+                and _END_LEVELS.get(word) == row.get("level"):
+            rows.append(((row["process"], row["n"]), word))
+    return rows
+
+
+def end_words(session_dir: Path, animal: str) -> frozenset[Place]:
+    """The place in `kiosk/words.jsonl` of every end word the session log's
+    `ended` rows give `animal` (design section 5.5), the animal compared as a
+    subject is (`same_animal`)."""
+    return frozenset(place for place, _word in _ended_rows(session_dir, animal))
+
+
+def animal_trial_numbers(session_dir: Path, animal: str) -> frozenset[int]:
+    """Every wire trial number `animal`'s own record holds, on any lab day:
+    its trial lines and its trial starts (a trial a kill cut short has a start
+    and may have no line), each read by wl-xcon's rule (`whole_lines`). An end
+    is a day's only when the animal's last trial before it is (`cut_for_day`),
+    so the cut must know the animal's trials of other days too."""
+    directory = Path(session_dir) / XCON_DIRNAME
+    log = session_log_rows(session_dir)
+    numbers: set[int] = set()
+    for name in (TRIALS, TRIAL_STARTS):
+        for line in whole_lines(directory, name, log, animal):
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(row, dict) and _whole(row.get("trial_number")):
+                numbers.add(row["trial_number"])
+    return frozenset(numbers)
 
 
 def day_trial_numbers(session_dir: Path, subject: str) -> frozenset[int] | None:
@@ -280,6 +349,176 @@ def day_lines(session_dir: Path, name: str) -> list[tuple[str, str]] | None:
                      for k, line in enumerate(lines[held:], start=1))]
 
 
+# --- the stream joined to the kiosk's word log -----------------------------------------------------
+
+#: How many of the word log's next rows a stream that went on past a killed
+#: process's last written word must match where the log takes up again
+#: (`join_places`). An engineering default: one payload and a marker.
+_RESUME_MATCH = 8
+
+
+def word_log(session_dir: Path) -> list[tuple[int, int, int]]:
+    """`kiosk/words.jsonl`'s words, in file order, as `(process, n, word)`.
+    A row that is no word -- an overflow, a torn line -- is passed over, by
+    the rule lab time reads the file with (`timebase/labtime.py`); an overflow
+    shows here as a gap in its process's `n`."""
+    path = Path(session_dir) / KIOSK_DIRNAME / WORD_LOG
+    if not path.is_file():
+        return []
+    rows = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if (isinstance(row, dict) and _whole(row.get("process")) and _whole(row.get("n"))
+                and _whole(row.get("word")) and 0 <= row["word"] <= 0xFFFF and "lost" not in row):
+            rows.append((row["process"], row["n"], row["word"]))
+    return rows
+
+
+@dataclass(frozen=True)
+class Joined:
+    """The stream joined to the word log (`join_places`): `events[i]`, the
+    place of decoded event `i`'s first word, or `None` where the log never
+    held it; `words`, the place of every word of the stream the log holds."""
+
+    events: list[Place | None]
+    words: frozenset[Place]
+
+
+def _disagree(why: str) -> ValueError:
+    return ValueError(f"kiosk day: {why}; the stream and {KIOSK_DIRNAME}/{WORD_LOG} disagree, so no end can be "
+                      "given to an animal by its row, and the day is refused")
+
+
+def join_places(decoded: list[DecodedEvent], codes: list[tuple[float, int]], log: list[tuple[int, int, int]], *,
+                card: bool = True, closed: frozenset[int] = frozenset()) -> Joined:
+    """Each decoded event's place in `kiosk/words.jsonl` (design section 6.5),
+    by order: `codes` is the stream's words, `(session seconds, word)` in
+    emission order, that `decoded` was decoded from, and `log` the word log's
+    rows in the order the stream holds them (`word_log`).
+
+    **Checked word for word**: a word of the stream that is not the log's at
+    the same place raises `ValueError`, naming the first, as does a stream
+    longer or shorter than the log allows.
+
+    With `card` (the stream is the sync box's, not the log itself), the
+    stream also holds what wl-xcon sent and never logged, where the log says
+    so (wl-xcon's `codelog.py`): a gap in a process's `n` is that many words
+    sent and lost from the log (an overflow), and a process with no `close`
+    clock row (not in `closed`) may have died before its last flush, so the
+    stream can go on past its last logged word: there the log takes up again
+    at the first stream word from which its next rows (`_RESUME_MATCH` of
+    them) match. Those words have no place. Without `card`, the stream is the
+    log's own words, every one placed.
+
+    Each decoded event's first word is found by its time, which decoding
+    copies from the word (`decode_stream`); its value is checked too."""
+    places: list[Place | None] = []
+    k = 0
+    previous: tuple[int, int] | None = None
+    for index, (process, n, word) in enumerate(log):
+        if card:
+            if previous is not None and process != previous[0] and previous[0] not in closed:
+                # The log's next words, as one unbroken stretch of this
+                # process's: a gap in `n` ends it.
+                ahead = [word]
+                for later, (other, m, value) in enumerate(log[index + 1:index + _RESUME_MATCH], start=1):
+                    if other != process or m != n + later:
+                        break
+                    ahead.append(value)
+                skip = next((s for s in range(len(codes) - k - len(ahead) + 1)
+                             if [w for _, w in codes[k + s:k + s + len(ahead)]] == ahead), None)
+                if skip is None:
+                    raise _disagree(f"the stream holds no run of words where process {process} takes up again "
+                                    f"(its first logged word, n {n}, is {word})")
+            else:
+                skip = n - (previous[1] + 1 if previous is not None and process == previous[0] else 0)
+                if skip < 0:
+                    raise _disagree(f"process {process}'s n {n} does not follow n {previous[1]}" if previous else
+                                    f"process {process}'s first n is {n}")
+            if k + skip > len(codes):
+                raise _disagree(f"the stream ends inside the {skip} word(s) process {process} sent before n {n} "
+                                "and never logged")
+            places += [None] * skip
+            k += skip
+        if k >= len(codes):
+            raise _disagree(f"the stream ends before process {process}, n {n} ({word})")
+        at, value = codes[k]
+        if value != word:
+            raise _disagree(f"the stream's word {k + 1} ({value}, at {at:.6f} s) is not the word at process "
+                            f"{process}, n {n} ({word})")
+        places.append((process, n))
+        k += 1
+        previous = (process, n)
+    if k < len(codes):
+        if not (card and (previous is None or previous[0] not in closed)):
+            at, value = codes[k]
+            raise _disagree(f"the stream holds {len(codes) - k} word(s) past the log's last, from word {k + 1} "
+                            f"({value}, at {at:.6f} s)")
+        places += [None] * (len(codes) - k)
+
+    events: list[Place | None] = []
+    k = 0
+    for event in decoded:
+        while k < len(codes) and codes[k][0] != event.time_s:
+            k += 1
+        if k == len(codes):
+            raise _disagree(f"a decoded event at {event.time_s:.6f} s is at no word of the stream")
+        first = codes[k][1]
+        if (isinstance(event, SimpleEvent) and first != event.code) or (
+                isinstance(event, PayloadEvent) and first != event.escape):
+            raise _disagree(f"the decoded event at {event.time_s:.6f} s does not begin with the stream's word "
+                            f"there ({first})")
+        events.append(places[k])
+        k += 2 + PAYLOAD_WORD_COUNTS[event.escape] if isinstance(event, PayloadEvent) else 1
+    return Joined(events=events, words=frozenset(place for place in places if place is not None))
+
+
+def day_ends(session_dir: Path, animal: str, decoded: list[DecodedEvent], joined: Joined) -> frozenset[Place]:
+    """`animal`'s end words (`end_words`), each row checked against the word
+    log and the stream: the word at its place in `kiosk/words.jsonl` must be
+    the row's `word`, and where the stream holds that place, it must be an
+    end marker of that word there. A row that fails either is the session log
+    disagreeing with the word log, and raises `ValueError`: the day is
+    refused rather than an end given by a misplaced row. So does a place
+    another animal's row names too.
+
+    A place the log does not hold joins nothing and gives no end: wl-xcon
+    writes the log's rows and the `ended` rows each at a boundary, so a
+    process killed between the two leaves a row whose word was sent and never
+    logged (`codelog.py`); the stream holds that word unplaced, and it is
+    counted as no one's. So does a place the stream does not hold (a process
+    lab time could not place)."""
+    logged = {(process, n): word for process, n, word in word_log(session_dir)}
+    at = {place: event for place, event in zip(joined.events, decoded) if place is not None}
+    others = {(row["process"], row["n"]): row["animal"] for row in session_log_rows(session_dir)
+              if isinstance(row, dict) and row.get("kind") == ENDED and isinstance(row.get("animal"), str)
+              and not same_animal(row["animal"], animal) and _whole(row.get("process")) and _whole(row.get("n"))}
+    places = set()
+    for place, word in _ended_rows(session_dir, animal):
+        if place in others:
+            raise ValueError(
+                f"kiosk day: {KIOSK_DIRNAME}/{SESSION_LOG}'s ended rows give the word at process {place[0]}, "
+                f"n {place[1]} to both {animal} and {others[place]}; the day is refused")
+        if place not in logged:
+            continue
+        if logged[place] != word:
+            raise ValueError(
+                f"kiosk day: {KIOSK_DIRNAME}/{SESSION_LOG}'s ended row for {animal} names word {word} at process "
+                f"{place[0]}, n {place[1]}, where {KIOSK_DIRNAME}/{WORD_LOG} holds word {logged[place]}; the day "
+                "is refused")
+        if place in joined.words:
+            event = at.get(place)
+            if not (isinstance(event, SimpleEvent) and event.code == word):
+                raise ValueError(
+                    f"kiosk day: {KIOSK_DIRNAME}/{SESSION_LOG}'s ended row for {animal} names process {place[0]}, "
+                    f"n {place[1]}, which the stream holds inside another event, not as an end; the day is refused")
+        places.add(place)
+    return frozenset(places)
+
+
 # --- the stream cut to one animal's day -----------------------------------------------------------
 
 
@@ -289,10 +528,10 @@ class CutCounts:
     of another animal or day it dropped (`other_trials`, one per trial, its
     words with it), and the events it dropped as no one's (`unattributed`): a
     run or block start not this animal's or not open at any of its day's
-    trials, a trial's words whose number was lost, and every other code
-    outside a trial (the kiosk's own run codes, `SESSION_RESUMED`, and the
-    ends, which the next task attributes; plan `2026-12-13-kiosk-intake.md`,
-    Task 7)."""
+    trials, an end no `ended` row gives this animal or whose run or block is
+    not this day's, a trial's words whose number was lost, and every other
+    code outside a trial (the kiosk's own run codes, the 4136 after a stop,
+    `SESSION_RESUMED`)."""
 
     kept: int
     other_trials: int
@@ -305,7 +544,9 @@ def _trial_number(words: tuple[int, ...]) -> int:
 
 
 def cut_for_day(decoded: list[DecodedEvent], trials: frozenset[int], wire_runs: frozenset[int],
-                wire_blocks: frozenset[int]) -> tuple[list[DecodedEvent], CutCounts]:
+                wire_blocks: frozenset[int], ends: frozenset[Place] = frozenset(),
+                places: list[Place | None] | None = None,
+                animal_trials: frozenset[int] | None = None) -> tuple[list[DecodedEvent], CutCounts]:
     """The shared sync-box stream cut down to one animal's lab day, before
     assembly (design spec section 6.5), in the stream's order:
 
@@ -327,17 +568,38 @@ def cut_for_day(decoded: list[DecodedEvent], trials: frozenset[int], wire_runs: 
       ruling P2): else a second day would hold every block of the first. A
       start of another animal's, or of no one's, changes nothing for this
       one.
+    - **a `BLOCK_END` or `RUN_END`** whose place in `kiosk/words.jsonl`
+      (`places[i]`, `join_places`) is in `ends` (the animal's `ended` rows,
+      `day_ends`), when the block or run it ends -- the animal's open one --
+      was kept above, and the animal's last trial before it is one of the
+      day's. A run that goes on into the next day is so assembled unclosed on
+      its first, as on a rig, and its end is the later day's; telling the
+      animal's trials of other days from other animals' takes
+      `animal_trials`, every trial number its record holds (without it, none
+      is known). An end of the animal's closes its run or block either way.
+      An end at no place, or at one no row gives this animal, is no one's.
     - **every `DecodeError`**, wherever it falls, so a lost word is still
       seen.
 
+    **Every start and end is out of a trial** on wl-xcon's wire (a block's
+    `BLOCK_START` just before its trial's `TRIAL_START`, ends at a boundary;
+    its `taskd.py`), so each closes an open trial: a kept trial whose
+    `TRIAL_END` was lost never takes another animal's start or end, or
+    anything after them (the Task 6 review).
+
     Everything else is dropped and counted (`CutCounts`), never given to an
     animal by guessing."""
+    if places is not None and len(places) != len(decoded):
+        raise ValueError(f"{len(places)} places for {len(decoded)} decoded events")
     keep: set[int] = set()
     other_trials = unattributed = 0
     # The animal's most recent run and block start, and whether it is kept.
     latest: dict[Escape, int] = {}
     span: list[int] | None = None  # the open trial's words, by index
     span_number: int | None = None
+    # Whether the animal's last trial so far is one of the day's: None
+    # before any.
+    own_day: bool | None = None
 
     def close() -> None:
         nonlocal span, span_number, other_trials, unattributed
@@ -350,22 +612,39 @@ def cut_for_day(decoded: list[DecodedEvent], trials: frozenset[int], wire_runs: 
                 unattributed += len(span)
         span, span_number = None, None
 
+    def retire(level: Escape) -> None:
+        """The animal's open run or block (`level`, its start) closed."""
+        nonlocal unattributed
+        for closed in ((Escape.RUN_START, Escape.BLOCK_START) if level is Escape.RUN_START else (level,)):
+            # A block lies inside its run, so a run's end or the animal's new
+            # run closes its block as well, as `assemble` reads it.
+            previous = latest.pop(closed, None)
+            if previous is not None and previous not in keep:
+                unattributed += 1  # the animal's, but open at none of its day's trials
+
     for index, event in enumerate(decoded):
         if isinstance(event, DecodeError):
             keep.add(index)
             continue
         if isinstance(event, PayloadEvent) and event.escape in (Escape.RUN_START, Escape.BLOCK_START):
+            close()
             owned = wire_runs if event.escape is Escape.RUN_START else wire_blocks
             if event.words[0] in owned:
-                # A block lies inside its run, so the animal's new run closes
-                # its block as well, as `assemble` reads it.
-                closed = (Escape.RUN_START, Escape.BLOCK_START) if event.escape is Escape.RUN_START else (
-                    Escape.BLOCK_START,)
-                for level in closed:
-                    previous = latest.pop(level, None)
-                    if previous is not None and previous not in keep:
-                        unattributed += 1  # the animal's, but open at none of its day's trials
+                retire(event.escape)
                 latest[event.escape] = index
+            else:
+                unattributed += 1
+            continue
+        if isinstance(event, SimpleEvent) and event.code in (Marker.RUN_END, Marker.BLOCK_END):
+            close()
+            level = Escape.RUN_START if event.code == Marker.RUN_END else Escape.BLOCK_START
+            place = None if places is None else places[index]
+            if place is not None and place in ends:
+                if own_day and latest.get(level) in keep:
+                    keep.add(index)
+                else:
+                    unattributed += 1  # the animal's, but its run or block is not this day's
+                retire(level)
             else:
                 unattributed += 1
             continue
@@ -376,7 +655,10 @@ def cut_for_day(decoded: list[DecodedEvent], trials: frozenset[int], wire_runs: 
             span.append(index)
             span_number = _trial_number(event.words)
             if span_number in trials:
+                own_day = True
                 keep.update(latest.values())
+            elif animal_trials is not None and span_number in animal_trials:
+                own_day = False
             continue
         if isinstance(event, SimpleEvent) and event.code == Marker.TRIAL_START:
             close()

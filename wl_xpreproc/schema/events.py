@@ -60,7 +60,16 @@ from wl_xpreproc.contracts.events import (
 )
 from wl_xpreproc.contracts.kiosk import read_kiosk_day
 from wl_xpreproc.events.assemble import AssembledBlock, AssembledTrial, assemble
-from wl_xpreproc.events.kiosk import behind_files, cut_for_day, day_trial_numbers, read_numbered
+from wl_xpreproc.events.kiosk import (
+    animal_trial_numbers,
+    behind_files,
+    cut_for_day,
+    day_ends,
+    day_trial_numbers,
+    join_places,
+    read_numbered,
+    word_log,
+)
 from wl_xpreproc.events.rigrecords import read_rig_records
 from wl_xpreproc.events.rigruns import read_rig_runs, task_code_notes
 from wl_xpreproc.events.rigsession import read_rig_session
@@ -83,9 +92,9 @@ class KioskCut(dj.Manual):
     # Key: (subject, session_datetime).
     -> pipeline.Session
     ---
-    kept         : int            # events kept: the day's trials, the runs and blocks open at them, every decode error
+    kept         : int            # events kept: the day's trials, the runs and blocks open at them and their ends, every decode error
     other_trials : int            # trials of another animal or another day dropped, each with its words
-    unattributed : int            # events dropped as no one's: starts not this animal's or open at none of its trials, ends, a numberless trial's words, the kiosk's own codes
+    unattributed : int            # events dropped as no one's: starts not this animal's or open at none of its trials, ends no ended row gives it or of no run of this day's, a numberless trial's words, the kiosk's own codes
     behind       : varchar(1024)  # the files of the animal's record left short, ", "-joined; empty when whole
     """
 
@@ -423,28 +432,56 @@ def _keep_training_records(session_key: dict, session_dir: Path, decoded, rig_ru
     return [*problems, *timing.problems]
 
 
-def _cut_to_kiosk_day(session_key: dict, session_dir: Path, decoded: list) -> tuple[list, dict | None]:
-    """`decoded` cut down to the kiosk animal's lab day the session stands for
-    (`events/kiosk.py::cut_for_day`), and its `KioskCut` row; `decoded` as it
-    is, and no row, for a rig session (no day file). The day's trials are the
-    wire numbers on the animal's own trial lines of that day; its runs and
-    blocks, every wire number the session log's `numbered` rows give the
-    animal (controller ruling P2: not `read_rig_runs`, which also counts a run
-    merely started that day).
+def _stream_places(session_dir: Path, clock, decoded: list):
+    """`decoded`'s places in the kiosk's word log (`events/kiosk.py::
+    join_places`). Under the sync box (or the NI) the stream is the card's, so
+    words wl-xcon sent and never logged are allowed where its log says they
+    may be: a gap in `n`, or the tail of a process with no `close` clock row.
+    Under lab time the stream is the log itself: its words of each process lab
+    time placed, in process order, as `timebase/labtime.py` builds it."""
+    from wl_xpreproc.timebase import labtime
+
+    log = word_log(session_dir)
+    if clock.source == "lab":
+        timeline = labtime.read_lab_timeline(session_dir)
+        unjoined = set(timeline.unjoined) if timeline is not None else set()
+        log = sorted((row for row in log if row[0] not in unjoined), key=lambda row: row[0])
+        return join_places(decoded, clock.codes(), log, card=False)
+    read = labtime.read_clock_rows(session_dir)
+    closed = frozenset(row.process for row in (read[0] if read is not None else []) if row.kind == "close")
+    return join_places(decoded, clock.codes(), log, card=True, closed=closed)
+
+
+def _cut_to_kiosk_day(session_key: dict, session_dir: Path, clock) -> tuple[list, dict | None]:
+    """`clock`'s decoded stream cut down to the kiosk animal's lab day the
+    session stands for (`events/kiosk.py::cut_for_day`), and its `KioskCut`
+    row; the stream as it is, and no row, for a rig session (no day file). The
+    day's trials are the wire numbers on the animal's own trial lines of that
+    day; its runs and blocks, every wire number the session log's `numbered`
+    rows give the animal (controller ruling P2: not `read_rig_runs`, which
+    also counts a run merely started that day), a restart's killed block
+    included; its ends, the places the session log's `ended` rows give the
+    animal, joined to the stream through `kiosk/words.jsonl` word for word
+    (design spec section 6.5; plan Task 7).
 
     Raises `ValueError` when a kept trial's number is above `TRIAL_ID_MAX`:
     element-event's `trial_id` cannot hold it, and a rig session's build
     leaves such a trial out without a word, which a kiosk day must never do
-    (design spec sections 3, its anti-goals, and 6.7). The day is refused,
-    with that reason, before any row is written."""
+    (design spec sections 3, its anti-goals, and 6.7); and when the stream and
+    the word log, or an `ended` row and the word log, disagree. The day is
+    refused, with that reason, before any row is written."""
+    decoded = clock.decoded()
     day = read_kiosk_day(session_dir)
     if day is None:
         return decoded, None
+    joined = _stream_places(session_dir, clock, decoded)
     numbered = read_numbered(session_dir, day.animal_folder)
     kept, counts = cut_for_day(
         decoded, day_trial_numbers(session_dir, session_key["subject"]),
         frozenset(wire for (level, _own), wire in numbered.items() if level == "run"),
-        frozenset(wire for (level, _own), wire in numbered.items() if level == "block"))
+        frozenset(wire for (level, _own), wire in numbered.items() if level == "block"),
+        ends=day_ends(session_dir, day.animal_folder, decoded, joined), places=joined.events,
+        animal_trials=animal_trial_numbers(session_dir, day.animal_folder))
     over = sorted({_u32(item.words) for item in kept
                    if isinstance(item, PayloadEvent) and item.escape is Escape.TRIAL_NUMBER
                    and _u32(item.words) > TRIAL_ID_MAX})
@@ -468,10 +505,10 @@ def session_stream(session_key: dict, session_dir: Path, clock=None) -> list:
     other animal's code reaches either (design spec
     `2026-12-13-kiosk-intake-design.md` sections 6.5 and 8; the Task 6
     review's Critical 1). Raises `_cut_to_kiosk_day`'s `ValueError` for a
-    kiosk day over the trial-number cap."""
+    kiosk day it refuses."""
     if clock is None:
         clock = clock_for(session_key, session_dir)
-    return _cut_to_kiosk_day(session_key, session_dir, clock.decoded())[0]
+    return _cut_to_kiosk_day(session_key, session_dir, clock)[0]
 
 
 def populate_session(key: dict, session_dir: Path) -> None:
@@ -505,8 +542,7 @@ def populate_session(key: dict, session_dir: Path) -> None:
     # day's code reaches its `Event`, trials, runs or blocks (design spec
     # `2026-12-13-kiosk-intake-design.md` section 6.5). A rig session is
     # read as it always was. `session_stream`'s cut, its counts kept too.
-    decoded, kiosk_cut = _cut_to_kiosk_day(session_key, session_dir,
-                                           clock_for(session_key, session_dir).decoded())
+    decoded, kiosk_cut = _cut_to_kiosk_day(session_key, session_dir, clock_for(session_key, session_dir))
     assembly = assemble(decoded)
 
     stream_end_s = max(

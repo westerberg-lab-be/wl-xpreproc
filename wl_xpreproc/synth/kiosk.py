@@ -28,6 +28,16 @@ killed process sends no ends and its runs stay open on the wire; the new
 process strobes `SESSION_RESUMED` (4137) once, and each lane still running is
 rebuilt, starting a new run, as its animal next arrives.
 
+**A kill inside a trial** (`kill_in_trial`, wl-xcon's `Kiosk._restore` at
+`3cbac978`): the process dies after the trial's line is written but before
+its `numbered` rows are, and before its word log's next flush, so the words
+it sent since the last boundary are on the sync box and not in
+`kiosk/words.jsonl` (wl-xcon's `codelog.py`: rows are written at boundaries
+only). When that trial opened its block, the block's number was taken and its
+`BLOCK_START` is on the wire: the restart skips that number rather than a new
+one, and writes the block's `numbered` row itself, `by` `taskd` with the
+`trial` it framed, just before its `restarted` row.
+
 **Words.** A lane's run is opened as its lane opens: the allocation's 4135,
 then `RUN_START` (its wire number, task code 0, as wl-xcon sends until
 wl-xtasks allocates one). A block's `BLOCK_START` goes out with its first
@@ -35,9 +45,11 @@ trial, and its `numbered` row is written at that trial's end. Each trial is
 `TRIAL_START`, `TRIAL_NUMBER`, its outcome's marker (`left` and
 `animal_changed` both `TRIAL_ABORT`) and `TRIAL_END`. A staff stop sends
 `BLOCK_END`, `RUN_END` and 4136 at once; the session's End sends them for every
-lane still running. No session marker: a kiosk sends none. The `ended` rows
-naming each end word are Task 7's to add (plan
-`2026-12-13-kiosk-intake.md`).
+lane still running. No session marker: a kiosk sends none. Each end word has
+its session-log `ended` row (`animal`, `level`, `own`, `wire`, `word`, and the
+word's place in `kiosk/words.jsonl`, `process` and `n`), kept and written at
+the next boundary as wl-xcon's `Kiosk._wire_ended` keeps it; the 4136 after
+them has none.
 
 **Lab days.** Each trial starts on its spec's lab day in Brussels: a trial on
 a later day than the one before it waits for that day's midnight, and the
@@ -128,6 +140,9 @@ class KioskSpec:
     staff_stop: tuple[str, int] | None = None
     behind: tuple[tuple[str, str, int], ...] = ()
     carried: tuple[tuple[str, int], ...] = ()
+    #: The restart after `restart_after_trial` kills the process inside that
+    #: trial (the module docstring), not between two trials.
+    kill_in_trial: bool = False
 
 
 #: Two animals interleaved over two lab days, a drinker, a restart between the
@@ -173,6 +188,7 @@ class _Lane:
     blocks: int = 0  # own blocks opened
     block_open: bool = False
     wire_run: int = 0
+    wire_block: int = 0
     stopped: bool = False
     # Its run is open in this process: a restart leaves it to be rebuilt as
     # its animal next arrives (wl-xcon's `Kiosk.resume`).
@@ -209,6 +225,11 @@ class _Kiosk:
         self.intents: list[str] = []
         self.wired = {"run": 0, "block": 0}
         self.owed: list[tuple[float, dict]] = []
+        # Rows other than `numbered` kept for the next boundary: the `ended`
+        # rows (wl-xcon's `_rows_owed`).
+        self.rows_owed: list[tuple[str, float, dict]] = []
+        # Where the word log was last flushed: the rows a kill loses.
+        self.flushed = 0
         self.dose = 0
         self.lanes: dict[str, _Lane] = {}
         self.drinker_doses: list[dict] = []
@@ -272,9 +293,34 @@ class _Kiosk:
                               "at_local": _local(wall), "task": TASK, "run_in_session": lane.runs})
         lane.block_open, lane.in_run, lane.blocks_in_run, lane.live = False, 0, 0, True
 
+    def end_word(self, lane: _Lane, level: str) -> None:
+        """An end word on the card, and its `ended` row kept for the next
+        boundary (wl-xcon's `Kiosk._wire_ended`): the lane's animal, the run or
+        block it ends, the word and its place in `kiosk/words.jsonl`."""
+        word = Marker.BLOCK_END.value if level == "block" else Marker.RUN_END.value
+        self.emit(word)
+        own, wire = (lane.blocks, lane.wire_block) if level == "block" else (lane.runs, lane.wire_run)
+        self.rows_owed.append(("ended", self.wall(), {
+            "animal": lane.animal, "level": level, "own": own, "wire": wire, "word": word,
+            "process": self.process, "n": self.n[self.process] - 1}))
+
+    def boundary(self) -> None:
+        """The rows kept for a boundary, written: `numbered` first, then the
+        rest, as wl-xcon's `_flush_numbered` writes them; and the word log
+        flushed."""
+        for at, fields in self.owed:
+            self.log.append(_line({"kind": "numbered", "at": at, "at_local": _local(at), **fields}))
+        self.owed.clear()
+        for kind, at, fields in self.rows_owed:
+            self.log.append(_line({"kind": kind, "at": at, "at_local": _local(at), **fields}))
+        self.rows_owed.clear()
+        self.flushed = len(self.word_rows)
+
     def end_lane(self, lane: _Lane, why: str) -> None:
-        self.emit(*((Marker.BLOCK_END.value,) if lane.block_open else ()), Marker.RUN_END.value,
-                  ALLOCATION_RUN_END)
+        if lane.block_open:
+            self.end_word(lane, "block")
+        self.end_word(lane, "run")
+        self.emit(ALLOCATION_RUN_END)
         wall = self.wall()
         lane.run_rows.append({"event": "end", "run": lane.runs - 1, "at": wall,
                               "at_local": _local(wall), "stopped_because": why, "stop_kind": "operator"})
@@ -302,7 +348,7 @@ class _Kiosk:
             lane.blocks += 1
             lane.blocks_in_run += 1
             self.wired["block"] += 1
-            lane.block_open, lane.in_block = True, 0
+            lane.block_open, lane.in_block, lane.wire_block = True, 0, self.wired["block"]
             self.owed.append((self.wall(), {"animal": animal, "level": "block", "own": lane.blocks,
                                             "wire": self.wired["block"]}))
             self.emit(*encode_payload(Escape.BLOCK_START, [self.wired["block"], TASK_CODE]))
@@ -341,11 +387,12 @@ class _Kiosk:
             self.row("lane_row", animal=animal, file="trials.jsonl", row=line)
         else:
             lane.trials.append(line)
-        for at, fields in self.owed:
-            self.log.append(_line({"kind": "numbered", "at": at, "at_local": _local(at), **fields}))
-        self.owed.clear()
-        if outcome == "correct":
-            self.give(lane, number, lab_day, identity, asserted_by, end)
+        # Killed here (`kill_in_trial`): its line is written, and nothing
+        # after it is, neither the boundary's rows nor a reward.
+        if not (self.spec.kill_in_trial and self.spec.restart_after_trial == number):
+            self.boundary()
+            if outcome == "correct":
+                self.give(lane, number, lab_day, identity, asserted_by, end)
         lane.others.clear()
         lane.restarts, lane.lab_days, lane.last_trial, lane.last_end = 0, [], number, end
         if outcome != "animal_changed":
@@ -378,12 +425,23 @@ class _Kiosk:
         last trial number taken (wl-xcon's `_issued`)."""
         killed = self.wall()
         self.pairs_until(self.t)
+        # A kill inside a trial: the rows it kept and its words since the last
+        # boundary die with it. A block that trial opened keeps its number,
+        # which is the one skipped, and the restart writes its row.
+        opened = [fields for _, fields in self.owed if fields["level"] == "block"]
+        if self.spec.kill_in_trial:
+            del self.word_rows[self.flushed:]
+            self.owed.clear()
+            self.rows_owed.clear()
         self.t += RESTART_DOWN_S
         self.process += 1
         skipped = {}
         for level in self.wired:
-            self.wired[level] += 1
+            if not (level == "block" and opened and self.spec.kill_in_trial):
+                self.wired[level] += 1
             skipped[level] = self.wired[level]
+        if opened and self.spec.kill_in_trial:
+            self.row("numbered", by=TASKD, **opened[0], trial=issued)
         self.row("restarted", by=TASKD, held=None, torn=0, issued=issued, doses=self.dose,
                  skipped=skipped, lanes={a: "stopped" if lane.stopped else "running"
                                          for a, lane in sorted(self.lanes.items()) if lane.runs})
@@ -423,6 +481,7 @@ class _Kiosk:
             lane = self.lanes[animal]
             if lane.live and not lane.stopped:
                 self.end_lane(lane, "the kiosk session ended")
+        self.boundary()
         self.pairs_until(self.t)
         self.clock("close", self.t)
         behind: dict[str, dict[str, int]] = {}
@@ -449,6 +508,10 @@ def _validate(spec: KioskSpec) -> None:
             raise ValueError(f"carried {carried} is not a trial of that animal")
     if spec.restart_after_trial is not None and spec.restart_after_trial not in numbers:
         raise ValueError(f"restart_after_trial {spec.restart_after_trial} is no trial's number")
+    if spec.kill_in_trial and spec.restart_after_trial is None:
+        raise ValueError("kill_in_trial needs restart_after_trial, the trial the kill falls in")
+    if spec.kill_in_trial and spec.staff_stop is not None and spec.staff_stop[1] == spec.restart_after_trial:
+        raise ValueError("a staff stop after the trial a kill falls in never happens")
     if spec.staff_stop is not None:
         animal, after = spec.staff_stop
         if (animal, after) not in {(a, n) for a, n, _, _ in spec.trials}:
