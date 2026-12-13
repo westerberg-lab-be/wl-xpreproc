@@ -11,6 +11,8 @@
   "activation_id": 0,
   "demo": null,
   "identifier": "frzkiob.2024-02-05_07.montage-0.activation-0",
+  "kiosk_session": "2024-02-05_07",
+  "lab_day": "2024-02-06",
   "layout": 2,
   "montage_id": "0",
   "rig": "kiosk-1",

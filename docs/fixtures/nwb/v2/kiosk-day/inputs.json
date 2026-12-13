@@ -1,5 +1,5 @@
 {
- "about": "one animal's lab day of a synthetic group-cage kiosk session (wl_xpreproc/synth/kiosk.py's KIOSK_SPEC for these animals, by kiosk_spec here): a trial staff asserted, one ended animal_changed and a control staff made on the lane, landed by the scan and built canonical over montage 0",
+ "about": "one animal's lab day of a synthetic group-cage kiosk session (wl_xpreproc/synth/kiosk.py's KIOSK_SPEC for these animals, by kiosk_spec here): a trial staff asserted, one ended animal_changed and a control staff made on the lane. Landed by the scan as written, with no task file: its sync box is its one full-code record, cross-checked against the animal's trial lines for the day (tier C); built canonical over montage 0",
  "activation_id": 0,
  "case": "kiosk-day",
  "frozen_on": "2026-12-13",
@@ -21,5 +21,5 @@
  },
  "subject": "frzkiob",
  "supersedes_activation_id": null,
- "wl_xpreproc_commit": "10fd66d26936a0880415d90c27ba792a0683779d"
+ "wl_xpreproc_commit": "86a27fb346fc6b883bcb8e06cf1615f552a0a087"
 }
