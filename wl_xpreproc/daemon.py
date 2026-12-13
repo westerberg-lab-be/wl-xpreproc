@@ -292,14 +292,14 @@ _COMPUTED_TABLES_EXEMPT: frozenset[str] = frozenset()
 # It became EIGHT with Phase 1c-5's `events` module, predicted by name in that
 # phase's own design spec (section 4.2: "Assume it will be missed a fourth
 # time.") and caught here exactly as predicted, by the test rather than by a
-# person. `events` is a second case unlike `ephys`'s, though: it declares no
+# person. `events` was a second case unlike `ephys`'s, though: it declared no
 # `@schema` of its own at all — every table it fills is element-event's,
 # already swept via `pipeline` (see that module's own exclusion, above) — so
-# unlike every other entry here it has no `.schema` attribute for
-# `_project_schemas()` to read. `_project_schemas()` returns `None` for it
-# rather than raising, and its two callers below skip a `None` schema, so this
-# tuple can still name `events` — satisfying the completeness claim — without
-# inventing a `dj.Schema` this module would never activate.
+# it had no `.schema` attribute for `_project_schemas()` to read, which
+# returns `None` for such a module rather than raising, and its two callers
+# below skip a `None` schema. The kiosk intake gave `events` a schema of its
+# own, `{prefix}events`, for one Manual table (`KioskCut`), so today no entry
+# is `None`; the skip stays for the next module shaped as `events` was.
 #
 # It became NINE with the 2026-08-27 archival-and-compression design's
 # `archive` module, caught by the same test again rather than by a person.
@@ -372,9 +372,9 @@ def _project_schemas() -> list[tuple[str, dj.Schema | None]]:
     """The `dj.Schema` of each, or `None` for a module that declares no table
     of its own.
 
-    `events` is the one entry this applies to today: its own module docstring
-    explains why it has no `@schema` (every table it fills is already an
-    adopted Element's, activated via `pipeline`). `None` is returned rather
+    `events` was the one entry this applied to, until the kiosk intake gave
+    it one Manual table (`KioskCut`) and so a schema; none does today. `None`
+    is returned rather
     than the module being left out of this list entirely, because
     `test_every_schema_module_is_swept_for_job_tables` compares NAMES here
     against every module `pkgutil` discovers under `wl_xpreproc/schema/` —
@@ -514,7 +514,7 @@ def _any_schema_activated() -> bool:
     first.
 
     `schema_obj` is `None` for a module that declares no schema of its own
-    (`events` today — see `_project_schemas()`); such an entry contributes
+    (none today; `events` until the kiosk intake — see `_project_schemas()`); such an entry contributes
     nothing to activation state either way, so it is skipped rather than
     read.
     """
@@ -539,7 +539,7 @@ def _activated_job_tables():
     not ``coverage``/``paramset``).
 
     `schema_obj` is `None` for a module that declares no schema of its own
-    (`events` today — see `_project_schemas()`); it owns no `~jobs` table
+    (none today; `events` until the kiosk intake — see `_project_schemas()`); it owns no `~jobs` table
     either way, so it is skipped exactly like an unactivated one.
     """
     for _name, schema_obj in _project_schemas():

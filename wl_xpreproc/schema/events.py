@@ -1,8 +1,13 @@
 # wl_xpreproc/schema/events.py
-"""Population of the adopted event and trial tables. Declares no table of its own.
+"""Population of the adopted event and trial tables, and the one table of its
+own, `KioskCut`.
 
-**This module adds no `@schema` class**, and that is a finding rather than an
-omission: every table Phase 1c-5 fills already exists. `BehaviorRecording`,
+**Until the kiosk intake this module added no `@schema` class**, and that was a
+finding rather than an omission: every table Phase 1c-5 fills already exists.
+`KioskCut` is its first, and only, table: what cutting a kiosk's shared stream
+down to one animal's lab day dropped (design spec
+`2026-12-13-kiosk-intake-design.md` section 6.5), which no adopted table can
+hold. `BehaviorRecording`,
 `EventType`, `Event`, `Trial`, `TrialType`, `Block` and `BlockTrial` come from
 element-event; `TrialCoverage` was declared in 1c-1 and converted to `Computed`
 in 1c-4 specifically so this phase would not have to migrate it.
@@ -44,6 +49,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import datajoint as dj
+
 from wl_xpreproc.contracts.events import (
     DecodeError,
     Escape,
@@ -51,7 +58,9 @@ from wl_xpreproc.contracts.events import (
     PayloadEvent,
     SimpleEvent,
 )
+from wl_xpreproc.contracts.kiosk import read_kiosk_day
 from wl_xpreproc.events.assemble import AssembledBlock, AssembledTrial, assemble
+from wl_xpreproc.events.kiosk import behind_files, cut_for_day, day_trial_numbers, read_numbered
 from wl_xpreproc.events.rigrecords import read_rig_records
 from wl_xpreproc.events.rigruns import read_rig_runs, task_code_notes
 from wl_xpreproc.events.rigsession import read_rig_session
@@ -60,12 +69,33 @@ from wl_xpreproc.events.rigtrials import read_rig_trials
 from wl_xpreproc.schema import DEFAULT_PREFIX, core, pipeline
 from wl_xpreproc.timebase.clock import clock_for
 
+schema = dj.Schema()
+
+
+@schema
+class KioskCut(dj.Manual):
+    definition = """
+    # A kiosk animal's lab day: what cutting the kiosk's shared sync-box stream
+    # down to the animal's day dropped before its events were built (design
+    # spec 2026-12-13-kiosk-intake-design.md section 6.5; events/kiosk.py
+    # cut_for_day), and the files of its record the kiosk's End declared left
+    # short (section 5.7). One row per kiosk day; a rig session has none.
+    # Key: (subject, session_datetime).
+    -> pipeline.Session
+    ---
+    kept         : int            # events kept: the day's trials, the runs and blocks open at them, every decode error
+    other_trials : int            # trials of another animal or another day dropped, each with its words
+    unattributed : int            # events dropped as no one's: starts and ends not this animal's, a numberless trial's words
+    behind       : varchar(1024)  # the files of the animal's record left short, ", "-joined; empty when whole
+    """
+
 
 def activate(prefix: str = DEFAULT_PREFIX) -> None:
-    """Ensure the tables this module fills are bound. Idempotent.
+    """Bind `KioskCut` to `{prefix}events`, and ensure the tables this module
+    fills are bound. Idempotent.
 
-    No `schema.activate` of its own -- there is no schema to activate, because
-    this module declares no table. `timebase` is among them: the stage reads
+    `{prefix}events` is this module's own, beside element-event's
+    `{prefix}event`. `timebase` is among the tables it fills: the stage reads
     the session's codes through its clock, which records `timebase.SessionClock`
     on first ask (design spec
     `2026-10-18-training-records-and-backup-clock-design.md` amendment 3).
@@ -77,6 +107,8 @@ def activate(prefix: str = DEFAULT_PREFIX) -> None:
     pipeline.activate(prefix=prefix)
     core.activate(prefix=prefix)
     timebase.activate(prefix=prefix)
+    if not schema.is_activated():
+        schema.activate(f"{prefix}events", create_tables=True)
 
 
 def sync_event_types() -> None:
@@ -391,6 +423,42 @@ def _keep_training_records(session_key: dict, session_dir: Path, decoded, rig_ru
     return [*problems, *timing.problems]
 
 
+def _cut_to_kiosk_day(session_key: dict, session_dir: Path, decoded: list) -> tuple[list, dict | None]:
+    """`decoded` cut down to the kiosk animal's lab day the session stands for
+    (`events/kiosk.py::cut_for_day`), and its `KioskCut` row; `decoded` as it
+    is, and no row, for a rig session (no day file). The day's trials are the
+    wire numbers on the animal's own trial lines of that day; its runs and
+    blocks, every wire number the session log's `numbered` rows give the
+    animal (controller ruling P2: not `read_rig_runs`, which also counts a run
+    merely started that day).
+
+    Raises `ValueError` when a kept trial's number is above `TRIAL_ID_MAX`:
+    element-event's `trial_id` cannot hold it, and a rig session's build
+    leaves such a trial out without a word, which a kiosk day must never do
+    (design spec sections 3, its anti-goals, and 6.7). The day is refused,
+    with that reason, before any row is written."""
+    day = read_kiosk_day(session_dir)
+    if day is None:
+        return decoded, None
+    numbered = read_numbered(session_dir, day.animal_folder)
+    kept, counts = cut_for_day(
+        decoded, day_trial_numbers(session_dir, session_key["subject"]),
+        frozenset(wire for (level, _own), wire in numbered.items() if level == "run"),
+        frozenset(wire for (level, _own), wire in numbered.items() if level == "block"))
+    over = sorted({_u32(item.words) for item in kept
+                   if isinstance(item, PayloadEvent) and item.escape is Escape.TRIAL_NUMBER
+                   and _u32(item.words) > TRIAL_ID_MAX})
+    if over:
+        more = f" (and {len(over) - 1} more above it)" if len(over) > 1 else ""
+        raise ValueError(
+            f"kiosk day: trial number {over[0]} is above {TRIAL_ID_MAX}{more}, the largest trial_id "
+            "element-event can hold; the day is refused rather than the trial left out")
+    row = {**session_key, "kept": counts.kept, "other_trials": counts.other_trials,
+           "unattributed": counts.unattributed,
+           "behind": _clip(", ".join(behind_files(session_dir, day.animal_folder)), 1024)}
+    return kept, row
+
+
 def populate_session(key: dict, session_dir: Path) -> None:
     """Populate one session's `BehaviorRecording`, `EventType`, `Event`,
     `Trial`, `TrialType`, `Block` and `BlockTrial` from the sync box's decoded
@@ -418,6 +486,12 @@ def populate_session(key: dict, session_dir: Path) -> None:
     # Decoded through the clock: under the sync box, a restart left unfilled
     # is decoded one placed clock at a time (ruling R9).
     decoded = clock_for(session_key, session_dir).decoded()
+    # A kiosk day: the kiosk's one stream, every animal's, cut down to this
+    # animal's day before anything is built from it, so no other animal's or
+    # day's code reaches its `Event`, trials, runs or blocks (design spec
+    # `2026-12-13-kiosk-intake-design.md` section 6.5). A rig session is
+    # read as it always was.
+    decoded, kiosk_cut = _cut_to_kiosk_day(session_key, session_dir, decoded)
     assembly = assemble(decoded)
 
     stream_end_s = max(
@@ -438,6 +512,8 @@ def populate_session(key: dict, session_dir: Path) -> None:
         },
         skip_duplicates=True,
     )
+    if kiosk_cut is not None:
+        KioskCut.insert1(kiosk_cut, skip_duplicates=True)
 
     sync_event_types()
 
