@@ -412,7 +412,11 @@ learnings:
       landing at timing tier D, which a fixture's stand-in task file hid
       for the kiosk; and a kiosk animal's lab-day copies, all named by the
       kiosk session's id, archived to one path, the second day over the
-      first.
+      first; a wire-corrupted payload refused by the kiosk's word-for-word
+      join before its cut sees the decode error, so a test sends it
+      malformed into both the card and the log; and the NWB file's notes
+      living in its published description, not the .nwb, so a notes change
+      moves no frozen file.
 
 tools:
   - name: kiosk-lane-whole-lines

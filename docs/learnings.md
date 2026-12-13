@@ -125,3 +125,29 @@ Each animal-day copy is `kiosk-animals/<animal>/<lab_day>/<sid>/`, named by the 
   both of an animal's days. No real kiosk session had been archived yet.
 - **Rule:** anything named by a session folder's name alone must be checked against kiosk day copies. A kiosk day is
   now published under its lab day (`archive/stage.py::archive_session`, from the copy's `kiosk-day.json`).
+
+## A wire-corrupted payload never reaches a kiosk day's cut
+
+A kiosk day's stream is joined to `kiosk/words.jsonl` word for word (`events/kiosk.py::join_places`), and the log
+holds what wl-xcon sent. A payload the wire corrupted differs from its logged words, so the join refuses the day
+before the cut ever sees the `DecodeError`. A lost word is a gap in the stream, which the join also refuses
+outside the box's edges and its recorded downtimes. So the only decode error a kiosk day's cut can hold is one
+wl-xcon sent malformed, with the log and the card agreeing.
+
+- **Cost:** a first test of the final review's I4 that corrupted only the sync box and was refused for the wrong
+  reason (kiosk intake final fixes, 2026-12-13).
+- **Rule:** a kiosk test of decode errors writes the malformed payload into both the card and the word log
+  (`synth/kiosk.py`'s `garbled`). A resume at a recorded downtime is matched only up to the next one
+  (`_taken_up`), because the stream after it is again not the log's.
+
+## The NWB file's notes are its description's, not the file's
+
+The notes every builder adds (`trial_notes`, `span_notes`, and the kiosk day's) go into the description that
+`nwb/describe.py` builds. That description is stored as `NwbFile.description` and published by `GET /nwb` beside the
+file; nothing writes it into the `.nwb`. A change to the notes therefore moves no frozen file and needs no new
+layout. Guard test 4 (`tests/schema/test_nwb_frozen_rebuild.py`) compares the tables and the identity only.
+
+- **Cost:** an investigation of whether the kiosk notes forced a re-freeze of `v2/kiosk-day` (kiosk intake final
+  fixes, 2026-12-13).
+- **Rule:** before re-freezing for a notes change, check whether the change reaches the `.nwb` at all. A notes-only
+  change reaches the description alone.
