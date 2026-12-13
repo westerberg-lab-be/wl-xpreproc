@@ -531,3 +531,34 @@ def test_the_join_gives_no_place_to_log_words_at_the_edges_or_in_a_downtime():
 
     assert joined.events == [(0, n) for n in (2, 3, 4, 7, 8, 9)]
     assert joined.unrecorded == frozenset((0, n) for n in (0, 1, 5, 6, 10, 11))
+
+
+def test_the_animals_own_trial_with_a_start_and_no_line_is_counted_as_its_own():
+    """A trial of the animal's own that a kill cut short has a start row and
+    no trial line: it is left out, and counted as the animal's own unlined
+    trial of the day, not as another animal's or day's (the final review's
+    I3)."""
+    s = _Stream()
+    s.run(1), s.block(1)
+    one = s.trial(1)
+    s.trial(2)  # the animal's own: a start row, no line
+    s.trial(3)  # another animal's
+
+    kept, counts = cut_for_day(s.events, frozenset({1}), frozenset({1}), frozenset({1}),
+                               animal_trials=frozenset({1, 2}), unlined=frozenset({2}))
+
+    assert _kept_numbers(kept) == [1] and all(event in kept for event in one)
+    assert (counts.own_unlined, counts.other_trials) == (1, 1)
+
+
+def test_a_day_copy_counts_its_animals_unlined_trial(tmp_path):
+    """Through the copy: monkA's trial 3 loses its line, keeping its start,
+    and the day's cut counts it as monkA's own unlined trial."""
+    key, copy = _copy(tmp_path, "monkA", DAY1)
+    _, whole = _cut(key, copy)
+    _rewrite(copy / "xcon" / "trials.jsonl", keep=lambda row: row.get("trial_number") != 3)
+
+    _, row = _cut(key, copy)
+
+    assert (row["own_unlined"], row["other_trials"]) == (1, whole["other_trials"])
+    assert whole["own_unlined"] == 0

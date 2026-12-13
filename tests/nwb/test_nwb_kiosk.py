@@ -167,6 +167,42 @@ def test_a_rig_session_file_gains_no_kiosk_column_or_name(daemon_module, prefix,
     assert not [text for text in _every_string(result.path) if "Typed Name" in text]
 
 
+def test_the_file_notes_say_what_the_cut_left_out(kiosk_file):
+    """The design's "counted in the session's notes" (sections 5.7 and 6.5;
+    the final review's I3): the file's notes give the cut's counts in one
+    plain sentence, as `events.KioskCut` stores them."""
+    from wl_xpreproc.schema import events
+
+    result, _spec, key, _landed = kiosk_file
+    cut = (events.KioskCut & key).fetch1()
+
+    notes = [note for note in result.description["notes"] if note.startswith("this kiosk lab day")]
+    assert notes == [
+        f"this kiosk lab day was cut from its kiosk session's shared sync-box stream: {cut['kept']} event(s) kept; "
+        f"left out, {cut['other_trials']} trial(s) of another animal or another lab day, {cut['own_unlined']} "
+        f"trial(s) of this animal's own on this day with a start and no trial line, and {cut['unattributed']} "
+        "code(s) given to no animal"]
+
+
+def test_the_notes_name_a_shortfall_declared_final_and_what_no_day_holds():
+    """A record the kiosk's End declared left short names its files; decode
+    errors no day holds and words the box never recorded are named too."""
+    from wl_xpreproc.nwb.gather import kiosk_notes
+
+    notes = kiosk_notes({"kept": 9, "other_trials": 2, "own_unlined": 1, "unattributed": 3,
+                         "stray_decode_errors": 2, "unrecorded_words": 5,
+                         "behind": "trials.jsonl, controls.jsonl"})
+
+    assert notes[1:] == [
+        "2 decode error(s) of the kiosk session's stream fall in no trial, so no animal's day holds them",
+        "5 word(s) the kiosk logged were never recorded by the sync box (before its first word, after its "
+        "last, or while it was down), so they are in no day's stream",
+        "the kiosk's End declared this animal's record left short, final: trials.jsonl, controls.jsonl lack "
+        "rows it wrote"]
+    assert kiosk_notes({"kept": 9, "other_trials": 0, "own_unlined": 0, "unattributed": 0,
+                        "stray_decode_errors": 0, "unrecorded_words": 0, "behind": ""})[1:] == []
+
+
 def test_the_reader_names_the_kiosk_day(kiosk_file):
     """`nwb.read.read_identity` gives a kiosk file's two names (the Task 8
     review's Minor 2); a rig's file has neither (`test_identity_row` and the

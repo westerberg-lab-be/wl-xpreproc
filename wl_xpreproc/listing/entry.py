@@ -100,7 +100,7 @@ class SessionFacts:
     run_configs: dict[int, dict] = dataclasses.field(default_factory=dict)
     # Its core.SessionDemo row; None for a session that is not a demo (the demo marking).
     demo: dict | None = None
-    # A kiosk animal's lab day: {session_id, lab_day, others}; None for a rig session (kiosk intake, Task 9).
+    # A kiosk animal's lab day: {session_id, lab_day, others, counts, behind}; None for a rig session (kiosk intake).
     kiosk: dict | None = None
 
 
@@ -484,8 +484,8 @@ def gather_all(keys: list[dict]) -> dict[tuple[str, datetime.datetime], SessionF
 def _kiosk_days(ingest, keys: list[dict]) -> dict[tuple[str, datetime.datetime], dict]:
     """Each kiosk animal-day among `keys` by session: its kiosk session's id and lab day (from the row alone, never the landed folder, which Task 10 frees once
     archived), and `others`, the animals with an `ingest.KioskCopy` row from the same
-    `kiosk_dir`, this one excluded, sorted, each once (whatever their lab day). A session with no `KioskCopy`
-    row is a rig's, and has none."""
+    `kiosk_dir`, this one excluded, sorted, each once (whatever their lab day); and `counts` and `behind`, from its
+    `events.KioskCut` row. A session with no `KioskCopy` row is a rig's, and has none."""
     mine = (ingest.KioskCopy & keys).to_dicts()
     if not mine:
         return {}
@@ -493,13 +493,25 @@ def _kiosk_days(ingest, keys: list[dict]) -> dict[tuple[str, datetime.datetime],
     animals = collections.defaultdict(set)
     for row in (ingest.KioskCopy & [{"kiosk_dir": folder} for folder in folders]).proj("kiosk_dir").to_dicts():
         animals[row["kiosk_dir"]].add(row["subject"])
+    from wl_xpreproc.schema import events
+
+    cuts = {_session(row): row for row in (events.KioskCut & keys).to_dicts()}
     found = {}
     for row in mine:
         session = _session(row)
+        cut = cuts.get(session)
         found[session] = {
             "session_id": row["kiosk_session"], "lab_day": row["lab_day"].isoformat(),
-            "others": sorted(animals[row["kiosk_dir"]] - {row["subject"]})}
+            "others": sorted(animals[row["kiosk_dir"]] - {row["subject"]}),
+            # The design's "counted in the session's notes" (the final
+            # review's I3): null until the day's events are built.
+            "counts": None if cut is None else {name: int(cut[name]) for name in _KIOSK_COUNTS},
+            "behind": None if cut is None else sorted(name for name in cut["behind"].split(", ") if name)}
     return found
+
+
+#: `events.KioskCut`'s counts, as the listing's `kiosk.counts` names them.
+_KIOSK_COUNTS = ("kept", "other_trials", "own_unlined", "unattributed", "stray_decode_errors", "unrecorded_words")
 
 
 def gather_facts(session_key: dict) -> SessionFacts:

@@ -66,6 +66,7 @@ from wl_xpreproc.events.kiosk import (
     cut_for_day,
     day_ends,
     day_trial_numbers,
+    day_unlined_numbers,
     join_places,
     read_numbered,
     word_log,
@@ -94,6 +95,7 @@ class KioskCut(dj.Manual):
     ---
     kept         : int            # events kept: the day's trials (a decode error inside one with it), the runs and blocks open at them and their ends
     other_trials : int            # trials of another animal or another day dropped, each with its words
+    own_unlined  : int            # the animal's own trials of this day with a start row and no trial line (a kill cut them short), dropped with their words
     unattributed : int            # events dropped as no one's: starts not this animal's or open at none of its trials, ends no ended row gives it or of no run of this day's, a numberless trial's words, the kiosk's own codes; and its ends the sync box never recorded
     stray_decode_errors : int     # the kiosk session's decode errors in no trial (or a numberless one): kept by no animal-day, the same count on each of its days
     unrecorded_words : int        # the kiosk session's logged words the sync box never recorded (before its first word, after its last, in a downtime it records): given no place, the same count on each of its days
@@ -507,7 +509,8 @@ def _cut_to_kiosk_day(session_key: dict, session_dir: Path, clock) -> tuple[list
         frozenset(wire for (level, _own), wire in numbered.items() if level == "run"),
         frozenset(wire for (level, _own), wire in numbered.items() if level == "block"),
         ends=ends, places=joined.events,
-        animal_trials=animal_trial_numbers(session_dir, day.animal_folder))
+        animal_trials=animal_trial_numbers(session_dir, day.animal_folder),
+        unlined=day_unlined_numbers(session_dir, day.animal_folder, day.lab_day))
     over = sorted({_u32(item.words) for item in kept
                    if isinstance(item, PayloadEvent) and item.escape is Escape.TRIAL_NUMBER
                    and _u32(item.words) > TRIAL_ID_MAX})
@@ -517,6 +520,7 @@ def _cut_to_kiosk_day(session_key: dict, session_dir: Path, clock) -> tuple[list
             f"kiosk day: trial number {over[0]} is above {TRIAL_ID_MAX}{more}, the largest trial_id "
             "element-event can hold; the day is refused rather than the trial left out")
     row = {**session_key, "kept": counts.kept, "other_trials": counts.other_trials,
+           "own_unlined": counts.own_unlined,
            # The animal's ends the box never recorded are no one's: counted.
            "unattributed": counts.unattributed + len(ends & joined.unrecorded),
            "stray_decode_errors": counts.stray_decode_errors, "unrecorded_words": len(joined.unrecorded),

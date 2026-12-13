@@ -1058,7 +1058,18 @@ Authorization: Bearer <token>
     `session_id` is the kiosk session as wl-xcon named it, `lab_day` the lab day (`YYYY-MM-DD`, Brussels) this
     session holds, and `others` the other animals this host landed from the same kiosk session, on any of
     its days, by their stored ids, sorted, each once. On a kiosk day an accepted warning's `by` names its
-    `kind` only: `name` and `account` are null, because a staff member's name is never published;
+    `kind` only: `name` and `account` are null, because a staff member's name is never published.
+    `counts` and `behind` (added 2026-12-13, the kiosk intake's final review) are what the NWB file's
+    notes also say: `counts` is what cutting the kiosk's shared sync-box stream down to this animal's day
+    left out, `kept` (events kept), `other_trials` (trials of another animal or another lab day),
+    `own_unlined` (the animal's own trials of the day with a start and no trial line, which a kill cut
+    short), `unattributed` (codes given to no animal, the animal's ends the sync box never recorded
+    among them), and two counts of the kiosk session's, the same on each of its days:
+    `stray_decode_errors` (decode errors in no trial, which no day holds) and `unrecorded_words` (words
+    the kiosk logged that the sync box never recorded: before its first word, after its last, or while
+    it was down). `behind` names, sorted, the files of the animal's record the kiosk's End declared left
+    short for good, and is empty when the record is whole. Both are null until the day's events are
+    built;
   - `training_records`, how many of wl-xcon's training records the session has (design spec
     `2026-10-18-training-records-and-backup-clock-design.md` §3.4): its `parameter_changes`, and of
     its console controls its `pauses` (a person's) and `manual_rewards`, and `system_pauses`, the

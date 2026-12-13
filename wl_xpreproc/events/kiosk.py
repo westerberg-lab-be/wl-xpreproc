@@ -159,6 +159,30 @@ def animal_trial_numbers(session_dir: Path, animal: str) -> frozenset[int]:
     return frozenset(numbers)
 
 
+def day_unlined_numbers(session_dir: Path, animal: str, lab_day) -> frozenset[int]:
+    """The wire trial numbers of `animal`'s trial starts on `lab_day` that no
+    trial line of its, on any day, holds: its own trials of the day a kill
+    cut short (the final review's I3). Each file read by wl-xcon's rule
+    (`whole_lines`); a start's `lab_day` names its day (design section 2)."""
+    directory = Path(session_dir) / XCON_DIRNAME
+    log = session_log_rows(session_dir)
+
+    def rows(name: str) -> list[dict]:
+        out = []
+        for line in whole_lines(directory, name, log, animal):
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(row, dict) and _whole(row.get("trial_number")):
+                out.append(row)
+        return out
+
+    lined = {row["trial_number"] for row in rows(TRIALS)}
+    return frozenset(row["trial_number"] for row in rows(TRIAL_STARTS)
+                     if row.get("lab_day") == lab_day.isoformat() and row["trial_number"] not in lined)
+
+
 def day_trial_numbers(session_dir: Path, subject: str) -> frozenset[int] | None:
     """The wire's trial numbers on `subject`'s trial lines of the copy's lab
     day, its carried rows included (`rigtrials.read_rig_trials`), or `None`
@@ -665,6 +689,10 @@ class CutCounts:
     other_trials: int
     unattributed: int
     stray_decode_errors: int = 0
+    #: The animal's own trials of the day with a start row and no trial line
+    #: (one a kill cut short), each left out with its words: the animal's,
+    #: not another's or another day's (the final review's I3).
+    own_unlined: int = 0
 
 
 def _trial_number(words: tuple[int, ...]) -> int:
@@ -675,7 +703,8 @@ def _trial_number(words: tuple[int, ...]) -> int:
 def cut_for_day(decoded: list[DecodedEvent], trials: frozenset[int], wire_runs: frozenset[int],
                 wire_blocks: frozenset[int], ends: frozenset[Place] = frozenset(),
                 places: list[Place | None] | None = None,
-                animal_trials: frozenset[int] | None = None) -> tuple[list[DecodedEvent], CutCounts]:
+                animal_trials: frozenset[int] | None = None,
+                unlined: frozenset[int] = frozenset()) -> tuple[list[DecodedEvent], CutCounts]:
     """The shared sync-box stream cut down to one animal's lab day, before
     assembly (design spec section 6.5), in the stream's order:
 
@@ -688,7 +717,9 @@ def cut_for_day(decoded: list[DecodedEvent], trials: frozenset[int], wire_runs: 
       `nwb/event_rows._in_trial` rename the open trial instead: deliberate,
       since renaming would keep the first trial's words with the second's
       number, and those may be another animal's. Do not "fix" it to match. Another trial is dropped whole, counted in
-      `other_trials`; one whose number was lost is no one's.
+      `other_trials`, but for the animal's own trial of the day with a start
+      row and no trial line (`unlined`, `day_unlined_numbers`), counted in
+      `own_unlined`; one whose number was lost is no one's.
     - **a `RUN_START` or `BLOCK_START`** whose wire number is the animal's
       (`wire_runs`, `wire_blocks`: every one its `numbered` rows map,
       `read_numbered`) **and that is the run or block open as one of those
@@ -726,7 +757,7 @@ def cut_for_day(decoded: list[DecodedEvent], trials: frozenset[int], wire_runs: 
     if places is not None and len(places) != len(decoded):
         raise ValueError(f"{len(places)} places for {len(decoded)} decoded events")
     keep: set[int] = set()
-    other_trials = unattributed = stray = 0
+    other_trials = unattributed = stray = own_unlined = 0
     # The animal's most recent run and block start, and whether it is kept.
     latest: dict[Escape, int] = {}
     span: list[int] | None = None  # the open trial's words, by index
@@ -736,10 +767,12 @@ def cut_for_day(decoded: list[DecodedEvent], trials: frozenset[int], wire_runs: 
     own_day: bool | None = None
 
     def close() -> None:
-        nonlocal span, span_number, other_trials, unattributed, stray
+        nonlocal span, span_number, other_trials, unattributed, stray, own_unlined
         if span is not None:
             if span_number in trials:
                 keep.update(span)
+            elif span_number in unlined:
+                own_unlined += 1
             elif span_number is not None:
                 other_trials += 1
             else:
@@ -814,4 +847,4 @@ def cut_for_day(decoded: list[DecodedEvent], trials: frozenset[int], wire_runs: 
     unattributed += sum(1 for index in latest.values() if index not in keep)
     kept = [decoded[index] for index in sorted(keep)]
     return kept, CutCounts(kept=len(kept), other_trials=other_trials, unattributed=unattributed,
-                           stray_decode_errors=stray)
+                           stray_decode_errors=stray, own_unlined=own_unlined)

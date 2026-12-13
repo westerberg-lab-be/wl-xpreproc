@@ -1049,19 +1049,47 @@ class ListedDemo(BaseModel):
     stand_in_housings: bool | None
 
 
+class ListedKioskCounts(BaseModel):
+    """What cutting the kiosk's shared stream down to one animal's lab day
+    left out, as `events.KioskCut` stores it: `kept` events; `other_trials`,
+    trials of another animal or another lab day; `own_unlined`, the animal's
+    own trials of the day with a start and no trial line; `unattributed`,
+    codes given to no animal; and, the kiosk session's and the same on each
+    of its days, `stray_decode_errors`, decode errors in no trial, and
+    `unrecorded_words`, words the kiosk logged that the sync box never
+    recorded (before its first word, after its last, or while it was down)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    kept: int
+    other_trials: int
+    own_unlined: int
+    unattributed: int
+    stray_decode_errors: int
+    unrecorded_words: int
+
+
 class ListedKiosk(BaseModel):
     """A kiosk animal's lab day names the kiosk session it is a day of (design
     spec `2026-12-13-kiosk-intake-design.md`): `session_id` as wl-xcon named the
     kiosk session, `lab_day` (`YYYY-MM-DD`, Brussels) the day this session
     holds, and `others`, the other animals landed from the same kiosk session,
     sorted, each once, by the id this host stores them under. No staff
-    member's name is in it."""
+    member's name is in it.
+
+    `counts` and `behind` are the design's "counted in the session's notes"
+    (sections 5.7 and 6.5; the final review's I3): what the cut left out
+    (`ListedKioskCounts`), and the files of the animal's record the kiosk's
+    End declared left short, final, sorted, empty when it is whole. Both
+    null until the day's events are built."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     session_id: str
     lab_day: str
     others: list[str]
+    counts: ListedKioskCounts | None = None
+    behind: list[str] | None = None
 
 
 class SessionEntry(BaseModel):

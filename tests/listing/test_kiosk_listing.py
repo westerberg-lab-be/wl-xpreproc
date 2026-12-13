@@ -23,8 +23,31 @@ def test_a_kiosk_day_names_its_session_day_and_others():
 
     entry = build_entry(_facts(kiosk={"session_id": "2024-03-09_07", "lab_day": "2024-03-10",
                                       "others": ["monkA", "monkC"]}))
+    # No cut yet: its counts and shortfall are null, not left out.
     assert entry["kiosk"] == {"session_id": "2024-03-09_07", "lab_day": "2024-03-10",
-                              "others": ["monkA", "monkC"]}
+                              "others": ["monkA", "monkC"], "counts": None, "behind": None}
+
+
+#: A kiosk day's cut counts, as `events.KioskCut` stores them.
+COUNTS = {"kept": 16, "other_trials": 6, "own_unlined": 0, "unattributed": 15, "stray_decode_errors": 0,
+          "unrecorded_words": 0}
+
+
+def test_a_kiosk_day_lists_its_cut_counts_and_shortfall():
+    """The design's "counted in the session's notes" reaches the listing too
+    (the final review's I3, the controller's ruling): the cut's counts, and
+    the files a shortfall declared final names, which the listing's own
+    model accepts."""
+    from wl_xpreproc.contracts.protocol import SessionListing
+    from wl_xpreproc.listing.entry import build_entry
+
+    kiosk = {"session_id": "2024-03-09_07", "lab_day": "2024-03-10", "others": ["monkA"], "counts": COUNTS,
+             "behind": ["controls.jsonl", "trials.jsonl"]}
+    entry = build_entry(_facts(kiosk=kiosk))
+
+    assert entry["kiosk"] == kiosk
+    dumped = SessionListing.model_validate({"cursor": 1, "sessions": [entry]}).model_dump(mode="json")
+    assert dumped["sessions"][0]["kiosk"] == kiosk
 
 
 def test_a_rig_session_has_no_kiosk_key():
@@ -77,7 +100,7 @@ def test_a_landed_kiosk_day_lists_its_others_and_no_staff_name(daemon_module, pr
     from wl_xpreproc.contracts.animals import animal_id
     from wl_xpreproc.contracts.kiosk import read_kiosk_day
     from wl_xpreproc.listing.entry import session_entry
-    from wl_xpreproc.schema import ingest
+    from wl_xpreproc.schema import events, ingest
     from wl_xpreproc.synth.kiosk import STAFF
 
     first, second, drinker = (new_animal().subject for _ in range(3))
@@ -88,8 +111,10 @@ def test_a_landed_kiosk_day_lists_its_others_and_no_staff_name(daemon_module, pr
     for (animal, lab_day), key in keys.items():
         entry = session_entry(key)
         other = ({animal_id(first), animal_id(second)} - {animal}).pop()
+        cut = (events.KioskCut & key).fetch1()
         assert entry["kiosk"] == {"session_id": spec.session_id, "lab_day": lab_day.isoformat(),
-                                  "others": [other]}
+                                  "others": [other], "counts": {name: cut[name] for name in COUNTS},
+                                  "behind": []}
         assert STAFF["name"] not in json.dumps(entry)
         landed = (ingest.Ingestion & key).fetch1("session_dir")
         assert read_kiosk_day(landed).session_id == entry["kiosk"]["session_id"]

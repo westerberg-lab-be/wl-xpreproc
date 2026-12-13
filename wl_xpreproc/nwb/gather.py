@@ -1005,6 +1005,39 @@ def _shared_groups_sentence(montage_id: int, stored) -> str:
             " in shared-group files that name the montages they span.")
 
 
+def kiosk_notes(cut: dict) -> list[str]:
+    """A kiosk lab day's notes from its `events.KioskCut` row, one plain
+    sentence each: what cutting the kiosk's shared stream down to the day
+    left out, decode errors no day holds and words the box never recorded
+    where there are any, and a shortfall the kiosk's End declared final,
+    naming its files (design spec `2026-12-13-kiosk-intake-design.md`
+    sections 5.7 and 6.5, "counted in the session's notes"; the final
+    review's I3)."""
+    notes = [f"this kiosk lab day was cut from its kiosk session's shared sync-box stream: {cut['kept']} event(s) "
+             f"kept; left out, {cut['other_trials']} trial(s) of another animal or another lab day, "
+             f"{cut['own_unlined']} trial(s) of this animal's own on this day with a start and no trial line, and "
+             f"{cut['unattributed']} code(s) given to no animal"]
+    if cut["stray_decode_errors"]:
+        notes.append(f"{cut['stray_decode_errors']} decode error(s) of the kiosk session's stream fall in no trial, "
+                     "so no animal's day holds them")
+    if cut["unrecorded_words"]:
+        notes.append(f"{cut['unrecorded_words']} word(s) the kiosk logged were never recorded by the sync box "
+                     "(before its first word, after its last, or while it was down), so they are in no day's stream")
+    if cut["behind"]:
+        notes.append(f"the kiosk's End declared this animal's record left short, final: {cut['behind']} lack rows "
+                     "it wrote")
+    return notes
+
+
+def _kiosk_notes(session_key: dict) -> list[str]:
+    """`kiosk_notes` for a kiosk lab day; none for a rig's session, which has
+    no `events.KioskCut` row."""
+    from wl_xpreproc.schema import events
+
+    rows = (events.KioskCut & session_key).to_dicts()
+    return kiosk_notes(rows[0]) if rows else []
+
+
 def _kiosk_names(session_dir: Path) -> dict:
     """`kiosk_session` and `lab_day` (ISO) for a kiosk animal's lab day, from
     its `kiosk-day.json`; none for a rig's session."""
@@ -1143,7 +1176,8 @@ def gather(activation_key: dict) -> Gathered:
         condition_notes=condition_notes,
         probes=probes,
         probe_notes=probe_notes,
-        trial_notes=_trial_notes(session_key, run_rows) + _outside_runs_notes(key, session_key, activation["role"]),
+        trial_notes=(_trial_notes(session_key, run_rows) + _outside_runs_notes(key, session_key, activation["role"])
+                     + _kiosk_notes(session_key)),
         rig_record=rig_record,
         rig_tables=rig_tables,
         span_notes=[*_span_notes(session_key, provenance[0]), *_copy_notes(session_key),
