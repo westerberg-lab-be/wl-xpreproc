@@ -212,6 +212,17 @@ def day_root(root: Path, animal_folder: str, lab_day: datetime.date) -> Path:
     return Path(root) / KIOSK_ANIMALS_DIRNAME / animal_folder / lab_day.isoformat()
 
 
+class CopyMismatch(ValueError):
+    """A copy whose files do not hash as their markers list, as copied: the
+    bytes changed between the kiosk folder and the copy. Carries each
+    `Mismatch`, so the scan quarantines it as `checksum_mismatch`, naming the
+    files, as it does a rig session's."""
+
+    def __init__(self, message: str, mismatches: list[Mismatch]):
+        super().__init__(message)
+        self.mismatches = mismatches
+
+
 def build_day_copy(kiosk_dir: Path, animal_dir: Path, manifest: SessionManifest,
                    lab_day: datetime.date, root: Path) -> Path:
     """One animal's lab day as a self-contained session folder under `root`:
@@ -223,9 +234,21 @@ def build_day_copy(kiosk_dir: Path, animal_dir: Path, manifest: SessionManifest,
     Written beside its destination as `<dest>.part-<uuid4 hex>`, every copied
     file hashed against the marker that lists it (`verify._check_files`, the
     rig session's check), then moved into place with `os.rename`: a failed
-    check removes the part folder and raises `ValueError` naming the file, so
-    no half copy is ever a session. A destination already there is returned
-    unchanged."""
+    check removes the part folder and raises `CopyMismatch` (a `ValueError`)
+    naming the files, so no half copy is ever a session. A destination
+    already there is returned unchanged.
+
+    **The copy is always hashed, whatever the scan's `verify`.** Its check is
+    the only thing that keeps a shared file changed between the kiosk folder
+    and the copy out of the copy, and the copy is what lands; the in-place
+    check `--no-verify` skips only guards what is about to be copied.
+
+    **Two scans building the same day at once** each write a part folder of
+    their own; the one that renames second finds the destination there, not
+    empty, and its rename fails. That destination is the other scan's copy,
+    checked as this one was before its own rename, so this call's part folder
+    is removed and the destination returned, never a failure. A rename that
+    fails with no destination there still raises."""
     kiosk_dir, animal_dir = Path(kiosk_dir), Path(animal_dir)
     dest = day_root(root, manifest.animal_folder, lab_day) / manifest.session_id
     if dest.exists():
@@ -253,9 +276,14 @@ def build_day_copy(kiosk_dir: Path, animal_dir: Path, manifest: SessionManifest,
                 _check_files(system, part / system, marker, mismatches)
         if mismatches:
             first = mismatches[0]
-            raise ValueError(f"copy of {dest} failed its check: {first.system}/{first.path}: {first.problem}"
-                             f" ({len(mismatches)} in all)")
-        os.rename(part, dest)
+            raise CopyMismatch(f"copy of {dest} failed its check: {first.system}/{first.path}: {first.problem}"
+                               f" ({len(mismatches)} in all)", mismatches)
+        try:
+            os.rename(part, dest)
+        except OSError:
+            if not dest.is_dir():
+                raise
+            shutil.rmtree(part, ignore_errors=True)
     except BaseException:
         shutil.rmtree(part, ignore_errors=True)
         raise

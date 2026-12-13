@@ -45,7 +45,15 @@ from wl_xpreproc.contracts.manifest import SCHEMA_VERSION, SessionManifest
 from wl_xpreproc.contracts.paths import MANIFEST_FILENAME, SessionLayout
 from wl_xpreproc.ingest import landing
 from wl_xpreproc.ingest.discover import discover_topology
-from wl_xpreproc.ingest.kiosk import animal_dirs, build_day_copy, check_animal, day_root, kiosk_folders, lab_days
+from wl_xpreproc.ingest.kiosk import (
+    CopyMismatch,
+    animal_dirs,
+    build_day_copy,
+    check_animal,
+    day_root,
+    kiosk_folders,
+    lab_days,
+)
 from wl_xpreproc.ingest.params import register_session_params
 from wl_xpreproc.ingest.sentinel import is_stalled, session_complete
 from wl_xpreproc.ingest.verify import verify_session
@@ -650,10 +658,15 @@ def _scan_kiosk_animal(
     every day has landed is never held against days already landed, as
     `_evaluate_session` never re-judges a landed rig session.
 
-    Under one broad guard, for `_scan_one`'s own reason: an animal's fault
-    anywhere here, a failed copy check included, is an `unexpected_failure`
-    against the animal's folder and costs that animal alone. Days already
-    landed keep their entries.
+    A copy is always hashed as it is made, `verify` or not
+    (`build_day_copy`): a byte changed on the way refuses it as
+    `checksum_mismatch` against the animal's folder, naming the files, as a
+    rig session's changed byte is named.
+
+    Under one broad guard, for `_scan_one`'s own reason: any other fault of
+    an animal's here is an `unexpected_failure` against the animal's folder,
+    and either way it costs that animal alone. Days already landed keep their
+    entries.
     """
     try:
         status, manifest = check_animal(kiosk_dir, animal_dir, verify=False)
@@ -684,6 +697,21 @@ def _scan_kiosk_animal(
                     (copy_dir / MANIFEST_FILENAME).read_bytes().decode("utf-8"))
                 landing.record_kiosk_copy(
                     str(copy_dir), day_manifest, str(kiosk_dir), lab_day, prefix=prefix, now=now)
+    except CopyMismatch as exc:
+        try:
+            landing.quarantine(
+                str(animal_dir),
+                reason="checksum_mismatch",
+                detail={"mismatches": [mismatch._asdict() for mismatch in exc.mismatches][:200],
+                        "error": str(exc)[:2000]},
+                prefix=prefix,
+                subject=manifest.subject,
+                session_dt=manifest.started_at,
+                now=now,
+            )
+        except Exception:
+            pass
+        outcomes[str(animal_dir)] = Outcome.QUARANTINED
     except Exception as exc:
         _quarantine_unexpected(animal_dir, exc, prefix, now)
         outcomes[str(animal_dir)] = Outcome.QUARANTINED

@@ -4,7 +4,10 @@
 from __future__ import annotations
 
 import datetime
+import errno
 import os
+import shutil
+from pathlib import Path
 
 import pytest
 
@@ -91,3 +94,65 @@ def test_an_existing_copy_is_not_rewritten(tmp_path):
     again = build_day_copy(kiosk, animal, manifest, DAY1, tmp_path)
     assert again == copy
     assert (copy / MANIFEST_FILENAME).stat().st_mtime == 1_000_000
+
+
+def _another_scan_moves_in_first(monkeypatch):
+    """`os.rename` as it goes when another scan, building the same day at
+    once, moved its own whole copy into place first: the destination is
+    there, not empty, by the time this call's part folder is renamed."""
+    real = os.rename
+
+    def racing(src, dst):
+        shutil.copytree(src, dst)
+        (Path(dst) / "from-the-other-scan").write_text("")
+        real(src, dst)
+
+    monkeypatch.setattr(os, "rename", racing)
+
+
+def test_a_copy_another_scan_moved_in_first_is_returned(tmp_path, monkeypatch):
+    kiosk, animal, manifest = _setup(tmp_path)
+    _another_scan_moves_in_first(monkeypatch)
+    copy = build_day_copy(kiosk, animal, manifest, DAY1, tmp_path)
+    assert copy == day_root(tmp_path, manifest.animal_folder, DAY1) / manifest.session_id
+    assert (copy / "from-the-other-scan").is_file()
+    assert [p.name for p in copy.parent.iterdir()] == [manifest.session_id]
+
+
+def test_any_other_failed_rename_still_raises(tmp_path, monkeypatch):
+    kiosk, animal, manifest = _setup(tmp_path)
+
+    def refused(src, dst):
+        raise PermissionError(errno.EACCES, "refused", str(dst))
+
+    monkeypatch.setattr(os, "rename", refused)
+    with pytest.raises(PermissionError):
+        build_day_copy(kiosk, animal, manifest, DAY1, tmp_path)
+    assert list(day_root(tmp_path, manifest.animal_folder, DAY1).iterdir()) == []
+
+
+def test_a_bad_byte_in_the_copy_names_its_mismatches(tmp_path, monkeypatch):
+    from wl_xpreproc.ingest.kiosk import CopyMismatch
+
+    kiosk, animal, manifest = _setup(tmp_path)
+    _corrupt_the_copied_trials(monkeypatch, "monkA")
+    with pytest.raises(CopyMismatch) as raised:
+        build_day_copy(kiosk, animal, manifest, DAY1, tmp_path)
+    assert [(m.system, m.path, m.problem) for m in raised.value.mismatches] == [("xcon", "trials.jsonl", "blake3")]
+    assert isinstance(raised.value, ValueError)
+
+
+def _corrupt_the_copied_trials(monkeypatch, animal_name):
+    """`shutil.copytree` as it goes when a byte changes on the way: the
+    animal's `xcon/trials.jsonl` lands in the copy one byte different from
+    the file its marker lists, which itself is untouched."""
+    real = shutil.copytree
+
+    def copytree(src, dst, *args, **kwargs):
+        made = real(src, dst, *args, **kwargs)
+        if Path(src).name == "xcon" and Path(src).parent.name == animal_name:
+            trials = Path(dst) / "trials.jsonl"
+            trials.write_bytes(trials.read_bytes().replace(b"correct", b"CORRECT", 1))
+        return made
+
+    monkeypatch.setattr(shutil, "copytree", copytree)

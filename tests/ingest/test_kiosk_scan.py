@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import datetime
 import os
+import shutil
+from pathlib import Path
 
 import pytest
 
@@ -252,3 +254,58 @@ def test_a_landed_animal_is_not_hashed_again(kiosk_root, monkeypatch):
     assert outcomes == {copy: Outcome.ALREADY for copy in _copies(root)}
     assert hashed == []
     assert len(ingest.Quarantine & {"session_dir": str(kiosk / "monkA")}) == 0
+
+
+def test_overlapping_scans_quarantine_nothing(kiosk_root, monkeypatch):
+    """Another scan, building the same day at once, moves its copy into place
+    first: this scan lands that copy, and quarantines nothing."""
+    root, kiosk, prefix = kiosk_root
+    real = os.rename
+    raced = []
+
+    def racing(src, dst):
+        if ".part-" in str(src) and not raced:
+            raced.append(dst)
+            shutil.copytree(src, dst)
+        real(src, dst)
+
+    monkeypatch.setattr(os, "rename", racing)
+
+    outcomes = scan_once(root, prefix=prefix).outcomes
+
+    assert raced
+    assert outcomes == {copy: Outcome.INGESTED for copy in _copies(root)}
+    assert len(ingest.Quarantine & [{"session_dir": str(kiosk / animal)} for animal in KIOSK_SPEC.animals]) == 0
+    assert list(root.glob(f"{KIOSK_ANIMALS_DIRNAME}/*/*/*.part-*")) == []
+
+
+@pytest.mark.parametrize("verify", [True, False])
+def test_a_bad_byte_in_a_copy_is_a_checksum_mismatch(kiosk_root, monkeypatch, verify):
+    """A byte that changes between the kiosk folder and its copy refuses the
+    copy as `checksum_mismatch`, naming the file, with `--no-verify` too: the
+    copy's check is what keeps a changed shared file out of every animal's
+    session, so it is never skipped."""
+    root, kiosk, prefix = kiosk_root
+    real = shutil.copytree
+
+    def copytree(src, dst, *args, **kwargs):
+        made = real(src, dst, *args, **kwargs)
+        if Path(src).name == "xcon" and Path(src).parent.name == "monkA":
+            trials = Path(dst) / "trials.jsonl"
+            trials.write_bytes(trials.read_bytes().replace(b"correct", b"CORRECT", 1))
+        return made
+
+    monkeypatch.setattr(shutil, "copytree", copytree)
+
+    outcomes = scan_once(root, prefix=prefix, verify=verify).outcomes
+
+    animal = kiosk / "monkA"
+    assert outcomes[str(animal)] is Outcome.QUARANTINED
+    row = (ingest.Quarantine & {"session_dir": str(animal)}).fetch1()
+    assert row["reason"] == "checksum_mismatch"
+    assert [(m["system"], m["path"], m["problem"]) for m in row["detail"]["mismatches"]] == [
+        ("xcon", "trials.jsonl", "blake3")]
+    # Its day roots may be made; no copy and no part folder is left in one.
+    assert list(root.glob(f"{KIOSK_ANIMALS_DIRNAME}/monkA/*/*")) == []
+    for day in (DAY1, DAY2):
+        assert outcomes[str(_copy(root, "monkB", day))] is Outcome.INGESTED
