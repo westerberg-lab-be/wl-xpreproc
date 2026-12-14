@@ -391,8 +391,9 @@ status:
   # Was `7dc04bd` until the scaling timer's merge `c8c88b8` on 2026-12-11.
   # Was `c8c88b8` until the one-pass eye read's and public-visibility merge `b78f3f2` on 2026-12-12.
   # Was `b78f3f2` until the xcon-asks and manifest-demo merge `cc7eb6e` on 2026-12-13.
+  # Was `cc7eb6e` until the kiosk intake's merge `0ea3c62` on 2026-12-14.
   # Quoted: an all-digit SHA is otherwise read by YAML as an integer.
-  describes: "cc7eb6e"
+  describes: "0ea3c62"
 
 learnings:
   - at: docs/learnings.md
