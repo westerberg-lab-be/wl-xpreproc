@@ -166,3 +166,15 @@ layout. Guard test 4 (`tests/schema/test_nwb_frozen_rebuild.py`) compares the ta
   fixes, 2026-12-13).
 - **Rule:** before re-freezing for a notes change, check whether the change reaches the `.nwb` at all. A notes-only
   change reaches the description alone.
+
+## A digest pinned over every field breaks when another branch adds one
+
+The kiosk's `test_a_rig_session_reads_exactly_as_before` pins a sha256 of everything the rig readers return, leaving
+out by name only the fields the kiosk adds. Eye maps, built on its own branch at the same time, added two fields to a
+trial line (`mapping_version`, `interlude`), both None on a rig. Merging main into eye maps raised no conflict in that
+test and the review of the merge did not open it; the full suite failed it on both interpreters.
+
+- **Cost:** a 2.5 h full suite on the eye maps branch brought onto main as layout 3 (2026-12-16).
+- **Rule:** when two branches each add fields to a shared record, search the other branch's tests for digests or
+  field lists pinned over that record before merging, and leave the new fields out by name, asserting their empty
+  value on the old input.

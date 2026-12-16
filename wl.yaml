@@ -420,7 +420,9 @@ learnings:
       join before its cut sees the decode error, so a test sends it
       malformed into both the card and the log; and the NWB file's notes
       living in its published description, not the .nwb, so a notes change
-      moves no frozen file.
+      moves no frozen file; and a digest pinned over every field of a
+      record that a concurrent branch added fields to, failing at merge
+      with no conflict to show it.
 
 tools:
   - name: kiosk-lane-whole-lines
