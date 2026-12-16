@@ -1793,8 +1793,10 @@ def _auto_reclaim_lines(at: datetime.datetime, *, prefix: str = DEFAULT_PREFIX) 
     since = landing.to_naive_utc(at - datetime.timedelta(hours=24))
     freed = (archive.ScratchReclamation & {"freed_by": "daemon"}
              & f"reclaimed_at > '{since:%Y-%m-%d %H:%M:%S}'").to_dicts(order_by="reclaimed_at")
+    kiosk_freed = (archive.KioskReclamation & {"freed_by": "daemon"}
+                   & f"freed_at > '{since:%Y-%m-%d %H:%M:%S}'").to_dicts(order_by="freed_at")
     now = landing.to_naive_utc(at)
-    return report_lines(freed, waiting(now, prefix=prefix), due(now, prefix=prefix))
+    return report_lines(freed, waiting(now, prefix=prefix), due(now, prefix=prefix), kiosk_freed)
 
 
 def _kiosk_folder_lines(root: Path, *, prefix: str = DEFAULT_PREFIX) -> list[str]:

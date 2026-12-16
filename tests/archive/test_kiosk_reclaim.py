@@ -711,3 +711,32 @@ def test_a_leftovers_archive_that_keeps_failing_verification_is_named_with_why(k
             "verification failed: 1 of 2 file(s) did not match what their marker names: monkC/xcon/doses.jsonl")
     assert len(archive.KioskLeftoverArtifact & {"kiosk_dir": str(kiosk_dir)}) == 0
 
+
+def test_a_kiosk_folder_the_daemon_freed_has_its_own_line_in_the_daily_report(kiosk, prefix, monkeypatch):
+    """A kiosk folder freed by `--auto-reclaim` is not counted with the
+    sessions the pass freed, and the daily report gives it a line of its own
+    under its own heading, not under the sessions' (the deferred minor A4)."""
+    import datetime
+
+    from wl_xpreproc import daemon
+    from wl_xpreproc.archive import auto_reclaim
+    from wl_xpreproc.cli.report import _auto_reclaim_lines
+
+    root, kiosk_dir, nas_root = kiosk()
+    _all_ready(root, nas_root, prefix)
+    monkeypatch.setattr(auto_reclaim, "eligible", lambda now, prefix, limit: [])
+
+    sessions, errors = daemon._auto_reclaim_stage(nas_root, enabled=True, prefix=prefix)
+
+    assert (sessions, errors) == (0, [])
+    assert not kiosk_dir.exists()
+    row = (archive.KioskReclamation & {"kiosk_dir": str(kiosk_dir)}).fetch1()
+    lines = _auto_reclaim_lines(datetime.datetime.now(datetime.UTC), prefix=prefix)
+    heading = [n for n, line in enumerate(lines) if line.startswith("## Kiosk folders freed automatically (24 h)")]
+    assert len(heading) == 1
+    mine = [n for n, line in enumerate(lines) if str(kiosk_dir) in line]
+    assert [lines[n] for n in mine] == [
+        f"- `{kiosk_dir}` — {row['bytes_freed'] / 1024**3:.1f} GiB, at {row['freed_at']:%Y-%m-%d %H:%M}"]
+    following = [n for n, line in enumerate(lines) if line.startswith("## ") and n > heading[0]]
+    assert heading[0] < mine[0] < (following[0] if following else len(lines))
+
