@@ -1,4 +1,4 @@
-"""A rerun session's published file, layout 2 (design spec
+"""A rerun session's published file, layout 3 (design spec
 `2026-12-13-eye-maps-per-rerun-design.md`, "What happens" 7 and 8)."""
 
 from __future__ import annotations
@@ -27,11 +27,11 @@ def built(dj_conn, prefix, tmp_path_factory):
     return build(activation, tmp_path_factory.mktemp("eye-maps-nwb"))
 
 
-def test_the_file_is_layout_2s(built):
+def test_the_file_is_layout_3s(built):
     from wl_xpreproc.nwb.read_layouts.declared import findings, load
 
     assert built.status == "written", (built.reason, built.findings)
-    assert findings(built.path, load(2)) == []
+    assert findings(built.path, load(3)) == []
 
 
 def test_the_gaze_is_under_each_stretchs_own_map(built):
@@ -60,7 +60,7 @@ def test_the_reader_gives_each_trials_version_and_rerun_mark(built):
     from wl_xpreproc.nwb.read import read_session
 
     session = read_session(built.path)
-    assert session.layout == 2
+    assert session.layout == 3
     assert session.trials["mapping_version"].tolist() == [1] * 18 + [2] * 3
     assert session.trials["interlude"].tolist() == [""] * 9 + ["eye_calibration"] * 9 + [""] * 3
     # The dots are no trial of the task's: in no condition's count.
@@ -73,3 +73,19 @@ def test_the_description_says_so_and_no_one_is_named(built):
     assert not [note for note in built.description["notes"] if "presentation" in note]
     assert b"Typed Name" not in built.path.read_bytes()
     assert "Typed Name" not in json.dumps(built.description, default=str)
+
+
+def test_a_rig_sessions_file_has_none_of_a_kiosks_columns(built):
+    """Layout 3 holds layout 2's kiosk additions; a rig's session with two
+    eye maps has none of the kiosk's trial columns, and names no kiosk
+    session or lab day ('' in its identity row, None as read)."""
+    from wl_xpreproc.nwb.read import read_identity, read_session
+
+    session = read_session(built.path)
+    assert not {"trial_in_animal", "identity_source", "lab_day"} & set(session.trials)
+    identity = read_identity(built.path)
+    assert (identity.kiosk_session, identity.lab_day) == (None, None)
+    with h5py.File(built.path, "r") as handle:
+        row = handle["/processing/wl_xpreproc/file_identity"]
+        named = [row[column][0] for column in ("kiosk_session", "lab_day")]
+    assert [value.decode() if isinstance(value, bytes) else value for value in named] == ["", ""]

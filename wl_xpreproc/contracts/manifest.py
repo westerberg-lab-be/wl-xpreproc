@@ -50,6 +50,16 @@ class SessionManifest(BaseModel):
     acquisition_build_id: str | None = None
     stimulus_calibration_id: str | None = None
     notes: str | None = None
+    # A group-cage kiosk's animal: the folder of this animal's files inside the
+    # kiosk session. Absent for every other session.
+    animal_folder: str | None = None
+
+    @field_validator("animal_folder")
+    @classmethod
+    def _animal_folder_is_one_name(cls, value: str | None) -> str | None:
+        if value is not None and (value in ("", ".", "..") or "/" in value):
+            raise ValueError(f"animal_folder must be a single folder name, got {value!r}")
+        return value
 
     @field_validator("session_id")
     @classmethod

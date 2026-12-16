@@ -312,3 +312,21 @@ def test_a_rerun_of_the_dots_is_no_part_of_its_blocks_conditions():
     assert "dot_x" not in {**condition["settings"], **condition["varying"]}
     names, settings = trial_columns(trials, matched, {})
     assert names == ["contrast-50"] * 3 and set(settings) == {"contrast"}
+
+
+def test_a_trial_ended_animal_changed_is_in_no_condition():
+    """On a kiosk another animal was confirmed at the screen mid-trial: no
+    trial of either animal's (design spec `2026-12-13-kiosk-intake-design.md`
+    section 6.6). Its code is an abort, so only the rig's outcome tells it
+    from one, and a `left` trial, the animal's own, still counts."""
+    import dataclasses
+
+    from wl_xpreproc.nwb.conditions import block_conditions
+
+    trials = [_trial(1, 0.0), _trial(2, 1.0, outcome="abort"), _trial(3, 2.0, outcome="abort")]
+    matched = {1: _rig(1, "touch", size=2.0),
+               2: dataclasses.replace(_rig(2, "touch", size=9.0), outcome="animal_changed"),
+               3: dataclasses.replace(_rig(3, "touch", size=2.0), outcome="left")}
+    assert block_conditions(trials, matched, {}) == [
+        {"name": "touch", "code": None, "settings": {"size": 2.0}, "varying": {},
+         "trials": {"total": 2, "by_outcome": {"abort": 1, "correct": 1}}}]

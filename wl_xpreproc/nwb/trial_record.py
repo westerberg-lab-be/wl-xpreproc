@@ -28,7 +28,10 @@ _NONE = "-1 where the trial has no line in the rig's record or its line says non
 COLUMNS: dict[str, str] = {
     "rig_outcome": ("How the trial ended in the rig's own word, as its record says (correct, correct_reject, "
                     "false_alarm and the others): outcome is the one its codes strobed, so a held catch is correct "
-                    "there and correct_reject here ('' where the trial has no line)."),
+                    "there and correct_reject here. A kiosk adds two, both strobed as an abort: left, the animal "
+                    "walked away mid-trial (its own trial), and animal_changed, another animal was confirmed at the "
+                    "screen mid-trial (no trial of either animal's, so in no condition's count) ('' where the trial "
+                    "has no line)."),
     "trial_kind": ("The kind of trial it was, as the rig's record says: normal or a special kind's name, as its "
                    "task names them (the pop-out's are target_absent, odd_place_empty, distractor_alone and "
                    "odd_one_alone; '' for a task that declares no special trials, or if not recorded)."),
@@ -67,6 +70,18 @@ COLUMNS: dict[str, str] = {
                        "Each realization's macaque_row is its calibration's macaque luminance row, and a set's design "
                        "is how it was generated (null for one written by hand). As JSON text ('' where its run had realized every luminance it drew, as its "
                        "run's color_sets or an earlier trial's color_realized give them, or if not recorded)."),
+    # A kiosk lane's line only (`rigtrials.KIOSK_FIELDS`): a rig's carries
+    # none, so a rig's file has none of the three (design spec
+    # `2026-12-13-kiosk-intake-design.md` section 6.9). Its `asserted_by`, a
+    # staff member's name, is never published: `identity_source` says only
+    # that staff asserted the animal.
+    "trial_in_animal": ("On a kiosk, the animal's own count of its trials, from 1, as its lane's line says; -1 for "
+                        "a trial ended animal_changed, which is no trial of the animal's, or where the trial has no "
+                        "line."),
+    "identity_source": ("On a kiosk, who confirmed the animal at the screen: camera or staff_asserted (a staff "
+                        "member, never named here) ('' where the trial has no line or its line does not say)."),
+    "lab_day": ("On a kiosk, the lab day its trial started on, the date in Brussels, ISO 8601 ('' where the trial "
+                "has no line)."),
     "mapping_version": ("The rig's version of the eye's map in force when the trial started, as its line says: a key "
                         "into rig_record/eye_map_log's version, not eye_calibration's map_number. 0 is the rig saying"
                         " it had no map; -1 where the trial has no line or the session had no gaze."),
@@ -112,7 +127,8 @@ def _value(name: str, rig: RigTrial | None, place: dict, unplaced: list[int]):
     if name == "fluid_ml":
         return math.nan if rig is None or rig.fluid_ml is None else rig.fluid_ml
     if rig is None:
-        return -1 if name in ("shown", "repeat_of", "at_once", "drummed", "stepped", "mapping_version") else ""
+        return -1 if name in ("shown", "repeat_of", "at_once", "drummed", "stepped", "trial_in_animal",
+                              "mapping_version") else ""
     if name == "rig_outcome":
         return rig.outcome
     if name == "repeat_of":
@@ -125,6 +141,12 @@ def _value(name: str, rig: RigTrial | None, place: dict, unplaced: list[int]):
         return found
     if name in ("shown", "at_once", "drummed", "stepped"):
         return _flag(getattr(rig, name))
+    if name == "trial_in_animal":
+        # wl-xcon writes null for one ended animal_changed; -1 here whatever
+        # the line says, as the column's description promises.
+        return -1 if rig.outcome == "animal_changed" else _whole(rig.trial_in_animal)
+    if name == "lab_day":
+        return "" if rig.lab_day is None else rig.lab_day.isoformat()
     if name == "mapping_version":
         return _whole(rig.mapping_version)
     if name in ("aids", "overridden", "live", "eased"):

@@ -34,7 +34,16 @@ strobed nothing through the rig's clock fit, as a control's does; the rest is
 read from the stored line when the file is built (`change_fields`), so no
 column is added. `acts` counts a person's acts on a setting, since 2026-11-28
 a form too. A withdrawn row changes nothing: a person took back a change before
-it applied. Its `staged_by`, who had sent it, is read by kind only (`staged_by_kind`); the name and account never leave the stored line."""
+it applied. Its `staged_by`, who had sent it, is read by kind only (`staged_by_kind`); the name and account never leave the stored line.
+
+**A kiosk day's are its own day's, and name no one** (the kiosk intake's
+Task 8 fix round 1). The day copy carries the animal's whole record, so a
+row is kept only where its wall-clock `at` falls in the lab day
+(`events.kiosk.day_window`); one with no `at` is on no day, and is reported
+and left out. Who acted is kept by kind only, in every column and in the
+stored line itself, which is written again with each actor as its kind
+(`_no_names`): a staff member's name is never stored for a kiosk (the
+intake's global constraint). A rig's records are read as before."""
 
 from __future__ import annotations
 
@@ -188,13 +197,40 @@ def _rows(path: Path, problems: list[str], field: str, what: str) -> list[tuple[
     return rows
 
 
+def kiosk_day_rows(rows: list[tuple[int, str, dict]], window: tuple[float, float] | None, name: str,
+                   problems: list[str], values: frozenset[str] = frozenset()) -> list[tuple[int, str, dict]]:
+    """`rows` as a kiosk day keeps them: those whose `at` falls in `window`,
+    each with every actor in it as its kind only, its line written again so;
+    all of `rows`, as read, where `window` is None (a rig's session). The
+    keys in `values` hold a setting's value, never an actor, and are kept
+    whole: a value that is a mapping with a `name` is the setting's."""
+    if window is None:
+        return rows
+    kept = []
+    for line, _text, row in rows:
+        at = _number(row.get("at"))
+        if at is None:
+            problems.append(f"{name} line {line}: names no instant, so on a kiosk it is on no lab day and is left out")
+            continue
+        if window[0] <= at < window[1]:
+            cleaned = {key: value if key in values else _no_names(value) for key, value in row.items()}
+            kept.append((line, json.dumps(cleaned), cleaned))
+    return kept
+
+
 def read_rig_records(session_dir: Path) -> RigRecords:
     """The session's training records from `<session>/xcon/`; none where a
-    file is absent."""
+    file is absent. On a kiosk day, the day's own, naming no one
+    (`kiosk_day_rows`)."""
+    from wl_xpreproc.events.kiosk import day_window
+
     xcon = Path(session_dir) / XCON_DIRNAME
+    window = day_window(session_dir)
     problems: list[str] = []
     changes = []
-    for line, text, row in _rows(xcon / CHANGES_NAME, problems, "name", "not a change naming its setting"):
+    for line, text, row in kiosk_day_rows(_rows(xcon / CHANGES_NAME, problems, "name",
+                                                "not a change naming its setting"), window, CHANGES_NAME, problems,
+                                          frozenset({"was", "now"})):
         code, coded = _code(row)
         changes.append(ParameterChange(
             line=line, sequence=_count(row.get("sequence")), name=row["name"],
@@ -202,7 +238,8 @@ def read_rig_records(session_dir: Path) -> RigRecords:
             run_index=_integer(row.get("run")), event_code=code, coded=coded, **_actor(row), row=text,
             at=_number(row.get("at"))))
     controls = []
-    for line, text, row in _rows(xcon / CONTROLS_NAME, problems, "kind", "not a control naming its kind"):
+    for line, text, row in kiosk_day_rows(_rows(xcon / CONTROLS_NAME, problems, "kind",
+                                                "not a control naming its kind"), window, CONTROLS_NAME, problems):
         code, coded = _code(row)
         controls.append(Control(
             line=line, kind=row["kind"], at=_number(row.get("at")), at_local=_text(row.get("at_local")),

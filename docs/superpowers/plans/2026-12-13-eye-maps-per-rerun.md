@@ -133,6 +133,9 @@ mask, detection and NWB, in place of `_repaired_gaze`'s single map.
 
 ### Task 5: The published file, layout 2
 
+*(Built as layout 2; renumbered layout 3 on 2026-12-16, after the kiosk intake took layout 2 on main. The files
+below are now `read_layouts/v3.py`, `layout-3.json` and `v3/`.)*
+
 **Files:** modify `wl_xpreproc/nwb/{layout,eye,gather,trial_record,rig_record,write,describe,read}.py`; create
 `wl_xpreproc/nwb/read_layouts/v2.py`, `docs/fixtures/nwb/layout-2.json`, `docs/fixtures/nwb/v2/`; tests
 `tests/nwb/test_read.py`, `tests/nwb/test_writers.py`, `tests/schema/test_nwb_eye_maps.py` (create), the layout and

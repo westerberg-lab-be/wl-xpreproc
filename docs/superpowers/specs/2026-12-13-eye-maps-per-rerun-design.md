@@ -119,9 +119,11 @@ stretch beside the sync box's covered span, which already limits them to a slice
 
 ## Amendment 1 (2026-12-13, while planning)
 
-1. **The published file becomes layout 2.** The reader's own rule (`2026-12-08-nwb-reader-design.md` section 4)
+1. **The published file becomes layout 3.** The reader's own rule (`2026-12-08-nwb-reader-design.md` section 4)
    is that any change to what the builder writes is a new number, with its own reading branch and a small frozen
-   set. Layout 1 files read as before.
+   set. Layout 1 and layout 2 files read as before. *(Planned and built as layout 2. The kiosk intake took layout 2
+   on main first, and by the rule agreed for the two branches the second to merge renumbers: on 2026-12-16 this
+   became layout 3, layout 2 with this design's additions.)*
 2. **wl-xcon's answers, the same day.**
    - `mapping_version` is the version in force when the trial started. It is null in a session with no gaze.
    - Version 0 always means no map. A resumed session whose last map can't be read back says 0 until the next

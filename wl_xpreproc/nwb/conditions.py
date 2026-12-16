@@ -17,7 +17,13 @@ them, `drawn` (each drawn setting's sources and a summary of its values) and
 its field, so a record from before wl-xcon's engine build C3 summarises as
 before. **A direction is an arc**: a setting the run's start row names in
 `directions` is summarised by the smallest counter-clockwise arc holding its
-values, never by its least and greatest."""
+values, never by its least and greatest.
+
+**A trial ended `animal_changed` is in no condition** (design spec
+`2026-12-13-kiosk-intake-design.md` section 6.6): on a kiosk, another animal
+was confirmed at the screen mid-trial, so it is no trial of either animal's.
+Its code is `TRIAL_ABORT`, so only the rig's outcome tells it apart from an
+abort, and a condition's counts and settings leave it out by that."""
 
 from __future__ import annotations
 
@@ -30,6 +36,8 @@ from wl_xpreproc.events.rigtrials import RigRecord, RigTrial
 # A varying setting that is not a number is summarised by its distinct values,
 # at most this many.
 MAX_DISTINCT = 20
+#: The rig outcome of a kiosk trial that is no trial of the animal's.
+ANIMAL_CHANGED = "animal_changed"
 
 
 def _is_number(value) -> bool:
@@ -146,11 +154,12 @@ def block_conditions(trials: list[dict], matched: dict[int, RigTrial], codes: di
     the lines carry them, its drawn and person-held values and its eased
     trials. Without it, by the stream's `CONDITION` number, settings unknown.
     `directions` names the settings summarised as arcs. A trial of a rerun of
-    the eye-calibration dots (`interlude`) is no part of any condition."""
+    the eye-calibration dots (`interlude`) is no part of any condition, nor
+    is a trial the rig ended `animal_changed`."""
     groups: dict = {}
     for trial in trials:
         rig = matched.get(trial["trial_id"])
-        if rig is not None and rig.interlude is not None:
+        if rig is not None and (rig.interlude is not None or rig.outcome == ANIMAL_CHANGED):
             continue
         if rig is not None:
             groups.setdefault(("name", rig.condition), []).append((trial, rig))

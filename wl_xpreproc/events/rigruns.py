@@ -43,12 +43,15 @@ as its ID (`ziggy`): `contracts/animals.py`.
 from __future__ import annotations
 
 import dataclasses
+import datetime
 import json
 import math
 from pathlib import Path
 
 from wl_xpreproc.contracts.animals import same_animal
+from wl_xpreproc.contracts.kiosk import LAB_ZONE, KioskDay, read_kiosk_day
 from wl_xpreproc.contracts.paths import XCON_DIRNAME
+from wl_xpreproc.events.kiosk import day_lines, read_numbered
 from wl_xpreproc.events.rigfields import ANY, BOOLEAN, MAPPING, OBJECTS, TEXT, TEXTS, WHOLE, Fields
 
 RECORD_NAME = "runs.jsonl"
@@ -231,6 +234,9 @@ class RigRun:
     # The optional fields its rows carry, by name; `stopped_because` and
     # `stop_kind` when it has an end row.
     carries: frozenset[str] = dataclasses.field(default=frozenset(), compare=False)
+    # A kiosk lane's run only (None on a rig's): its own number in the lane,
+    # from 1, where `number` is the wire's (`events.kiosk.read_numbered`).
+    own_number: int | None = None
 
 
 # A new-form start row's fields beside `task_file`, and its `versions`' (the
@@ -366,13 +372,54 @@ def _content_hash(version: str | None) -> str | None:
     return version if version is not None and version.startswith("sha256:") else None
 
 
+def _kiosk_runs(session_dir: Path, subject: str, day: KioskDay, fields: dict[int, dict],
+                problems: list[str]) -> dict[int, dict]:
+    """A kiosk day's runs, by wl-xcon's `run`: those a trial line of the day
+    names, and those started on the day (in Brussels), each numbered by the
+    wire (`read_numbered`) with its own number kept as `own_number`. A run of
+    the day with no `numbered` row has no wire number, so it joins nothing:
+    it is reported and left out."""
+    from wl_xpreproc.events.rigtrials import read_rig_trials
+
+    record = read_rig_trials(session_dir, subject)
+    named = {trial.run for trial in record.trials} if record is not None else set()
+    numbered = read_numbered(session_dir, day.animal_folder)
+    kept: dict[int, dict] = {}
+    for index, run in fields.items():
+        started = run.get("start_at")
+        on_day = started is not None and datetime.datetime.fromtimestamp(started, LAB_ZONE).date() == day.lab_day
+        if index not in named and not on_day:
+            continue
+        own = run["number"]
+        wire = numbered.get(("run", own))
+        if wire is None:
+            problems.append(f"{RECORD_NAME}: run {index} (its own number {own}) has no `numbered` row in the "
+                            "kiosk's session log, so it has no number on the wire and is left out")
+            continue
+        kept[index] = {**run, "number": wire, "own_number": own}
+    return kept
+
+
 def read_rig_runs(session_dir: Path, subject: str) -> RigRuns | None:
     """This session's runs from `<session>/xcon/runs.jsonl`, or `None` when
-    the session has no such record."""
+    the session has no such record.
+
+    **A kiosk day** (a session with `kiosk-day.json`) reads the file by
+    wl-xcon's rule, its rows the file refused read back from the session log
+    (`events.kiosk.day_lines`), and keeps the day's runs, each `number` the
+    wire's (`_kiosk_runs`), so it joins the stream's runs as a rig's does."""
     xcon = Path(session_dir) / XCON_DIRNAME
     path = xcon / RECORD_NAME
-    if not path.is_file():
-        return None
+    day = read_kiosk_day(session_dir)
+    if day is None:
+        if not path.is_file():
+            return None
+        lines = [(f"line {number}", line)
+                 for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1)]
+    else:
+        lines = day_lines(session_dir, RECORD_NAME)
+        if not path.is_file() and not lines:
+            return None
     try:
         recorded = json.loads((xcon / CONFIG_NAME).read_text(encoding="utf-8")).get("subject")
     except (OSError, ValueError, AttributeError):
@@ -383,16 +430,16 @@ def read_rig_runs(session_dir: Path, subject: str) -> RigRuns | None:
     fields: dict[int, dict] = {}
     problems = []
     optional = Fields(("run row", "run rows"))
-    for number_of_line, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+    for where, line in lines:
         if not line.strip():
             continue
         try:
             row = json.loads(line)
         except json.JSONDecodeError:
-            problems.append(f"{RECORD_NAME} line {number_of_line}: not JSON")
+            problems.append(f"{RECORD_NAME} {where}: not JSON")
             continue
         if not isinstance(row, dict) or row.get("event") not in ("start", "end") or not _integer(row.get("run")):
-            problems.append(f"{RECORD_NAME} line {number_of_line}: not a start or end row naming its run")
+            problems.append(f"{RECORD_NAME} {where}: not a start or end row naming its run")
             continue
         # A start row and its end row share `run`; only the start row is
         # sure to carry `run_in_session`, so the number is taken from it. A
@@ -400,7 +447,7 @@ def read_rig_runs(session_dir: Path, subject: str) -> RigRuns | None:
         # kept, as everywhere a number repeats here.
         run = fields.setdefault(row["run"], {"number": row["run"] + 1, "index": row["run"], "carries": set()})
         if row["event"] in run.setdefault("seen", set()):
-            problems.append(f"{RECORD_NAME} line {number_of_line}: run {row['run']} has a second {row['event']} row; "
+            problems.append(f"{RECORD_NAME} {where}: run {row['run']} has a second {row['event']} row; "
                             "the first is kept")
             continue
         run["seen"].add(row["event"])
@@ -446,6 +493,8 @@ def read_rig_runs(session_dir: Path, subject: str) -> RigRuns | None:
                 if name in row}
     for run in fields.values():
         _paradigm_end(run, problems)
+    if day is not None:
+        fields = _kiosk_runs(session_dir, subject, day, fields, problems)
     runs = tuple(sorted((RigRun(**{"task": None, "stopped_because": None, "stop_kind": None,
                                    **{name: value for name, value in run.items() if name not in ("seen", "carries")}},
                                 carries=frozenset(run["carries"]))

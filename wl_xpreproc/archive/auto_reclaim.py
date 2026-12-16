@@ -156,8 +156,9 @@ def auto_reclaim(nas_root: Path, *, prefix: str = DEFAULT_PREFIX, now: datetime.
                  limit: int = AUTO_RECLAIM_PER_PASS) -> tuple[list[dict], list[str]]:
     """Free `eligible` sessions through `free_session`, recorded as the
     daemon's, walking the longest-waiting first until `limit` are freed.
-    Returns what was freed (`{**key, "bytes_freed"}`) and a line per refusal
-    or error. A session `free_session` refuses is recorded and skipped for a
+    Returns what was freed (`{**key, "bytes_freed"}`, then each kiosk folder
+    `free_kiosk_folders` freed after them, `{"kiosk_dir", "bytes_freed"}`)
+    and a line per refusal or error. A session `free_session` refuses is recorded and skipped for a
     grace, so it never holds the queue, and the others are still freed. An
     unreachable share frees nothing, as archiving does not write to one.
 
@@ -188,4 +189,43 @@ def auto_reclaim(nas_root: Path, *, prefix: str = DEFAULT_PREFIX, now: datetime.
             errors.append(f"{where}: {type(error).__name__}: {error}")
         else:
             freed.append({**key, "bytes_freed": bytes_freed})
+    # The kiosk folders after the sessions: a kiosk folder waits on its day
+    # copies' own conditions, so it is asked once this pass has freed what it
+    # will. Never an exception out of the pass: the sessions' freeings stand.
+    try:
+        kiosk_freed, kiosk_errors = free_kiosk_folders(nas_root, prefix=prefix)
+    except Exception as error:  # noqa: BLE001 -- the sessions freed above are still reported
+        kiosk_freed, kiosk_errors = [], [f"auto-reclaim kiosk folders: {type(error).__name__}: {error}"]
+    return freed + kiosk_freed, errors + kiosk_errors
+
+
+def free_kiosk_folders(nas_root: Path, *, prefix: str = DEFAULT_PREFIX) -> tuple[list[dict], list[str]]:
+    """Free each kiosk folder on record that nothing keeps
+    (`archive/kiosk.py::free_kiosk`, recorded as the daemon's), with the
+    share already found reachable by `auto_reclaim`. Returns what was freed
+    (`{"kiosk_dir", "bytes_freed"}`) and a line per refusal or error.
+
+    A folder that is waiting (`kiosk.Blocked`: an animal-day not yet cleared,
+    a drinker's doses, a file in no copy) is passed over without a line: it
+    is no fault, and the daily report lists it with what it waits on. A
+    refusal past the blockers, a proof that fails, is a line on every pass
+    until a person looks, as it means an archive or the folder is not what
+    was recorded. Unlike a session's, a kiosk folder waits on no grace: it is
+    a second copy of what its archived copies hold."""
+    from wl_xpreproc.archive.kiosk import Blocked, free_kiosk, kiosk_dirs_on_record
+    from wl_xpreproc.archive.scratch import Refused
+
+    freed, errors = [], []
+    for kiosk_dir in kiosk_dirs_on_record(prefix=prefix):
+        where = f"auto-reclaim kiosk folder {kiosk_dir}"
+        try:
+            bytes_freed = free_kiosk(kiosk_dir, nas_root=nas_root, prefix=prefix, freed_by="daemon")
+        except Blocked:
+            continue
+        except Refused as error:
+            errors.append(f"{where}: refused: {error}")
+        except Exception as error:  # noqa: BLE001 -- one folder's failure never stops the others
+            errors.append(f"{where}: {type(error).__name__}: {error}")
+        else:
+            freed.append({"kiosk_dir": str(kiosk_dir), "bytes_freed": bytes_freed})
     return freed, errors

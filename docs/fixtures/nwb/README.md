@@ -26,11 +26,17 @@ Three tests hold them:
 A case is frozen once, under the layout that first had something to show by it, and every later
 writer must still rebuild it.
 
-## v2's case
+## v3's case
 
 | case | what it is |
 |---|---|
 | `eye-maps` | a synthetic session whose eye-calibration dots were run again partway and the new map put in use: two eye maps, and the rig's record of them |
+
+## v2's case
+
+| case | what it is |
+|---|---|
+| `kiosk-day` | one animal's lab day of a synthetic group-cage kiosk session: a trial staff asserted, one ended `animal_changed`, and a control staff made on the lane |
 
 ## v1's cases
 

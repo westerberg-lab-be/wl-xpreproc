@@ -1607,6 +1607,24 @@ def _split_clock_line(row: dict) -> str:
             f"{SPLIT_CLOCK_PPM:g} ppm, the rate unmeasured; nothing is corrected")
 
 
+def _kiosk_days_left_short(ingested_keys: set, prefix: str = DEFAULT_PREFIX) -> list[str]:
+    """One line for each kiosk animal-day ingested in the last 24 h whose
+    record the kiosk's End declared left short, by file (`events.KioskCut`'s
+    `behind`; design spec `2026-12-13-kiosk-intake-design.md` section 5.7).
+    Windowed as the other per-session lists are: a shortfall declared final is
+    a fact of its session."""
+    from wl_xpreproc.schema import events, ingest
+
+    events.activate(prefix=prefix)
+    if not ingested_keys:
+        return []
+    sessions = [{"subject": subject, "session_datetime": at} for subject, at in ingested_keys]
+    rows = ((events.KioskCut & sessions & 'behind != ""') * ingest.Ingestion.proj("session_dir")).to_dicts(
+        order_by=["subject", "session_datetime"])
+    return [f"- `{Path(row['session_dir']).name}` — `{row['subject']}` @ {row['session_datetime']:%Y-%m-%d %H:%M}"
+            f" — its record left short, declared final: {row['behind']}" for row in rows]
+
+
 def _copy_rows(ingested_keys: set, prefix: str = DEFAULT_PREFIX) -> tuple[list[dict], list[dict]]:
     """`(rows, history)`: the eye tracker's `SystemTimebase.Copy` row of each
     session ingested in the last 24 h that has one, with its session's folder,
@@ -1793,6 +1811,31 @@ def _auto_reclaim_lines(at: datetime.datetime, *, prefix: str = DEFAULT_PREFIX) 
     return report_lines(freed, waiting(now, prefix=prefix), due(now, prefix=prefix))
 
 
+def _kiosk_folder_lines(root: Path, *, prefix: str = DEFAULT_PREFIX) -> list[str]:
+    """One line for each kiosk session folder on the scratch root, with what
+    keeps it there (`archive/kiosk.py::kiosk_blockers`; design spec
+    `2026-12-13-kiosk-intake-design.md` section 6.11), or that nothing does.
+    Not windowed: a folder waits until it is freed, and an animal that never
+    lands keeps it, which is what a person must see. A folder that cannot be
+    assessed says so rather than sinking the report."""
+    from wl_xpreproc.archive.kiosk import kiosk_blockers
+    from wl_xpreproc.ingest.kiosk import kiosk_folders
+
+    lines = []
+    for kiosk_dir in kiosk_folders(root):
+        try:
+            blockers = kiosk_blockers(kiosk_dir, prefix=prefix)
+        except Exception as exc:  # noqa: BLE001 -- one folder never sinks the report
+            lines.append(f"- `{kiosk_dir.name}` — could not be assessed: {type(exc).__name__}: {exc}")
+            continue
+        # Automatic reclamation is off unless the daemon runs with
+        # --auto-reclaim, so the line names the command a person frees it by.
+        lines.append(f"- `{kiosk_dir.name}` — waits on: " + "; ".join(blockers) if blockers
+                     else f"- `{kiosk_dir.name}` — nothing keeps it; `wlxpp reclaim-kiosk --kiosk {kiosk_dir}` frees it "
+                          "(the daemon frees it too, when it runs with --auto-reclaim)")
+    return lines
+
+
 def _behaviour_lines(at: datetime.datetime, *, prefix: str = DEFAULT_PREFIX) -> list[str]:
     """`## Behaviour (24 h)` (design spec `2026-12-07-behaviour-job-design.md`
     section 5.1): how many results each outcome had in the last day, and one
@@ -1955,6 +1998,12 @@ def build_report(
     lines += ["", f"## Eye placed by its analog copy (24 h) — {len(copy_lines)}", ""]
     lines += copy_lines or ["- none"]
 
+    # A kiosk animal-day whose record its kiosk's End declared left short
+    # (design spec `2026-12-13-kiosk-intake-design.md` section 5.7).
+    short = _kiosk_days_left_short(recent, prefix)
+    lines += ["", f"## Kiosk days left short (24 h) — {len(short)}", ""]
+    lines += short or ["- none"]
+
     # Design spec section 5.2 (quoting parent spec §8.5): the reclamation
     # gate, surfaced here "since an ungated session is what will eventually
     # fill scratch" -- see `_unreclaimed_sessions`' own docstring for the
@@ -1988,6 +2037,11 @@ def build_report(
             "are not counted above -- nothing on scratch is checked into this list "
             "until `wlxpp archive` runs on it._"
         ]
+    # Kiosk session folders still on scratch, each with what keeps it (design
+    # spec `2026-12-13-kiosk-intake-design.md` section 6.11).
+    kiosk_folders_waiting = _kiosk_folder_lines(root, prefix=prefix)
+    lines += ["", f"## Kiosk folders awaiting freeing — {len(kiosk_folders_waiting)}", ""]
+    lines += kiosk_folders_waiting or ["- none"]
     # Automatic reclamation's sections follow the blocked list and its note
     # (design spec `2026-12-06-auto-reclaim-design.md` goal 5).
     lines += [""] + _auto_reclaim_lines(at, prefix=prefix)

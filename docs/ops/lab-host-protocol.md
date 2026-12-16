@@ -1053,6 +1053,23 @@ Authorization: Bearer <token>
     the eye, `mouse`), `noise_deg` (the noise added to each of its samples, in degrees) and
     `stand_in_housings` (whether the light sensors' housings were stand-ins). Each part is null where
     wl-xcon's `config.json` could not be read for it, and that is flagged as a `rig_record_problem`;
+  - `kiosk`, **since 2026-12-13** (design spec `2026-12-13-kiosk-intake-design.md`): present only on one
+    animal's lab day of a group-cage kiosk session, and **absent**, not null, from a rig session's entry.
+    `session_id` is the kiosk session as wl-xcon named it, `lab_day` the lab day (`YYYY-MM-DD`, Brussels) this
+    session holds, and `others` the other animals this host landed from the same kiosk session, on any of
+    its days, by their stored ids, sorted, each once. On a kiosk day an accepted warning's `by` names its
+    `kind` only: `name` and `account` are null, because a staff member's name is never published.
+    `counts` and `behind` (added 2026-12-13, the kiosk intake's final review) are what the NWB file's
+    notes also say: `counts` is what cutting the kiosk's shared sync-box stream down to this animal's day
+    left out, `kept` (events kept), `other_trials` (trials of another animal or another lab day),
+    `own_unlined` (the animal's own trials of the day with a start and no trial line, which a kill cut
+    short), `unattributed` (codes given to no animal, the animal's ends the sync box never recorded
+    among them), and two counts of the kiosk session's, the same on each of its days:
+    `stray_decode_errors` (decode errors in no trial, which no day holds) and `unrecorded_words` (words
+    the kiosk logged that the sync box never recorded: before its first word, after its last, or while
+    it was down). `behind` names, sorted, the files of the animal's record the kiosk's End declared left
+    short for good, and is empty when the record is whole. Both are null until the day's events are
+    built;
   - `training_records`, how many of wl-xcon's training records the session has (design spec
     `2026-10-18-training-records-and-backup-clock-design.md` §3.4): its `parameter_changes`, and of
     its console controls its `pauses` (a person's) and `manual_rewards`, and `system_pauses`, the
@@ -1170,6 +1187,14 @@ every current montage's canonical has been published for seven days, the longest
 checks `wlxpp reclaim` makes; each is recorded as freed by the daemon. The daily report lists what it freed and what
 waits on its grace. A session whose scratch copy was freed is skipped by the daemon, so rehydrate it first with
 `wlxpp rehydrate --session <session folder> --nas-root <mount>`, then delete the row and run the pass.
+
+**A group-cage kiosk session folder** (since 2026-12-13, design spec `2026-12-13-kiosk-intake-design.md` §6.11 and
+§12) is freed after every animal-day copied from it is archived, and after the daemon's archive of its leftovers.
+The leftovers are the files no day copy carries, a drinker's doses among them, published at
+`_kiosk/<kiosk session>.zarr` on the share. The daemon frees the folder only with `--auto-reclaim`. A person frees
+it with `wlxpp reclaim-kiosk --kiosk <kiosk folder>`, which is a dry run naming what keeps the folder. Add
+`--no-dry-run --confirm <kiosk folder> --nas-root <mount>` to free it; every archive is proven on the share first.
+The daily report's "Kiosk folders awaiting freeing" names what keeps each folder.
 
 Until that pass, the session lists `t0_datetime` and `t0_source` as null and its NWB files wait.
 Once it has run, the session's entry changes, so `GET /sessions` lists it again. **Files already

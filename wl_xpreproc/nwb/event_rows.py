@@ -73,8 +73,10 @@ def stream_rows(decoded: list[DecodedEvent], bounds: list[tuple[float, float]]) 
     """One row per decoded event (decode errors are not events) inside one of
     `bounds`, each `(low, high)` inclusive: `time_s, event_type, code,
     trial_id, block_id, condition, in_trial, stream_index`. `stream_index`
-    counts the whole session's events from 0, so it is numbered before rows
-    outside the bounds are dropped."""
+    counts the whole of `decoded`'s events from 0, so it is numbered before
+    rows outside the bounds are dropped. On a kiosk day `decoded` is the
+    stream cut to the animal's day (`schema/events.py::session_stream`), so
+    the index counts that."""
     events = [event for event in decoded if not isinstance(event, DecodeError)]
     trials = _in_trial(events)
     rows = []

@@ -1,5 +1,5 @@
 {
- "about": "Layout 2 of wl-xpreproc's canonical NWB file: everything the builder writes (design spec docs/superpowers/specs/2026-12-08-nwb-reader-design.md sections 4 and 6). It is layout 1 with more than one eye map per session (docs/superpowers/specs/2026-12-13-eye-maps-per-rerun-design.md): two columns of trials, two of eye_calibration, and the rig's eye_map_log. 'covered' marks what wl_xpreproc/nwb/read.py reads. Frozen once docs/fixtures/nwb/v2/ is published: a change to anything here, in shape or in meaning, is layout 3.",
+ "about": "Layout 2 of wl-xpreproc's canonical NWB file: everything the builder writes (design spec docs/superpowers/specs/2026-12-08-nwb-reader-design.md sections 4 and 6). It is layout 1 with a group-cage kiosk animal's lab day (docs/superpowers/specs/2026-12-13-kiosk-intake-design.md section 6.9): three columns of trials, rig_outcome's two kiosk outcomes, conditions that leave out a trial ended animal_changed, and two columns of file_identity. 'covered' marks what wl_xpreproc/nwb/read.py reads. Frozen once docs/fixtures/nwb/v2/ is published: a change to anything here, in shape or in meaning, is layout 3.",
  "layout": 2,
  "placeholders": {
   "detector": "engbert_kliegl|otero_millan|nystrom_holmqvist|remodnav|nslr|uneye|bmd",
@@ -565,7 +565,7 @@
     },
     "rig_outcome": {
      "kind": "str",
-     "means": "How the trial ended in the rig's own word, as its record says (correct, correct_reject, false_alarm and the others): outcome is the one its codes strobed, so a held catch is correct there and correct_reject here ('' where the trial has no line)."
+     "means": "How the trial ended in the rig's own word, as its record says (correct, correct_reject, false_alarm and the others): outcome is the one its codes strobed, so a held catch is correct there and correct_reject here. A kiosk adds two, both strobed as an abort: left, the animal walked away mid-trial (its own trial), and animal_changed, another animal was confirmed at the screen mid-trial (no trial of either animal's, so in no condition's count) ('' where the trial has no line)."
     },
     "color_realized": {
      "kind": "json",
@@ -579,13 +579,17 @@
      "kind": "float",
      "means": "Seconds of the interval ohdpi recorded (NaN where not computed)."
     },
-    "mapping_version": {
+    "trial_in_animal": {
      "kind": "int",
-     "means": "The rig's version of the eye's map in force when the trial started, as its line says: a key into rig_record/eye_map_log's version, not eye_calibration's map_number. 0 is the rig saying it had no map; -1 where the trial has no line or the session had no gaze."
+     "means": "On a kiosk, the animal's own count of its trials, from 1, as its lane's line says; -1 for a trial ended animal_changed, which is no trial of the animal's, or where the trial has no line."
     },
-    "interlude": {
+    "identity_source": {
      "kind": "str",
-     "means": "eye_calibration for a trial of a rerun of the eye-calibration dots, shown in the middle of a run: no trial of its task, so it is in no condition's counts or settings ('' for every other trial)."
+     "means": "On a kiosk, who confirmed the animal at the screen: camera or staff_asserted (a staff member, never named here) ('' where the trial has no line or its line does not say)."
+    },
+    "lab_day": {
+     "kind": "str",
+     "means": "On a kiosk, the lab day its trial started on, the date in Brussels, ISO 8601 ('' where the trial has no line)."
     }
    }
   },
@@ -674,7 +678,7 @@
     },
     "n_trials": {
      "kind": "int",
-     "means": "How many of the file's trials ran under it."
+     "means": "How many of the file's trials ran under it (none a kiosk ended animal_changed)."
     }
    },
    "optional": {
@@ -778,16 +782,7 @@
      "means": "reason."
     }
    },
-   "optional": {
-    "map_number": {
-     "kind": "int",
-     "means": "Which of the eye's maps, counted from 1: the eye was calibrated again during the session, and each stretch's gaze is under its own. Only where a session has more than one map."
-    },
-    "start_time": {
-     "kind": "float",
-     "means": "When the map starts to hold, session seconds, to the eye's next map (NaN for the first, which holds from the session's start). Only where a session has more than one map."
-    }
-   },
+   "optional": {},
    "when": "only when the eye tracker recorded inside the file's runs"
   },
   "/processing/behavior/eye_glitch_repairs_{eye}": {
@@ -1105,50 +1100,6 @@
    },
    "optional": {},
    "when": "only when the console was used during the session"
-  },
-  "/processing/rig_record/eye_map_log": {
-   "kind": "table",
-   "covered": false,
-   "required": {
-    "kind": {
-     "kind": "str",
-     "means": "map (both eyes' new maps), shift (a drift correction, which moves the map before it), or a row that changes no map, as written: choice, switch or setting."
-    },
-    "version": {
-     "kind": "int",
-     "means": "The map version in force after the row; a trial's mapping_version names one."
-    },
-    "was": {
-     "kind": "int",
-     "means": "The version in force before it."
-    },
-    "trial_id": {
-     "kind": "int",
-     "means": "The trial it came in or after (-1 if not recorded)."
-    },
-    "by_kind": {
-     "kind": "str",
-     "means": "Who did it, by kind only: box, member or system (the rig itself) ('' if not recorded)."
-    },
-    "choice": {
-     "kind": "str",
-     "means": "What a choice row chose, in the rig's word ('' for any other row)."
-    },
-    "why": {
-     "kind": "str",
-     "means": "Why, in the rig's words ('' if not recorded)."
-    },
-    "details": {
-     "kind": "json",
-     "means": "The whole row as wl-xcon wrote it, as JSON text: each eye's map, its scores and the fixations it rests on, or its shift, net being the sum since the map was put in force. Any actor in it is its kind only, never its name or account."
-    },
-    "rig_clock_s": {
-     "kind": "float",
-     "means": "The rig's own instant, POSIX seconds on its clock: its bookkeeping, not a time on the session's clock (NaN if none)."
-    }
-   },
-   "optional": {},
-   "when": "only when the rig kept a record of its eye maps (xcon/eye_maps.jsonl)"
   },
   "/processing/rig_record/parameter_changes": {
    "kind": "table",
@@ -1670,6 +1621,14 @@
     "demo": {
      "kind": "json",
      "means": "The demo marking as JSON ('' for a session that is not a demo)."
+    },
+    "kiosk_session": {
+     "kind": "str",
+     "means": "The group-cage kiosk session this animal's lab day was copied from, as wl-xcon named its folder ('' for a rig's session)."
+    },
+    "lab_day": {
+     "kind": "str",
+     "means": "The kiosk lab day this file holds, the date in Brussels, ISO 8601 ('' for a rig's session)."
     }
    },
    "optional": {}

@@ -1,4 +1,4 @@
-"""What layout 2 adds to the file, unit by unit (design spec
+"""What layout 3 adds to the file (over layout 2, the kiosk's), unit by unit (design spec
 `2026-12-13-eye-maps-per-rerun-design.md`, "What happens" 7)."""
 
 from __future__ import annotations
@@ -112,13 +112,18 @@ def test_the_notes_say_when_there_is_more_than_one_map():
     assert "left fitted" in note and "right refused" in note
 
 
-def test_layout_2_only_adds_to_layout_1():
+def test_layout_3_only_adds_to_layout_2():
+    """Layout 3 is the kiosk's layout 2 with the eye maps' additions: it
+    keeps every object, column and meaning layout 2 declares."""
     from wl_xpreproc.nwb.read_layouts.declared import load
 
-    one, two = load(1)["objects"], load(2)["objects"]
-    assert set(two) - set(one) == {"/processing/rig_record/eye_map_log"}
-    changed = {key for key in one if one[key] != two[key]}
+    two, three = load(2)["objects"], load(3)["objects"]
+    assert set(three) - set(two) == {"/processing/rig_record/eye_map_log"}
+    assert set(two) <= set(three)
+    changed = {key for key in two if two[key] != three[key]}
     assert changed == {"/intervals/trials", "/processing/behavior/eye_calibration"}
     for key in changed:
-        assert one[key]["required"] == two[key]["required"]
-        assert one[key]["optional"].items() <= two[key]["optional"].items()
+        assert two[key]["required"] == three[key]["required"]
+        assert two[key]["optional"].items() <= three[key]["optional"].items()
+    assert set(three["/intervals/trials"]["optional"]) - set(two["/intervals/trials"]["optional"]) == {
+        "mapping_version", "interlude"}

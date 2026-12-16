@@ -1,6 +1,34 @@
 # Where this build actually is
 
-**Last updated 2026-12-12**, describing `main` at `b78f3f2`: the merges of `perf/ohdpi-one-pass` and
+**Last updated 2026-12-14**, describing `main` at `0ea3c62`: the merge of `feat/kiosk-intake`, wl-xcon's XC-678.
+- **A kiosk session is taken in as one session per animal per lab day:** each animal's lab day is copied from the
+  shared kiosk folder into its own complete session (`wl_xpreproc/ingest/kiosk.py`), the shared sync-box stream is cut
+  to that animal's day before assembly (`events/kiosk.py`, `schema.events.session_stream`), and each run and block
+  end goes to the animal wl-xcon's session log names. Design and amendments:
+  `docs/superpowers/specs/2026-12-13-kiosk-intake-design.md` (§12 records the owner's decisions after review).
+- **NWB layout 2:** a kiosk day's file has `trial_in_animal`, `identity_source` and `lab_day` on each trial and names
+  its kiosk session and lab day; rig files change only in the layout number. No staff name is stored or published.
+- **Archive and freeing:** a kiosk day archives at `<subject>/<lab_day>/<sid>.zarr`; files no day copy carries (a
+  drinker's doses) archive apart at `_kiosk/<sid>.zarr`; a kiosk folder is freed only when an archive verifiably holds
+  every file in it (`wlxpp reclaim-kiosk`, or the daemon's automatic reclamation).
+- Full suite on the branch: 4441 passed on 3.11 and on 3.13. CI read off `0ea3c62` is green on both interpreters
+  (`gh run view 49180168390`).
+- Next: a real kiosk folder as an end-to-end test once wl-xcon's kiosk work merges (on hold by the PI's decision of
+  2026-12-14); eye maps takes layout 3 when it merges.
+
+**Before that, `cc7eb6e`**: the merges of `docs/xcon-asks-current` and
+`test/xcon-manifest-demo`.
+- **What is waited on, checked against the other repositories' code:** `docs/pending-wl-xcon-amendments.md` and
+  `docs/hardware-checks.md` name what wl-xcon and wl-xtasks still owe, read off their mains.
+- **A session wl-xcon took in itself lands as written** (its XC-356): `tests/fixtures/xcon/manifest-demo-testmonk/`
+  is wl-xcon's own folder, its manifest and DONE byte for byte, and `tests/schema/test_xcon_manifest_demo.py` lands it.
+- Full suite on the merged tree: 4259 passed on 3.11 and on 3.13. CI read off `cc7eb6e` is green on both interpreters
+  (`gh run view 49129943444`).
+- Next: the kiosk intake (wl-xcon's XC-678) is built on `feat/kiosk-intake` and awaits the owner's merge; its last
+  task waits on wl-xcon's kiosk merge. `GAZE_CALIBRATION_TASK_CODE` once wl-xtasks allocates it; wl-xcon's 9-point
+  calibration-block demo; a reader for wl-xeyes' `xeyes/` folder once the owner gives the go-ahead.
+
+**Before that, `b78f3f2`**: the merges of `perf/ohdpi-one-pass` and
 `docs/public-visibility`.
 - **One pass over each eye file:** `eye/ohdpi.py::read_columns`' first parse reads every column a stage uses
   (`STAGE_COLUMNS`, 23 columns, about 215 MB on the reference recording), where a session's stages made seven passes

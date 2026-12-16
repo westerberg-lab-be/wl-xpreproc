@@ -390,12 +390,14 @@ status:
   # Was `ab4f292` until the eye-code demo test's merge `7dc04bd` on 2026-12-11.
   # Was `7dc04bd` until the scaling timer's merge `c8c88b8` on 2026-12-11.
   # Was `c8c88b8` until the one-pass eye read's and public-visibility merge `b78f3f2` on 2026-12-12.
+  # Was `b78f3f2` until the xcon-asks and manifest-demo merge `cc7eb6e` on 2026-12-13.
+  # Was `cc7eb6e` until the kiosk intake's merge `0ea3c62` on 2026-12-14.
   # Quoted: an all-digit SHA is otherwise read by YAML as an integer.
-  describes: "b78f3f2"
+  describes: "0ea3c62"
 
 learnings:
   - at: docs/learnings.md
-    topics: [ci, linux, testing, processes, nwb, fixtures]
+    topics: [ci, linux, testing, processes, nwb, fixtures, kiosk, timing]
     what: >-
       What this repository paid to learn: Linux ps cutting command lines to
       $COLUMNS (use ps -ww), and trigonometric floats differing on CI's Linux
@@ -406,8 +408,35 @@ learnings:
       them; a file name another repository writes taken from a message
       rather than its code; a scaling ratio timed with the garbage
       collector on; a test clock read when pytest loads the file, and a
-      5 s client timeout on a loaded machine; a synthetic target computed from
-      each noisy fixation, which makes one place look like several.
+      5 s client timeout on a loaded machine; a synthetic target computed
+      from each noisy fixation, which makes one place look like several; a
+      module fixture that runs before the suite's per-test healthy-scratch
+      patch, so its scan reads
+      the real disk; and a session whose only record is the sync box
+      landing at timing tier D, which a fixture's stand-in task file hid
+      for the kiosk; and a kiosk animal's lab-day copies, all named by the
+      kiosk session's id, archived to one path, the second day over the
+      first; a wire-corrupted payload refused by the kiosk's word-for-word
+      join before its cut sees the decode error, so a test sends it
+      malformed into both the card and the log; and the NWB file's notes
+      living in its published description, not the .nwb, so a notes change
+      moves no frozen file.
+
+tools:
+  - name: kiosk-lane-whole-lines
+    at: wl_xpreproc/events/kiosk.py
+    topics: [kiosk, records, wl-xcon]
+    what: >-
+      wl-xcon's reader's rule for a kiosk lane's own record file
+      (record.whole_lines, with behind, line_of and unwritten): the file's
+      rows, then the rows the kiosk's session log carried for it as
+      lane_row rows that the file does not already end with, each once
+      whether or not the file was mended. Ported as written; only the
+      readers, not wl-xcon's writers.
+    forked_from:
+      package: wl-xcon
+      at: wl_xcon/record.py
+      commit: 3cbac9783940c4fe922638e29c4d7f0b2192d178
 
 runs_on: [serv]
 # The pipeline is deployed to the preprocessing server, but it is written and
@@ -876,20 +905,24 @@ publishes:
 
   - name: nwb-session
     kind: nwb
-    at: docs/fixtures/nwb/layout-2.json
+    at: docs/fixtures/nwb/layout-3.json
     stability: provisional
     what: >-
       One file per activation: the session's record (runs, blocks, trials,
       task events, conditions, controls, parameter changes, stimuli), its eye
       (gaze, pupils, every detector's saccades and their agreement, validity)
       and its probes, on one clock, stamped with a layout number in
-      /processing/wl_xpreproc/file_identity. layout-2.json declares every
-      object layout 2 writes, with a meaning for each column; the parts it
+      /processing/wl_xpreproc/file_identity. layout-3.json declares every
+      object layout 3 writes, with a meaning for each column; the parts it
       marks covered are what wl-xeval's ask P1 reads. Layout 2 is layout 1
-      with more than one eye map per session: two columns of trials
+      with a group-cage kiosk animal's lab day: three columns of trials
+      (trial_in_animal, identity_source, lab_day), rig_outcome's left and
+      animal_changed (in no condition's count), and the identity's
+      kiosk_session and lab_day ('' for a rig's session). Layout 3 is layout
+      2 with more than one eye map per session: two columns of trials
       (mapping_version, interlude), two of eye_calibration, and the rig's
-      eye_map_log. Files already published stay layout 1. Units (Kilosort output)
-      are still planned. Read it through nwb-reader, not by path.
+      eye_map_log. Files already published stay layout 1. Units (Kilosort
+      output) are still planned. Read it through nwb-reader, not by path.
 
   - name: nwb-reader
     kind: python-model
@@ -912,8 +945,9 @@ publishes:
       Each layout's frozen files (v1/: nine cases, three fuzzed wl-xcon
       sessions and a reference session grafted onto synthetic sync-box
       sessions, a replacement, an eye session with every detector, a demo,
-      and one session's two montages; v2/: a session whose eye was
-      calibrated again partway), each with expected.json, what the
+      and one session's two montages; v2/: a kiosk animal's lab day; v3/: a
+      session whose eye was calibrated again partway), each with
+      expected.json, what the
       reader returned when it was frozen, and inputs.json, how it was built.
       wl-xeval's ask P2. Versioned, and never edited once published.
 

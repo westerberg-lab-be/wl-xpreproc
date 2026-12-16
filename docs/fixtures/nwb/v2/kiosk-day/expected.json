@@ -1,0 +1,43 @@
+{
+ "digests": {
+  "blocks": "bd4a23036693c71ee94f585b22b64065c38203be6b71637f486983c4dfcc49c1",
+  "conditions": "2b5427ff5e9ebfd119e3905b8be784003c04af9fdf4ec2bd657210de00162646",
+  "controls": "878a9f66a3abbd0a23d66f0b06fe9729c49fce9fb42c07b5902191bdb7040b53",
+  "runs": "c376ba8db06b4c1dd2aeb841c24400cff003806bc283dfd51c1037bf8e26b6db",
+  "task_events": "6e1941670494bba1ab3c8dd504a99db99bc667f6b0beee869596693bb8146c2e",
+  "trials": "fa6fc6588784ab615c16baef170e503fb26a2202f72c9e94743e9d6ba579d6cb"
+ },
+ "identity": {
+  "activation_id": 0,
+  "demo": null,
+  "identifier": "frzkiob.2024-02-05_07.montage-0.activation-0",
+  "kiosk_session": "2024-02-05_07",
+  "lab_day": "2024-02-06",
+  "layout": 2,
+  "montage_id": "0",
+  "rig": "kiosk-1",
+  "role": "canonical",
+  "session_datetime": "2024-02-05T23:00:00+00:00",
+  "session_id": "2024-02-05_07",
+  "session_start_time": "2024-02-05T23:00:00+00:00",
+  "subject": "frzkiob",
+  "subject_details": {
+   "date_of_birth": "2016-03-02T00:00:00+00:00",
+   "description": "Species, sex and date of birth as wl.works' job requests last stated them (design spec section 9); one no request stated is unknown here: sex U, no species, no date of birth.",
+   "sex": "F",
+   "species": "Macaca mulatta",
+   "subject_id": "frzkiob"
+  },
+  "supersedes_activation_id": null
+ },
+ "layout": 2,
+ "rows": {
+  "blocks": 1,
+  "conditions": 1,
+  "controls": 1,
+  "runs": 1,
+  "task_events": 16,
+  "trials": 3
+ },
+ "series": {}
+}

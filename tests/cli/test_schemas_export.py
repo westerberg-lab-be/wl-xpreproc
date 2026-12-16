@@ -214,3 +214,16 @@ def test_the_demo_is_exported_and_committed_for_wl_works(tmp_path):
     committed = Path(__file__).resolve().parents[2] / "docs" / "schemas"
     text = (tmp_path / "session_listing.json").read_text()
     assert '"stand_in_housings"' in text and (committed / "session_listing.json").read_text() == text
+
+
+def test_every_committed_schema_is_what_the_export_writes(tmp_path):
+    """wl.works reads docs/schemas: a contract changed without its export
+    committed leaves it reading a stale file."""
+    from pathlib import Path
+
+    export_schemas(tmp_path)
+    committed = Path(__file__).resolve().parents[2] / "docs" / "schemas"
+    stale = sorted(path.name for path in tmp_path.glob("*.json")
+                   if not (committed / path.name).exists()
+                   or (committed / path.name).read_text() != path.read_text())
+    assert not stale, f"run `wlxpp schemas export` and commit: {stale}"

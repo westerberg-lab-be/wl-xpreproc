@@ -2,7 +2,8 @@
 `2026-12-08-nwb-reader-design.md` section 6, guard test 1): an eye session
 with every detector, a session whose rig wrote every field, and a session
 with two montages, both its files; a session with two eye maps is
-`test_nwb_eye_maps.py`'s. A writer change to anything the builder
+`test_nwb_eye_maps.py`'s, and a kiosk animal's lab day
+`tests/nwb/test_nwb_kiosk.py`'s. A writer change to anything the builder
 writes fails here until the layout number moves."""
 
 from __future__ import annotations
