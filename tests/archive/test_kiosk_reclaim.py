@@ -740,3 +740,23 @@ def test_a_kiosk_folder_the_daemon_freed_has_its_own_line_in_the_daily_report(ki
     following = [n for n, line in enumerate(lines) if line.startswith("## ") and n > heading[0]]
     assert heading[0] < mine[0] < (following[0] if following else len(lines))
 
+
+def test_the_leftovers_archive_is_on_the_tape_manifest_as_a_sessions_archive_is(kiosk, prefix, capsys):
+    """`wlxpp tape-manifest` lists every verified archive whose sentinel is on
+    the share: a kiosk folder's leftovers archive too, by its path, bytes and
+    manifest digest, once every file of it verified (the deferred minor A6,
+    the re-review's N6)."""
+    root, kiosk_dir, nas_root = kiosk(spec=KIOSK_SPEC)
+    _all_ready(root, nas_root, prefix)
+    assert _leftovers(nas_root, prefix) == (1, [])
+    row = (archive.KioskLeftoverArtifact & {"kiosk_dir": str(kiosk_dir)}).fetch1()
+    capsys.readouterr()
+
+    assert main(["tape-manifest", "--nas-root", str(nas_root), "--prefix", prefix]) == 0
+
+    out = capsys.readouterr().out
+    assert (f"kiosk {SID} leftovers ({kiosk_dir})\n    path   _kiosk/{SID}.zarr\n"
+            f"    bytes  {row['compressed_bytes']}\n    digest {row['manifest_digest']}\n") in out
+    for animal in SUBJECTS:
+        for day in (DAY1, DAY2):
+            assert (archive.ArchiveArtifact & _key(animal, day)).fetch1("archive_path") in out

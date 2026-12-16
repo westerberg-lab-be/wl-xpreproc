@@ -143,11 +143,15 @@ def _staged_entries(
     "not checked" and "checked, genuinely zero" must never read the same.
     """
     from wl_xpreproc.archive.tape import TapeEntry
-    from wl_xpreproc.cli.report import _verified_archives
+    from wl_xpreproc.cli.report import _verified_archives, _verified_leftover_archives
 
     verified = _verified_archives(prefix=prefix, nas_root=nas_root)
     if verified is None:
         return None
+    # A kiosk folder's leftovers archive goes to tape as a session's does (the
+    # kiosk intake's deferred minor A6), named by its kiosk session and folder:
+    # it holds what no session archive does, a drinker's doses.
+    leftovers = _verified_leftover_archives(prefix=prefix, nas_root=nas_root) or []
     return [
         TapeEntry(
             session_id=f"{row['subject']} @ {row['session_datetime']:%Y-%m-%d %H:%M:%S}",
@@ -156,6 +160,14 @@ def _staged_entries(
             manifest_digest=row["manifest_digest"],
         )
         for row in verified
+    ] + [
+        TapeEntry(
+            session_id=f"kiosk {row['kiosk_session']} leftovers ({row['kiosk_dir']})",
+            artifact_path=row["archive_path"],
+            bytes=row["compressed_bytes"],
+            manifest_digest=row["manifest_digest"],
+        )
+        for row in leftovers
     ]
 
 
