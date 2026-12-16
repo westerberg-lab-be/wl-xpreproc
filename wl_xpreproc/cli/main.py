@@ -1072,8 +1072,11 @@ def main(argv: list[str] | None = None) -> int:
         # all. Returning early on root_error used to discard every one of
         # those from this report -- real work that happened, silently
         # dropped from the one place an operator would see it.
+        # A landed kiosk day whose copy was freed is named by where it is
+        # held, not by its folder, which is no longer there.
+        held = result.held or {}
         for session_dir, outcome in sorted(result.outcomes.items()):
-            print(f"  [{outcome}] {session_dir}")
+            print(f"  [{outcome}] {held.get(session_dir, session_dir)}")
         # A refused scan WITH WAITING SESSIONS admitted nothing at all --
         # every one of them was turned away by scratch headroom
         # (watcher.refuses_new_sessions), never evaluated -- and exiting 0

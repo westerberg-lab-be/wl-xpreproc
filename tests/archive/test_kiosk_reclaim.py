@@ -615,3 +615,31 @@ def test_the_cli_refuses_a_kept_kiosk_folder_naming_why(kiosk, prefix, capsys):
     out = capsys.readouterr().out
     assert "refusing:" in out and "monkB" in out
     assert _files(kiosk_dir) == before
+
+
+# -- the kiosk intake's deferred minors ------------------------------------------
+
+
+def test_the_scan_names_a_freed_day_by_its_archive_not_its_vanished_folder(kiosk, prefix, capsys):
+    """A day copy freed while its kiosk folder remains: `wlxpp ingest` finds
+    it landed (ALREADY), and its line names the archive that holds it, not
+    the folder that is no longer on scratch (the deferred minor A1)."""
+    from wl_xpreproc.archive.scratch import free_session
+
+    root, kiosk_dir, nas_root = kiosk()
+    _all_ready(root, nas_root, prefix)
+    freed = _copy(root, "monkB", DAY2)
+    free_session(freed, _key("monkB", DAY2), nas_root, prefix=prefix)
+    capsys.readouterr()
+
+    assert main(["ingest", "--root", str(root), "--prefix", prefix]) == 0
+
+    lines = capsys.readouterr().out.splitlines()
+    assert not [line for line in lines if str(freed) in line]
+    path = (archive.ArchiveArtifact & _key("monkB", DAY2)).fetch1("archive_path")
+    assert [line for line in lines if path in line] == [
+        f"  [already] monkB's lab day {DAY2} of kiosk {SID}: freed from scratch; held in its archive "
+        f"vault:cold/{path}"]
+    on_scratch = _copy(root, "monkA", DAY1)
+    assert f"  [already] {on_scratch}" in lines
+

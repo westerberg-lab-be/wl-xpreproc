@@ -41,6 +41,7 @@ import blake3 as _blake3
 # module-level import from `wl_xpreproc.ingest` -- worth knowing before
 # adding one, not a reason to avoid this one.
 from wl_xpreproc.cli.doctor import scratch_headroom
+from wl_xpreproc.contracts.kiosk import KIOSK_ANIMALS_DIRNAME
 from wl_xpreproc.contracts.manifest import SCHEMA_VERSION, SessionManifest
 from wl_xpreproc.contracts.paths import MANIFEST_FILENAME, SessionLayout
 from wl_xpreproc.ingest import landing
@@ -140,6 +141,11 @@ class ScanResult(NamedTuple):
     # weekend's recording simply never appears" arriving through the front
     # door instead of as a stalled transfer.
     root_error: str | None = None
+    # Where a landed kiosk day whose copy is no longer on scratch is held,
+    # by its `outcomes` key (`held_in`): its folder there was freed, so a line
+    # naming that folder alone would name a path that is not there (the kiosk
+    # intake's deferred minor A1). None when no such day was seen.
+    held: dict[str, str] | None = None
 
 
 def _candidate_dirs(root: Path) -> tuple[list[Path], Exception | None]:
@@ -897,4 +903,37 @@ def scan_once(
     }
     for kiosk_dir in kiosks:
         _scan_kiosk(kiosk_dir, prefix, verify, at, outcomes)
-    return ScanResult(outcomes=outcomes, root_error=root_error)
+    held = {}
+    for key, outcome in outcomes.items():
+        if outcome is Outcome.ALREADY and KIOSK_ANIMALS_DIRNAME in Path(key).parts and not Path(key).is_dir():
+            where = held_in(key, prefix)
+            if where is not None:
+                held[key] = where
+    return ScanResult(outcomes=outcomes, root_error=root_error, held=held or None)
+
+
+def held_in(copy_dir: str, prefix: str = DEFAULT_PREFIX) -> str | None:
+    """Where the landed kiosk day copied to `copy_dir`, no longer on
+    scratch, is held: its archive's host, share and path, or that none is
+    recorded. None when no kiosk day landed from `copy_dir`, or the database
+    cannot say: a description never fails the scan."""
+    try:
+        from wl_xpreproc.schema import archive, ingest
+
+        ingest.activate(prefix=prefix)
+        archive.activate(prefix=prefix)
+        landed = (ingest.Ingestion & {"session_dir": copy_dir}).proj().to_dicts()
+        copies = (ingest.KioskCopy & landed).to_dicts() if landed else []
+        if len(copies) != 1:
+            return None
+        copy = copies[0]
+        day = f"{copy['animal_folder']}'s lab day {copy['lab_day']} of kiosk {copy['kiosk_session']}"
+        artifacts = (archive.ArchiveArtifact & {"subject": copy["subject"],
+                                                "session_datetime": copy["session_datetime"]}).to_dicts()
+        if not artifacts:
+            return f"{day}: not on scratch, and no archive of it is recorded"
+        artifact = artifacts[0]
+        return (f"{day}: freed from scratch; held in its archive "
+                f"{artifact['archive_host']}:{artifact['archive_share']}/{artifact['archive_path']}")
+    except Exception:  # noqa: BLE001 -- the scan's line falls back to the folder
+        return None
