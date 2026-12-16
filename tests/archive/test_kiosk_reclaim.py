@@ -643,3 +643,48 @@ def test_the_scan_names_a_freed_day_by_its_archive_not_its_vanished_folder(kiosk
     on_scratch = _copy(root, "monkA", DAY1)
     assert f"  [already] {on_scratch}" in lines
 
+
+def test_a_manifest_any_copy_holds_otherwise_refuses_freeing_naming_that_copy(kiosk, prefix):
+    """An animal's manifest is held by each of its day copies (as wl-xcon's
+    manifest kept beside the day's), and no marker names it: every copy
+    holding it must agree with the kiosk folder's, not the first alone. Here
+    the second day's copy holds another manifest, so the folder is not freed,
+    and the refusal names that copy (the deferred minor A2)."""
+    from wl_xpreproc.contracts.kiosk import XCON_MANIFEST_COPY
+
+    root, kiosk_dir, nas_root = kiosk()
+    kept = _copy(root, "monkA", DAY2) / XCON_MANIFEST_COPY
+    kept.write_bytes(kept.read_bytes() + b"# another manifest than the kiosk folder's\n")
+    _all_ready(root, nas_root, prefix)
+
+    refusal = _refused_and_untouched(kiosk_dir, nas_root, prefix)
+
+    assert "monkA/session_manifest.yaml" in refusal
+    assert f"monkA's lab day {DAY2}" in refusal and f"monkA's lab day {DAY1}" not in refusal
+
+
+def test_a_kiosk_file_the_copies_recorded_apart_blocks_freeing_naming_the_copy(kiosk, prefix):
+    """The kiosk/ mismatch: one day copy's kiosk/ differs from the others'
+    and from the kiosk folder's (its marker written over it, so its own
+    archive verified). The kiosk folder's bytes are those of every other
+    copy, and still it is not freed: the copies disagree, and the blocker
+    names the copy that differs (the deferred minors A2 and A5)."""
+    from wl_xpreproc.archive.kiosk import kiosk_blockers
+    from wl_xpreproc.ingest.sentinel import read_marker_at
+    from wl_xpreproc.synth.session import write_done_marker
+
+    root, kiosk_dir, nas_root = kiosk()
+    shared = _copy(root, "monkB", DAY2) / "kiosk"
+    words = shared / "words.jsonl"
+    words.write_bytes(words.read_bytes() + b"\n")
+    _state, marker = read_marker_at(shared / "DONE")
+    write_done_marker(shared, "kiosk", marker.transfer_finished_at)
+    _all_ready(root, nas_root, prefix)
+
+    blockers = kiosk_blockers(kiosk_dir, prefix=prefix)
+
+    where = f"monkB's lab day {DAY2} ({SUBJECTS['monkB']} @ {DAY_TIMES[DAY2]:%Y-%m-%d %H:%M})"
+    assert blockers == [f"kiosk/words.jsonl differs from what {where} recorded, though the other copies recorded "
+                        "it as it is: the copies disagree"]
+    assert _refused_and_untouched(kiosk_dir, nas_root, prefix) == blockers[0]
+

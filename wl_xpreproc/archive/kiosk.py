@@ -80,9 +80,10 @@ class _Copy:
 class _Assessment:
     blockers: list[str] = field(default_factory=list)
     copies: list[_Copy] = field(default_factory=list)
-    # Files no recorded digest names, each with its place in a copy and that
-    # copy: compared with the archive by `free_kiosk` alone.
-    unrecorded: list[tuple[str, str, _Copy]] = field(default_factory=list)
+    # Files no recorded digest names, each with its place in a copy and every
+    # copy holding it: compared with each copy's archive by `free_kiosk`
+    # alone, since every copy holding one must agree (the deferred minor A2).
+    unrecorded: list[tuple[str, str, list[_Copy]]] = field(default_factory=list)
     # The leftovers archive's row and what it recorded, when there is one.
     leftovers: dict | None = None
     leftover_files: dict[str, str] = field(default_factory=dict)
@@ -266,7 +267,9 @@ def _assess(kiosk_dir: Path, prefix: str) -> _Assessment:
     uncovered: dict[str, list[str]] = {}
     drinkers: list[str] = []
     laneless: list[str] = []
-    to_hash: list[tuple[str, set[str]]] = []
+    # Each file to hash, with what each copy holding it recorded: every one
+    # must have recorded its bytes now (the deferred minors A2 and A5).
+    to_hash: list[tuple[str, list[tuple[str, str]]]] = []
     for relative in files:
         if relative in skipped:
             continue
@@ -279,7 +282,8 @@ def _assess(kiosk_dir: Path, prefix: str) -> _Assessment:
         elif top in drinker_names:
             # No day copy carries it: held only by the leftovers archive.
             if relative in found.leftover_files:
-                to_hash.append((relative, {found.leftover_files[relative]}))
+                to_hash.append((relative, [("the kiosk folder's leftovers archive",
+                                            found.leftover_files[relative])]))
             elif found.leftovers is None:
                 if top not in drinkers:
                     drinkers.append(top)
@@ -303,11 +307,11 @@ def _assess(kiosk_dir: Path, prefix: str) -> _Assessment:
             holding = [copy for copy in holders if place == XCON_MANIFEST_COPY
                        or any(path.startswith(folder + "/") for path in copy.recorded)]
             if holding:
-                found.unrecorded.append((relative, place, holding[0]))
+                found.unrecorded.append((relative, place, holding))
             else:
                 uncovered.setdefault(top, []).append(relative)
             continue
-        digests = {copy.recorded[place] for copy in holders if place in copy.recorded}
+        digests = [(copy.where, copy.recorded[place]) for copy in holders if place in copy.recorded]
         if digests:
             to_hash.append((relative, digests))
         else:
@@ -322,11 +326,21 @@ def _assess(kiosk_dir: Path, prefix: str) -> _Assessment:
         return found
 
     changed: dict[str, list[str]] = {}
+    disagree: list[str] = []
     for relative, digests in to_hash:
-        if blake3_file(kiosk_dir / relative) not in digests:
+        now = blake3_file(kiosk_dir / relative)
+        apart = [where for where, digest in digests if digest != now]
+        if len(apart) == len(digests):
             changed.setdefault(relative.partition("/")[0], []).append(relative)
+        elif apart:
+            # Every copy holding a file must hold it as it is: one that
+            # recorded other bytes means the shared record changed between
+            # copies, which a person must look at before the folder goes.
+            disagree.append(f"{relative} differs from what {_shown(apart)} recorded, though the other copies "
+                            "recorded it as it is: the copies disagree")
     found.blockers += [f"{top}/: {len(names_)} file(s) differ from what their archived copies recorded: "
                        f"{_shown(names_)}" for top, names_ in changed.items()]
+    found.blockers += disagree
     return found
 
 
@@ -377,15 +391,20 @@ def free_kiosk(kiosk_dir: Path, *, nas_root: Path, prefix: str = DEFAULT_PREFIX,
     # A same-size or any edit to a file no digest names would otherwise be
     # freed unseen: `free_session`'s third check, for the kiosk folder's own
     # copy of each. A rebuild that raises is a disagreement, not a crash.
+    # Every copy holding such a file is compared, not the first alone: a copy
+    # that differs means the folder and the copies disagree, and the refusal
+    # names that copy (the deferred minor A2).
     changed = []
-    for relative, place, copy in found.unrecorded:
-        artifact = artifacts[(copy.key["subject"], copy.key["session_datetime"])]
-        try:
-            same = blake3_file(kiosk_dir / relative) == hash_reconstruction(artifact, place)
-        except Exception:  # noqa: BLE001 -- nothing is changed yet, and the refusal says so
-            same = False
-        if not same:
-            changed.append(relative)
+    for relative, place, holding in found.unrecorded:
+        now = blake3_file(kiosk_dir / relative)
+        for copy in holding:
+            artifact = artifacts[(copy.key["subject"], copy.key["session_datetime"])]
+            try:
+                same = now == hash_reconstruction(artifact, place)
+            except Exception:  # noqa: BLE001 -- nothing is changed yet, and the refusal says so
+                same = False
+            if not same:
+                changed.append(f"{relative} (in {copy.where})")
     if changed:
         raise Refused(f"{len(changed)} file(s) no marker names differ from the archive's copy of them, so "
                       f"freeing would lose them: {_shown(changed)}")
