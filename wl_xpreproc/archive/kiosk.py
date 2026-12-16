@@ -318,8 +318,17 @@ def _assess(kiosk_dir: Path, prefix: str) -> _Assessment:
             uncovered.setdefault(top, []).append(relative)
     found.blockers += [f"{name} has an xcon/ and no manifest, and the kiosk's session log does not name it an "
                        "animal with no lane: none of its days can land" for name in laneless]
-    found.blockers += [f"a drinker's doses ({drinker}) are in no archive yet: the daemon archives the kiosk "
-                       "folder's leftovers once every animal-day copied from it is archived" for drinker in drinkers]
+    failed = leftovers_failure(kiosk_dir) if drinkers else None
+    if failed:
+        # The daemon made it and it failed verification, on every pass since:
+        # said, with why, rather than as an archive still to be made (the
+        # deferred minor A3, the re-review's N5).
+        found.blockers.append(f"the kiosk folder's leftovers archive failed verification, so the drinker's doses "
+                              f"({', '.join(drinkers)}) are in no verified archive: {failed}")
+    else:
+        found.blockers += [f"a drinker's doses ({drinker}) are in no archive yet: the daemon archives the kiosk "
+                           "folder's leftovers once every animal-day copied from it is archived"
+                           for drinker in drinkers]
     found.blockers += [f"{top}/: {len(names_)} file(s) are in no archived, verified copy: {_shown(names_)}"
                        for top, names_ in uncovered.items()]
     if found.blockers:
@@ -446,11 +455,36 @@ LEFTOVERS_AREA = "_kiosk"
 @dataclass(frozen=True)
 class LeftoversOutcome:
     """`archive_leftovers`' result: where the artifact was published, each
-    file's verdict, and whether all matched (the row is written only then)."""
+    file's verdict, and whether all matched (the row is written only then);
+    and, when not, why."""
 
     artifact_path: Path
     verdicts: list
     all_matched: bool
+    reason: str = ""
+
+
+#: What a failed leftovers archive leaves in its work folder on scratch, beside
+#: what it staged: why it failed. The folder is kept on a failure, as a
+#: session's `.archiving` folder is, and removed with it on a success, so the
+#: note says why the latest attempt failed, for as long as none has passed.
+LEFTOVERS_FAILED = "verification-failed.txt"
+
+
+def leftovers_work(kiosk_dir: Path) -> Path:
+    """The scratch folder `archive_leftovers` stages and writes the store in,
+    beside the kiosk folder."""
+    return Path(kiosk_dir).parent / f".{Path(kiosk_dir).name}.leftovers"
+
+
+def leftovers_failure(kiosk_dir: Path) -> str | None:
+    """Why the kiosk folder's latest leftovers archive failed verification,
+    from the note it left (`LEFTOVERS_FAILED`), or None where none failed or
+    the note cannot be read."""
+    try:
+        return (leftovers_work(kiosk_dir) / LEFTOVERS_FAILED).read_text(encoding="utf-8").strip() or None
+    except OSError:
+        return None
 
 
 #: What a drinker's folder may hold: wl-xcon files the doses of an animal
@@ -596,7 +630,7 @@ def archive_leftovers(kiosk_dir: Path, nas_root: Path, host: str, share: str, *,
 
     # Only the leftovers, under a folder named by the kiosk session, so the
     # store is `<kiosk_session>.zarr` and holds them at their own paths.
-    work = kiosk_dir.parent / f".{kiosk_dir.name}.leftovers"
+    work = leftovers_work(kiosk_dir)
     if work.exists():
         shutil.rmtree(work)
     staged = work / "files" / kiosk_session
@@ -612,10 +646,15 @@ def archive_leftovers(kiosk_dir: Path, nas_root: Path, host: str, share: str, *,
         shutil.rmtree(published)  # no row names it (checked above): what is there was never recorded
     published.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(result.path, published)
-    if manifest_digest(published) != result.manifest_digest:
-        all_matched = False
-    if not all_matched:
-        return LeftoversOutcome(published, verdicts, False)
+    share_differs = manifest_digest(published) != result.manifest_digest
+    if not all_matched or share_differs:
+        mismatched = sorted(verdict.relative_path for verdict in verdicts if not verdict.matched)
+        why = ([f"{len(mismatched)} of {len(verdicts)} file(s) did not match what their marker names: "
+                f"{_shown(mismatched)}"] if mismatched else [])
+        why += ["the share's copy differs from the store written (its manifest digest)"] if share_differs else []
+        reason = "; ".join(why)
+        (work / LEFTOVERS_FAILED).write_text(reason + "\n", encoding="utf-8")
+        return LeftoversOutcome(published, verdicts, False, reason)
     shutil.rmtree(work)
     (published / SENTINEL_NAME).write_text(datetime.datetime.now(datetime.UTC).isoformat(), encoding="utf-8")
     now = landing.to_naive_utc(datetime.datetime.now(datetime.UTC))
@@ -658,7 +697,5 @@ def archive_due_leftovers(nas_root: Path, host: str, share: str, *,
         if outcome.all_matched:
             made += 1
         else:
-            failed = sum(1 for verdict in outcome.verdicts if not verdict.matched)
-            errors.append(f"kiosk leftovers {kiosk_dir}: verification failed ({failed} of "
-                          f"{len(outcome.verdicts)} files mismatched, or the share's copy differs)")
+            errors.append(f"kiosk leftovers {kiosk_dir}: verification failed: {outcome.reason}")
     return made, errors

@@ -688,3 +688,26 @@ def test_a_kiosk_file_the_copies_recorded_apart_blocks_freeing_naming_the_copy(k
                         "it as it is: the copies disagree"]
     assert _refused_and_untouched(kiosk_dir, nas_root, prefix) == blockers[0]
 
+
+def test_a_leftovers_archive_that_keeps_failing_verification_is_named_with_why(kiosk, prefix):
+    """Every animal-day is archived and the daemon makes the leftovers
+    archive, but a drinker's doses no longer hash as its marker names, so
+    verification fails on every pass. The blocker says the leftovers archive
+    failed verification, and which file, not that the daemon has yet to make
+    it (the deferred minor A3, the re-review's N5)."""
+    root, kiosk_dir, nas_root = kiosk(spec=KIOSK_SPEC)
+    _all_ready(root, nas_root, prefix)
+    doses = kiosk_dir / "monkC" / "xcon" / "doses.jsonl"
+    doses.write_bytes(doses.read_bytes() + b"\n")
+
+    passes = [_leftovers(nas_root, prefix) for _ in range(2)]
+
+    said = ("the kiosk folder's leftovers archive failed verification, so the drinker's doses (monkC) are in no "
+            "verified archive: 1 of 2 file(s) did not match what their marker names: monkC/xcon/doses.jsonl")
+    assert kiosk_blockers_of(kiosk_dir, prefix) == [said]
+    assert _refused_and_untouched(kiosk_dir, nas_root, prefix) == said
+    for made, errors in passes:
+        assert made == 0 and len(errors) == 1 and errors[0].endswith(
+            "verification failed: 1 of 2 file(s) did not match what their marker names: monkC/xcon/doses.jsonl")
+    assert len(archive.KioskLeftoverArtifact & {"kiosk_dir": str(kiosk_dir)}) == 0
+
