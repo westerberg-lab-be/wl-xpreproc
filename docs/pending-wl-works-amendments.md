@@ -24,8 +24,8 @@ wl-xcon's XC-678 group-cage kiosk session into the pipeline; its §12 records th
 - **No staff name is published:** on a kiosk day an accepted warning's `by` names its `kind` only, with `name` and
   `account` null. The fields stay required and nullable, as they were.
 - **The NWB file is layout 2:** each trial gains `trial_in_animal`, `identity_source` and `lab_day`, and the file names
-  its kiosk session and lab day (`kiosk_session`, `lab_day` in its identity table). A rig file has the same columns,
-  `-1` or empty, and empty kiosk names. A kiosk day's description notes say the `counts` and `behind` the listing gives.
+  its kiosk session and lab day (`kiosk_session`, `lab_day` in its identity table). A rig file has none of these three
+  columns (a trial column is written only where a line carries it), and its `kiosk_session` and `lab_day` are empty. A kiosk day's description notes say the `counts` and `behind` the listing gives.
 - **Timing:** a kiosk has no second code record, so a kiosk day's codes are checked against the animal's own trial lines
   for that day. Agreeing earns tier C, and disagreeing earns D, which is held, as any D is.
 - **We suggest** you show a kiosk day's `others` beside it, and its `behind` where a record was declared short, so a
