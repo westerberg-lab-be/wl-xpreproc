@@ -306,7 +306,7 @@ def extract_ohdpi(path: Path) -> BitStream:
 def read_at_us(barcode: dict) -> int:
     """How long after an exposure starts the barcode line is read, in microseconds.
 
-    `camera_ns`, and so a row's sample time, is the exposure's start (X:274);
+    `camera_ns`, and so a row's sample time, is the exposure's start (X:277-278);
     the line is read `read_at` later. Null where wl-xeyes does not know: no
     shift. `line_bit` and `protocol` are not read (spec section 7.2).
     """
@@ -494,6 +494,26 @@ _RECORDING_EXCLUDE_SUFFIXES: dict[str, tuple[str, ...]] = {
 }
 
 
+def _xeyes_pieces(system_dir: Path) -> list[Path]:
+    """One virtual path per piece, `<system_dir>/<number>/<restarts>`, which no file is named.
+
+    **Never raises.** A recording that cannot be opened or cut into pieces is listed as one path,
+    `<number>/0`, and `extract_xeyes` raises the refusal when it opens that path: finding a session's
+    recordings must not fail for a recording the session's other systems do not depend on (it is
+    reached from the lab-time clock choice, which every system's timing waits on).
+    """
+    from wl_xpreproc.eye.xeyes import PieceRefused, XeyesUnreadable, _numbered, open_recording
+
+    found: list[tuple[int, int]] = []
+    for folder in _numbered(system_dir):
+        number = int(folder.name)
+        try:
+            found += [(number, piece.restarts) for piece in open_recording(folder).pieces()]
+        except (XeyesUnreadable, PieceRefused, ValueError, OSError):
+            found.append((number, 0))
+    return [system_dir / str(number) / str(restarts) for number, restarts in sorted(found)]
+
+
 def find_recordings(system: str, system_dir: Path) -> list[Path]:
     """Every recording of one system, sorted, or empty if the directory is absent.
 
@@ -524,14 +544,7 @@ def find_recordings(system: str, system_dir: Path) -> list[Path]:
         )
 
     if system == XEYES_SYSTEM:
-        # One virtual path per piece: `<system_dir>/<number>/<restarts>`, which no file is named.
-        from wl_xpreproc.eye.xeyes import read_xeyes
-
-        return sorted(
-            (system_dir / str(recording.number) / str(piece.restarts)
-             for recording in read_xeyes(system_dir) for piece in recording.pieces()),
-            key=lambda p: (int(p.parent.name), int(p.name)),
-        )
+        return _xeyes_pieces(system_dir)
 
     excluded = _RECORDING_EXCLUDE_SUFFIXES.get(system, ())
     return sorted(

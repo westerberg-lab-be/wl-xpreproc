@@ -9,9 +9,9 @@ import numpy as np
 import pytest
 from wl_sync.barcode import FRAME_US, decode_edges
 
-from tests.xeyes_goldens import GOLDEN, WHAT, waits_on_v1
+from tests.xeyes_goldens import GOLDEN, V1_CASES, WHAT, waits_on_v1
 from wl_xpreproc.contracts.paths import SYSTEMS, XEYES_SYSTEM
-from wl_xpreproc.eye.xeyes import open_recording
+from wl_xpreproc.eye.xeyes import PieceRefused, XeyesUnreadable, open_recording
 from wl_xpreproc.timebase.extract import (
     EXTRACTORS,
     BitStream,
@@ -53,7 +53,7 @@ def test_killed_has_no_barcode():
         assert scan_recording(XEYES_SYSTEM, path).barcodes == ()
 
 
-def test_inverted_inverts_and_two_stays_unknown(tmp_path):
+def test_an_inverted_line_inverts_the_bits_the_extractor_reads(tmp_path):
     folder = tmp_path / "1"
     shutil.copytree(GOLDEN["1000"] / "1", folder)
     plain = open_recording(folder).pieces()[0].barcode_bits()
@@ -103,9 +103,76 @@ def test_a_stream_keeps_unknown_spans_apart_from_gaps():
     assert stream.unknown_spans == () and stream.gaps == ()
 
 
+def test_an_unknown_span_in_a_stream_drops_exactly_the_barcode_it_overlaps(monkeypatch):
+    real = extract_xeyes(GOLDEN["1000"] / "1" / "0")
+    first = decode_edges(list(real.edges))[0]
+    span = (first.start_us + FRAME_US // 2, first.start_us + FRAME_US // 2 + 500)
+    patched = BitStream(edges=real.edges, fs_hz=real.fs_hz, n_samples=real.n_samples, unknown_spans=(span,))
+    monkeypatch.setitem(EXTRACTORS, XEYES_SYSTEM, lambda path: patched)
+    scan = scan_recording(XEYES_SYSTEM, GOLDEN["1000"] / "1" / "0")
+    assert [b.value for b in scan.barcodes] == [WHAT["barcodes"][1]["value"]]
+    assert scan.n_barcodes_dropped == 1
+
+
+def test_unknown_bits_reach_the_streams_unknown_spans_and_not_its_missing_frames(monkeypatch):
+    path = GOLDEN["1000"] / "1" / "0"
+    real = extract_xeyes(path)
+    piece = open_recording(path.parent).pieces()[0]
+    bits = piece.barcode_bits().copy()
+    bits[100:105] = 2
+    monkeypatch.setattr(type(piece), "barcode_bits", lambda self: bits)
+    stream = extract_xeyes(path)
+    assert stream.unknown_spans != () and real.unknown_spans == ()
+    (start, stop), = stream.unknown_spans
+    assert start == round(99 / stream.fs_hz * 1e6) and stop == round(105 / stream.fs_hz * 1e6)
+    assert stream.n_frames_missing == real.n_frames_missing and stream.gaps == real.gaps
+
+
+def test_find_recordings_never_raises_and_the_extractor_refuses_what_it_cannot_cut(tmp_path):
+    folder = tmp_path / "xeyes" / "1"
+    shutil.copytree(GOLDEN["1000"] / "1", folder)
+    rows = np.fromfile(folder / "live.bin", dtype=open_recording(folder).rows.dtype)
+    rows["restarts"][100:200] = 1  # then back to 0: restarts go back
+    rows.tofile(folder / "live.bin")
+    found = find_recordings(XEYES_SYSTEM, tmp_path / "xeyes")
+    assert [p.relative_to(tmp_path / "xeyes").as_posix() for p in found] == ["1/0"]
+    with pytest.raises(PieceRefused, match="goes back from restarts"):
+        extract_xeyes(found[0])
+
+
+def test_find_recordings_lists_an_unreadable_recording_as_one_path(tmp_path):
+    folder = tmp_path / "xeyes" / "3"
+    shutil.copytree(GOLDEN["1000"] / "1", folder)
+    (folder / "live.json").write_text(json.dumps({"format": "not xeyes"}))
+    found = find_recordings(XEYES_SYSTEM, tmp_path / "xeyes")
+    assert [p.relative_to(tmp_path / "xeyes").as_posix() for p in found] == ["3/0"]
+    with pytest.raises(XeyesUnreadable):
+        extract_xeyes(found[0])
+
+
 @waits_on_v1("barcode_unknown")
 def test_a_golden_header_barcode_of_two_is_an_unknown_span():
-    raise AssertionError("un-gated by Task 17")
+    xeyes_dir = V1_CASES["barcode_unknown"]
+    paths = find_recordings(XEYES_SYSTEM, xeyes_dir)
+    assert paths
+    saw_unknown = False
+    for path in paths:
+        piece = next(p for p in open_recording(path.parent).pieces() if p.restarts == int(path.name))
+        stream = extract_xeyes(path)
+        unknown = np.flatnonzero(piece.barcode_bits() == 2)
+        saw_unknown |= bool(unknown.size)
+        fs = stream.fs_hz
+        offsets = piece.offsets()
+        for row in unknown:
+            at = round(int(offsets[row]) / fs * 1e6) + read_at_us(piece.recording.about["barcode"])
+            assert any(a <= at <= b for a, b in stream.unknown_spans), f"row {row} is in no unknown span"
+        assert stream.n_frames_missing == int(offsets[-1] + 1 - offsets.size)  # the holes alone
+        scan = scan_recording(XEYES_SYSTEM, path)
+        assert all(barcode_clear_of_gaps(b, stream.gaps + stream.unknown_spans) for b in scan.barcodes)
+        decoded = decode_edges(list(stream.edges))
+        assert scan.n_barcodes_dropped == sum(
+            not barcode_clear_of_gaps(b, stream.gaps + stream.unknown_spans) for b in decoded)
+    assert saw_unknown
 
 
 def test_the_pieces_open_and_count_what_extract_reads():
