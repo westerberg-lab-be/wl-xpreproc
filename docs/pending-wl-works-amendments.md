@@ -1,9 +1,35 @@
 # Amendments to wl-works
 
-**Twenty-five are outstanding: two opened 2026-08-22, one 2026-09-28, one 2026-09-29, two 2026-09-30, one 2026-10-01, one 2026-10-05, one 2026-10-14, one 2026-10-18, one 2026-11-07, one 2026-11-20, two 2026-11-24, two 2026-11-28, one 2026-11-29, one 2026-11-30, one 2026-12-01, one 2026-12-02, two 2026-12-03, two 2026-12-05, one 2026-12-07.** The earlier two
+**Twenty-six are outstanding: two opened 2026-08-22, one 2026-09-28, one 2026-09-29, two 2026-09-30, one 2026-10-01, one 2026-10-05, one 2026-10-14, one 2026-10-18, one 2026-11-07, one 2026-11-20, two 2026-11-24, two 2026-11-28, one 2026-11-29, one 2026-11-30, one 2026-12-01, one 2026-12-02, two 2026-12-03, two 2026-12-05, one 2026-12-07, one 2026-12-14.** The earlier two
 batches are closed; their records are kept below, because
 [`specs/2026-08-12-wl-preproc-design.md`](superpowers/specs/2026-08-12-wl-preproc-design.md)
 §14 items 10–11 point at it and a reference that dead-ends teaches nothing.
+
+---
+
+# OPEN — the kiosk intake: one session per animal per lab day, and what its listing entry says of the kiosk
+
+**Added by the kiosk intake (2026-12-14).** Opened with
+[`specs/2026-12-13-kiosk-intake-design.md`](superpowers/specs/2026-12-13-kiosk-intake-design.md), which takes
+wl-xcon's XC-678 group-cage kiosk session into the pipeline; its §12 records the requester's decisions after review.
+**Shipped at that merge** (`0ea3c62`), not before. No kiosk session reaches this host until wl-xcon's kiosk work merges.
+
+- **What a kiosk session becomes:** one session per animal per lab day (Brussels), each a complete folder of its own,
+  listed like any session under the animal's id. Its trials, runs and events are that animal's of that day only:
+  no other animal's code is in its tables or its NWB file.
+- **`SessionEntry` gains `kiosk`**, present only on a kiosk animal's lab day and **absent**, not null, from a rig
+  session's entry, so a rig entry and its digest are unchanged. It is `{session_id, lab_day, others, counts,
+  behind}`; [`ops/lab-host-protocol.md`](ops/lab-host-protocol.md) gives each part's meaning. `session_listing.json`
+  is re-exported.
+- **No staff name is published:** on a kiosk day an accepted warning's `by` names its `kind` only, with `name` and
+  `account` null. The fields stay required and nullable, as they were.
+- **The NWB file is layout 2:** each trial gains `trial_in_animal`, `identity_source` and `lab_day`, and the file names
+  its kiosk session and lab day (`kiosk_session`, `lab_day` in its identity table). A rig file has none of these three
+  columns (a trial column is written only where a line carries it), and its `kiosk_session` and `lab_day` are empty. A kiosk day's description notes say the `counts` and `behind` the listing gives.
+- **Timing:** a kiosk has no second code record, so a kiosk day's codes are checked against the animal's own trial lines
+  for that day. Agreeing earns tier C, and disagreeing earns D, which is held, as any D is.
+- **We suggest** you show a kiosk day's `others` beside it, and its `behind` where a record was declared short, so a
+  short day is not read as a whole one.
 
 ---
 
