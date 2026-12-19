@@ -1,6 +1,7 @@
 # Reading wl-xeyes' eye files — design
 
-**Status:** draft for the requester's approval, 2026-12-19. The approach was chosen in conversation that day (§4).
+**Status:** approved by the requester, 2026-12-19, with pupil − P1 calibrated too (§11). The approach was chosen in
+conversation that day (§4).
 
 **Sources.** wl-xeyes is read at its `main` 176af7c (build-1 merged). Citations use these short names:
 - `X:<line>` is `docs/contracts/xeyes-files.md`.
@@ -84,7 +85,7 @@ What a row says, per eye:
 **Non-goals**
 - Video, patches and `improved/<n>/` are not read. Nothing here needs the storage root, whose place in the lab is
   undecided (X:51-52). A re-read is a later piece, chosen by number by the analyst, as wl-xeyes suggests (A:122-123).
-- `coarse` (pupil − P1) is carried into the file but not calibrated or detected on (§11, question 1).
+- Saccade detection on `coarse` (pupil − P1). It is calibrated and published (§8), but detection stays on `fine`.
 - A lab-time session (no sync box, no NI) is not placed by `lab_ns`. It stays tier D, as a session with any eye tracker
   is today (`timebase/clock.py:250-259`). Placing by `lab_ns` is a named follow-up (§10).
 - The behaviour cameras (wl-xcamacq) and the eye box's own outputs are out of scope.
@@ -233,6 +234,11 @@ decodable barcode is rejected with the existing reason, never placed by copy.
 - **Late images are used** (my call): live mark 5 with judged mark 0. The image is good, and its number is in
   `refused_fine_*` with its true `mid_ns`. Lateness mattered only live (X:68). The usable number is therefore `fine_*`
   where the live mark is 0, else `refused_fine_*` where the judged mark is 0.
+- **`coarse` (pupil − P1) is calibrated too** (the requester's decision, 2026-12-19; wl-xeyes' ask, A:72). Its own map
+  is fitted from the same dots, by the same model and the same per-rerun rule as `fine`'s, from the dots where both
+  `coarse` marks are 0. Its usable samples follow the judged `coarse` mark, by the same table as `fine`'s. Its calibrated
+  gaze is published beside `fine`'s, with its own validity and its own calibration table. Detection, the consensus and
+  the main sequence stay on `fine`.
 - **wl-xcon's on-screen eye map** (`xcon/eye_calibration.yaml`, applied at `schema/eye.py:733`) is used for a wl-xeyes
   session only once wl-xcon states that it is fitted to `fine` in camera pixels, per eye. wl-xcon is asked. Until then,
   the map is our own fit from the dots. A map is never carried forward across trackers: the carry-forward at
@@ -254,7 +260,7 @@ decodable barcode is rejected with the existing reason, never placed by copy.
   and whichever of the two merges second renumbers and refreezes, as the kiosk intake and eye maps did. For a wl-xeyes session:
   - `pupil_{eye}` is `pupil_mm`;
   - each eye's marks (live and judged) are a column beside its validity table;
-  - `coarse` is a raw series of its own;
+  - `coarse` is published raw and calibrated (`gaze_coarse_{eye}`), with its own validity and calibration tables;
   - the cross-check is in the notes;
   - the pieces and the gaps between them are an interval table.
   An OpenIris file changes only in its layout number. Its frozen cases still read.
@@ -276,16 +282,18 @@ decodable barcode is rejected with the existing reason, never placed by copy.
 
 ## 11. Questions the requester holds
 
-1. **`coarse` (pupil − P1).** wl-xeyes asks that we take it as a second raw definition beside P1 − P4 (A:72). This
-   design publishes it raw and does not calibrate or detect on it. Is that enough for now?
-2. **Replying to wl-xeyes for version 1.** The reply would say:
+Both were answered on 2026-12-19.
+
+1. **`coarse` (pupil − P1).** wl-xeyes asks that we take it as a second raw definition beside P1 − P4 (A:72).
+   **Answer: calibrate it too** (§8). Detection stays on `fine`.
+2. **Replying to wl-xeyes for version 1.** **Answer: send it.** The reply says:
    - we read the row by name from `live.json`, so 440 bytes, or any later size, is fine;
    - the folder name is `xeyes`;
    - we agree to version 1;
    - for `improved/`, none by itself: the analyst names the number;
    - we use late numbers.
 
-   This is sent through Xcon when the design is approved.
+   It is sent through Xcon with the design's other asks (§13, §7.1, §8).
 
 ## 12. Constraints
 
