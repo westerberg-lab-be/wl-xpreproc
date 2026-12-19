@@ -1,0 +1,846 @@
+"""wl-xeyes' files, read by column name and cut into pieces (design spec
+2026-12-19-xeyes-reader-design.md sections 7.1, 8 and 15.1-15.2).
+
+Every claim about what a recording holds is tested on wl-xeyes' own goldens,
+as wl-xeyes wrote them. A fault no golden holds is made in a copy under
+`tmp_path`, from a golden, one column at a time: those are inputs to a rule,
+never a stand-in for a golden that does not exist yet. What waits on
+version 1's goldens is gated by `waits_on_v1`.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import tracemalloc
+from collections import deque
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from tests.xeyes_goldens import GOLDEN, V1_CASES, WHAT, waits_on_v1
+from wl_xpreproc.contracts.paths import XEYES_SYSTEM
+from wl_xpreproc.eye.ohdpi import FrameGap
+from wl_xpreproc.eye.xeyes import (
+    BARCODE_UNKNOWN,
+    CLOCK_TRUSTED,
+    DOUBTED_NS,
+    FORMAT,
+    LAB_IS_ARRIVAL,
+    LEVEL_TOLERANCE,
+    NOTE_CODES,
+    READ_VERSIONS,
+    RECORDINGS_FORMAT,
+    REQUIRED_COLUMNS,
+    SETTLE_IMAGES,
+    Mark,
+    Note,
+    PieceRefused,
+    XeyesPiece,
+    XeyesUnreadable,
+    camera_holes,
+    open_recording,
+    piece_holes,
+    read_xeyes,
+    session_over,
+    whole_rows,
+)
+
+EYES = ("left", "right")
+
+
+def _piece(rate: str) -> XeyesPiece:
+    (piece,) = open_recording(GOLDEN[rate] / "1").pieces()
+    return piece
+
+
+def _copy(tmp_path: Path, source: Path, number: int = 1) -> Path:
+    """A golden recording's folder copied to `tmp_path/xeyes/<number>`."""
+    folder = tmp_path / "xeyes" / str(number)
+    shutil.copytree(source, folder)
+    return folder
+
+
+def _rows(folder: Path) -> np.ndarray:
+    """The copy's rows, decoded, to be changed and written back with `_write`."""
+    return np.fromfile(folder / "live.bin", dtype=open_recording(folder).rows.dtype)
+
+
+def _write(folder: Path, rows: np.ndarray) -> None:
+    rows.tofile(folder / "live.bin")
+
+
+def _about(folder: Path) -> dict:
+    return json.loads((folder / "live.json").read_text())
+
+
+def _set_about(folder: Path, about: dict) -> None:
+    (folder / "live.json").write_text(json.dumps(about))
+
+
+def _add_events(folder: Path, *events: dict) -> None:
+    with (folder / "events.jsonl").open("a") as file:
+        for event in events:
+            file.write(json.dumps(event) + "\n")
+
+
+# --- The constants other tasks build on --------------------------------------------------------------
+
+
+def test_the_constants_are_wl_xeyes():
+    """X:181 numbers `sample_flags`' bits, X:71 the marks, P:39 the doubted second."""
+    assert (FORMAT, RECORDINGS_FORMAT, READ_VERSIONS) == ("xeyes-files", "xeyes-recordings", frozenset({0}))
+    assert (CLOCK_TRUSTED, LAB_IS_ARRIVAL, DOUBTED_NS, BARCODE_UNKNOWN) == (2, 4, 1_000_000_000, 2)
+    assert [(m.name, int(m)) for m in Mark] == [
+        ("GOOD", 0), ("BLINK", 1), ("P1_LOST", 2), ("P4_LOST", 3),
+        ("PUPIL_LOST", 4), ("LATE", 5), ("NOT_BELIEVABLE", 6), ("NO_IMAGE", 7),
+    ]
+    assert NOTE_CODES == frozenset({
+        "session_null", "recording_missing", "recording_empty", "not_closed", "cut_row", "rows_lost",
+        "lost_while_recording", "exposure_after_arrival", "rate_off", "piece_refused",
+    })
+    assert (SETTLE_IMAGES, LEVEL_TOLERANCE) == (5, 0.25)
+    assert XeyesPiece.system == XEYES_SYSTEM
+
+
+# --- Columns by name ---------------------------------------------------------------------------------
+
+
+def test_columns_are_taken_by_name():
+    recording = open_recording(GOLDEN["1000"] / "1")
+    columns = recording.about["rows"]["columns"]
+
+    assert isinstance(recording.rows, np.memmap)
+    assert list(recording.rows.dtype.names) == [c["name"] for c in columns]
+    assert recording.rows.dtype.itemsize == 440
+    assert all(recording.rows.dtype.fields[c["name"]][1] == c["offset"] for c in columns)
+    assert recording.rows.dtype["reserved"].shape == (5,)
+
+
+def test_a_wider_row_reads_the_same_columns(tmp_path):
+    """A later row size, `improved/`'s 448 bytes say, reads the same (spec section 3's anti-goal)."""
+    folder = _copy(tmp_path, GOLDEN["500"] / "1")
+    rows = _rows(folder)
+    about = _about(folder)
+    wide = np.zeros(len(rows), dtype=np.dtype({"names": ["row", "more"], "formats": [("V440"), "<u8"],
+                                               "offsets": [0, 440], "itemsize": 448}))
+    wide["row"] = rows.view("V440")
+    wide["more"] = 7
+    wide.tofile(folder / "live.bin")
+    about["rows"]["bytes"] = 448
+    about["rows"]["columns"].append({"name": "more", "type": "u64", "offset": 440})
+    _set_about(folder, about)
+
+    recording = open_recording(folder)
+    piece = recording.pieces()[0]
+
+    assert recording.rows.dtype.itemsize == 448 and recording.cut_bytes == 0
+    assert (recording.rows["more"] == 7).all()
+    golden = _piece("500")
+    for eye in EYES:
+        np.testing.assert_array_equal(piece.fine(eye), golden.fine(eye))
+    np.testing.assert_array_equal(piece.offsets(), golden.offsets())
+
+
+def test_another_format_or_version_is_unreadable(tmp_path):
+    folder = _copy(tmp_path, GOLDEN["500"] / "1")
+    about = _about(folder)
+
+    _set_about(folder, {**about, "version": 99})
+    with pytest.raises(XeyesUnreadable, match="version 99"):
+        open_recording(folder)
+
+    _set_about(folder, {**about, "format": "xeyes-improved"})
+    with pytest.raises(XeyesUnreadable, match="xeyes-improved"):
+        open_recording(folder)
+
+
+def test_a_missing_column_is_unreadable(tmp_path):
+    folder = _copy(tmp_path, GOLDEN["500"] / "1")
+    about = _about(folder)
+    about["rows"]["columns"] = [c for c in about["rows"]["columns"] if c["name"] != "right_judged_fine_mark"]
+    _set_about(folder, about)
+
+    with pytest.raises(XeyesUnreadable, match="right_judged_fine_mark"):
+        open_recording(folder)
+
+
+def test_every_required_column_is_named_in_every_golden():
+    assert len(REQUIRED_COLUMNS) == 11 + 2 * 16
+    for name in ("1000", "500", "killed", "deeper"):
+        for recording in read_xeyes(GOLDEN[name]):
+            assert set(REQUIRED_COLUMNS) <= set(recording.rows.dtype.names)
+
+
+def test_a_folder_without_live_json_is_unreadable(tmp_path):
+    (tmp_path / "1").mkdir()
+    with pytest.raises(XeyesUnreadable, match="live.json"):
+        open_recording(tmp_path / "1")
+
+
+def test_an_unknown_column_type_is_unreadable(tmp_path):
+    folder = _copy(tmp_path, GOLDEN["500"] / "1")
+    about = _about(folder)
+    about["rows"]["columns"][0]["type"] = "q64"
+    _set_about(folder, about)
+
+    with pytest.raises(XeyesUnreadable, match="q64"):
+        open_recording(folder)
+
+
+def test_whole_rows_and_the_cut_bytes(tmp_path):
+    assert whole_rows(881, 440) == (2, 1)
+    assert whole_rows(880, 440) == (2, 0)
+    assert whole_rows(0, 440) == (0, 0)
+
+    folder = _copy(tmp_path, GOLDEN["killed"] / "1")
+    with (folder / "live.bin").open("ab") as file:
+        file.write(bytes(37))
+    recording = open_recording(folder)
+
+    assert (len(recording.rows), recording.cut_bytes) == (168, 37)
+    assert [p.n_rows for p in recording.pieces()] == [168]
+    assert [(n.code, n.where) for n in recording.notes()] == [("not_closed", "recording 1"), ("cut_row", "recording 1")]
+    assert recording.notes()[1].text == "live.bin: cut 37 bytes into row 168"
+
+
+# --- Recordings and pieces ---------------------------------------------------------------------------
+
+
+def test_the_1000_golden_is_one_piece_of_2000_rows():
+    (piece,) = open_recording(GOLDEN["1000"] / "1").pieces()
+    assert (piece.segment_id, piece.n_rows, piece.fs_hz) == ("1/0", 2000, 1000.0)
+    assert (piece.offsets() == np.arange(2000)).all() and piece.frame_gaps() == ()
+    assert piece.offsets().dtype == np.int64
+
+
+def test_the_500_golden_is_one_piece_of_1000_rows():
+    (piece,) = open_recording(GOLDEN["500"] / "1").pieces()
+    assert (piece.segment_id, piece.n_rows, piece.fs_hz) == ("1/0", 1000, 500.0)
+    assert (piece.offsets() == np.arange(1000)).all() and piece.frame_gaps() == ()
+
+
+def test_killed_is_two_recordings_and_the_first_is_noted_not_closed():
+    first, second = read_xeyes(GOLDEN["killed"])
+    assert [p.n_rows for p in first.pieces()] == [168] and [p.n_rows for p in second.pieces()] == [400]
+    assert [n.code for n in first.notes()] == ["not_closed"] and second.notes() == []
+    assert (first.number, second.number, first.closed, second.closed) == (1, 2, False, True)
+    assert [p.segment_id for p in (*first.pieces(), *second.pieces())] == ["1/0", "2/0"]
+    assert first.notes()[0] == Note(
+        "not_closed", "recording 1",
+        "not closed: the recording stopped without its end, after pulse 5167 of run 1015568748",
+    )
+
+
+def test_a_recording_says_what_live_json_says():
+    recording = open_recording(GOLDEN["1000"] / "1")
+    assert (recording.number, recording.rate_hz, recording.session, recording.closed) == (1, 1000.0, "example-1000", True)
+    assert recording.cut_bytes == 0
+    assert [e["event"] for e in recording.events][:1] == ["opened"]
+    assert open_recording(GOLDEN["deeper"] / "1").session is None
+
+
+def test_the_whole_goldens_have_no_notes():
+    for name in ("1000", "500", "deeper"):
+        assert [r.notes() for r in read_xeyes(GOLDEN[name])] == [[]]
+
+
+def test_read_xeyes_takes_numbered_folders_with_a_live_json_in_number_order(tmp_path):
+    _copy(tmp_path, GOLDEN["killed"] / "2", number=10)
+    _copy(tmp_path, GOLDEN["killed"] / "1", number=2)
+    (tmp_path / "xeyes" / "3").mkdir()           # its program stopped before it began
+    (tmp_path / "xeyes" / "07").mkdir()          # not a recording's name
+    shutil.copy(GOLDEN["killed"] / "1" / "live.json", tmp_path / "xeyes" / "07" / "live.json")
+
+    assert [r.folder.name for r in read_xeyes(tmp_path / "xeyes")] == ["2", "10"]
+
+
+def test_a_piece_is_a_frozen_slice_of_its_recording():
+    recording = open_recording(GOLDEN["500"] / "1")
+    (piece,) = recording.pieces()
+    assert (piece.recording, piece.restarts, piece.rows) == (recording, 0, slice(0, 1000))
+    with pytest.raises(AttributeError):
+        piece.restarts = 1  # type: ignore[misc]
+
+
+# --- What a row says: marks, numbers, losses ---------------------------------------------------------
+
+
+@pytest.mark.parametrize("rate", ["1000", "500"])
+def test_the_marks_are_where_what_json_says(rate):
+    piece, r = _piece(rate), int(rate) / 1000
+    for eye, what in WHAT["eyes"].items():
+        loss = piece.loss(eye)
+        # Losses, the dropped image and the late image match what.json EXACTLY (spec section 15.5): no other row.
+        a, b = what["p4_lost_ms"]
+        assert np.flatnonzero(loss.feature_lost & ~loss.blink).tolist() == list(range(round(a * r), round(b * r)))
+        assert np.flatnonzero(loss.unreadable).tolist() == [round(what["dropped_ms"] * r)]
+        # Blinks only CONTAIN the shut interval: the marks start at the lid's closing (spec section 15.5).
+        lo, hi = what["shut_ms"]
+        assert loss.blink[round(lo * r):round(hi * r)].all()
+        late = round(what["late_ms"] * r)
+        assert not loss.lost[late] and np.isfinite(piece.fine(eye)[late]).all()
+        assert np.flatnonzero(piece.marks(eye)[:, 0] == Mark.LATE).tolist() == [late]
+        assert piece.marks(eye)[late, 1] == Mark.GOOD
+        assert piece.fine(eye)[late, 0] == piece.recording.rows[f"{eye}_refused_fine_x"][late]
+
+
+@pytest.mark.parametrize("rate", ["1000", "500"])
+def test_a_number_is_there_exactly_where_the_judged_mark_is_good(rate):
+    """`fine` is the live number where the live mark is good, else the late one where the judged mark is."""
+    piece = _piece(rate)
+    rows = piece.recording.rows
+    for eye in EYES:
+        for signal, loss in (("fine", piece.loss(eye)), ("coarse", piece.coarse_loss(eye))):
+            values = getattr(piece, signal)(eye)
+            usable = ~(loss.lost | loss.unreadable)
+            assert values.shape == (piece.n_rows, 2) and values.dtype == np.float64
+            assert (np.isfinite(values).all(axis=1) == usable).all()
+            live = rows[f"{eye}_{signal}_mark"] == Mark.GOOD
+            np.testing.assert_array_equal(values[live, 0], rows[f"{eye}_{signal}_x"][live])
+            np.testing.assert_array_equal(values[live, 1], rows[f"{eye}_{signal}_y"][live])
+            late = ~live & (rows[f"{eye}_judged_{signal}_mark"] == Mark.GOOD)
+            np.testing.assert_array_equal(values[late, 1], rows[f"{eye}_refused_{signal}_y"][late])
+
+
+@pytest.mark.parametrize("rate", ["1000", "500"])
+def test_coarse_losses_follow_the_judged_coarse_mark(rate):
+    piece, r = _piece(rate), int(rate) / 1000
+    for eye, what in WHAT["eyes"].items():
+        loss = piece.coarse_loss(eye)
+        assert np.flatnonzero(loss.unreadable).tolist() == [round(what["dropped_ms"] * r)]
+        lo, hi = what["shut_ms"]
+        assert loss.blink[round(lo * r):round(hi * r)].all()
+        judged = piece.marks(eye)[:, 3]
+        assert (loss.blink == (judged == Mark.BLINK)).all()
+
+
+def test_a_row_whose_image_did_not_come_is_a_counted_unreadable_row():
+    """Spec section 15.2: it is a row, unusable as mark 7, never a FrameGap."""
+    piece = _piece("1000")
+    for eye, what in WHAT["eyes"].items():
+        dropped = what["dropped_ms"]
+        assert piece.recording.rows[f"{eye}_came"][dropped] == 0
+        assert piece.marks(eye)[dropped].tolist() == [Mark.NO_IMAGE] * 4
+        assert piece.loss(eye).unreadable[dropped] and piece.coarse_loss(eye).unreadable[dropped]
+    assert piece.frame_gaps() == () and piece.offsets()[-1] == piece.n_rows - 1
+
+
+_TABLE = {Mark.BLINK: "blink", Mark.P1_LOST: "feature_lost", Mark.P4_LOST: "feature_lost",
+          Mark.PUPIL_LOST: "feature_lost", Mark.LATE: "unreadable", Mark.NOT_BELIEVABLE: "feature_lost",
+          Mark.NO_IMAGE: "unreadable"}
+
+
+@pytest.mark.parametrize("mark", list(_TABLE), ids=[m.name for m in _TABLE])
+def test_each_judged_mark_is_one_kind_of_loss(tmp_path, mark):
+    """Spec section 8's table, mark by mark: the goldens hold no 2, 4, 6, or judged 5."""
+    folder = _copy(tmp_path, GOLDEN["500"] / "1")
+    rows = _rows(folder)
+    for name in ("fine_mark", "judged_fine_mark"):
+        rows[f"left_{name}"][700] = mark
+    rows["left_fine_x"][700] = rows["left_fine_y"][700] = np.nan
+    _write(folder, rows)
+    (piece,) = open_recording(folder).pieces()
+
+    loss = piece.loss("left")
+    kinds = {kind for kind in ("blink", "feature_lost", "unreadable") if getattr(loss, kind)[700]}
+    assert kinds == {_TABLE[mark]}
+    assert not np.isfinite(piece.fine("left")[700]).any()
+    assert not piece.coarse_loss("left").lost[700] and not piece.coarse_loss("left").unreadable[700]
+
+
+def test_a_row_whose_image_did_not_come_is_unreadable_whatever_its_marks_say(tmp_path):
+    folder = _copy(tmp_path, GOLDEN["500"] / "1")
+    rows = _rows(folder)
+    rows["left_came"][700] = 0
+    _write(folder, rows)
+    (piece,) = open_recording(folder).pieces()
+
+    assert piece.marks("left")[700].tolist() == [Mark.GOOD] * 4
+    assert piece.loss("left").unreadable[700] and piece.coarse_loss("left").unreadable[700]
+    assert not piece.loss("right").unreadable[700]
+
+
+def test_marks_are_live_and_judged_fine_then_coarse():
+    piece = _piece("500")
+    rows = piece.recording.rows
+    for eye in EYES:
+        marks = piece.marks(eye)
+        assert marks.shape == (1000, 4) and marks.dtype == np.uint8
+        for k, name in enumerate(("fine_mark", "judged_fine_mark", "coarse_mark", "judged_coarse_mark")):
+            np.testing.assert_array_equal(marks[:, k], rows[f"{eye}_{name}"])
+
+
+def test_pupil_is_pupil_mm_under_an_unprefixed_key():
+    piece = _piece("500")
+    for eye in EYES:
+        assert piece.pupil_columns(eye) == ("pupil_mm",)
+        pupil = piece.pupil(eye)
+        assert set(pupil) == set(piece.pupil_columns(eye))
+        assert pupil["pupil_mm"].dtype == np.float64
+        np.testing.assert_array_equal(pupil["pupil_mm"], piece.recording.rows[f"{eye}_pupil_mm"])
+
+
+def test_the_times_are_int64_copies_of_their_columns():
+    piece = _piece("1000")
+    rows = piece.recording.rows
+    for method, column in (("mid_ns", "mid_ns"), ("mid_error_ns", "mid_error_ns"),
+                           ("lab_ns", "lab_ns"), ("lab_error_ns", "lab_error_ns")):
+        values = getattr(piece, method)()
+        assert values.dtype == np.int64 and not isinstance(values, np.memmap)
+        np.testing.assert_array_equal(values, rows[column].astype(np.int64))
+
+
+# --- The barcode -------------------------------------------------------------------------------------
+
+
+def test_the_barcode_bits_are_the_header_barcode():
+    piece = _piece("1000")
+    bits = piece.barcode_bits()
+    assert bits.dtype == np.uint8
+    np.testing.assert_array_equal(bits, piece.recording.rows["barcode"])
+    assert set(np.unique(bits)) == {0, 1}
+
+
+def test_an_inverted_line_inverts_the_bits(tmp_path):
+    folder = _copy(tmp_path, GOLDEN["1000"] / "1")
+    about = _about(folder)
+    about["barcode"]["inverted"] = True
+    _set_about(folder, about)
+
+    (piece,) = open_recording(folder).pieces()
+    np.testing.assert_array_equal(piece.barcode_bits(), 1 - _piece("1000").barcode_bits())
+
+
+@waits_on_v1("barcode_unknown")
+def test_a_header_barcode_of_two_stays_two_inverted_or_not():
+    for recording in read_xeyes(V1_CASES["barcode_unknown"]):
+        for piece in recording.pieces():
+            header = piece.recording.rows["barcode"][piece.rows]
+            unknown = header == BARCODE_UNKNOWN
+            assert (piece.barcode_bits()[unknown] == BARCODE_UNKNOWN).all()
+    assert any((r.rows["barcode"] == BARCODE_UNKNOWN).any() for r in read_xeyes(V1_CASES["barcode_unknown"]))
+
+
+# --- What wl-xeyes promises --------------------------------------------------------------------------
+
+
+def test_promised_is_wl_xeyes_rows():
+    piece_1000, piece_500 = _piece("1000"), _piece("500")
+    assert np.flatnonzero(piece_1000.promised()).tolist() == list(range(500, 800))
+    assert np.flatnonzero(piece_500.promised()).tolist() == list(range(250, 400))
+    first, second = read_xeyes(GOLDEN["killed"])
+    assert not first.pieces()[0].promised().any()
+    assert second.pieces()[0].promised().sum() == 150
+    assert piece_1000.promised().dtype == np.bool_
+
+
+# --- Holes: the camera's clock against the pulse count (spec section 15.1) ---------------------------
+
+PERIOD = 2_000_000
+
+
+def shifted(n, at, by, until=None, step=1.0):
+    """(pulse, came, camera_ns): n rows one pulse apart, each image `step` periods after the one before,
+    and camera_ns moved by `by` periods from row `at` (to `until`)."""
+    pulse = np.arange(n, dtype=np.uint64) + 5000
+    came = np.ones(n, dtype=np.uint8)
+    moved = np.zeros(n)
+    moved[at:until] = by
+    camera_ns = np.round((np.arange(n) * step + moved) * PERIOD).astype(np.int64) + 40_000
+    return pulse, came, camera_ns
+
+
+def _reference_camera_holes(pulse, came, camera_ns):
+    """The design's body, verbatim (plan, Task 3), with C14's bounded `recent`. `camera_holes` must
+    give exactly this; it is only faster."""
+    holes = np.zeros(len(pulse), dtype=np.int64)
+    seen = np.flatnonzero(came == 1)
+    if len(seen) < 2:
+        return holes
+    p, c = pulse[seen].astype(np.int64), camera_ns[seen].astype(np.int64)
+    single = np.diff(p) == 1
+    if not single.any():
+        raise PieceRefused("no two images one pulse apart, to measure the camera's period")
+    period = float(np.median(np.diff(c)[single]))
+    r = (c - c[0]) / period - (p - p[0])
+    recent = deque([r[0]], maxlen=SETTLE_IMAGES)
+    for i in range(1, len(r)):
+        level = float(np.median(recent))
+        if abs(r[i] - level) <= LEVEL_TOLERANCE:
+            recent.append(r[i])
+            continue
+        window = r[i:i + SETTLE_IMAGES]
+        if len(window) < SETTLE_IMAGES or np.abs(window - r[i]).max() > LEVEL_TOLERANCE:
+            continue
+        shift = float(np.median(window)) - level
+        k = round(shift)
+        if k < 1 or abs(shift - k) > LEVEL_TOLERANCE:
+            raise PieceRefused(
+                f"the camera's clock moves {shift:+.2f} periods against the pulses at row {int(seen[i])}, and stays")
+        holes[seen[i]] = k
+        recent = deque(window, maxlen=SETTLE_IMAGES)
+    return holes
+
+
+def test_the_goldens_late_image_is_no_hole():
+    """The 1000 golden's left eye: the late image's exposure is 1.5 periods after the row before it and 0.5
+    before the row after it. A rule judged step by step sits on its edge here; the level rule does not."""
+    rows = open_recording(GOLDEN["1000"] / "1").rows
+    steps = np.diff(rows["left_camera_ns"].astype(np.int64)) / 1_000_000
+    assert steps[437:443].tolist() == [1.0, 1.0, 1.5, 0.5, 1.0, 1.0]
+    assert not camera_holes(rows["pulse"], rows["left_came"], rows["left_camera_ns"]).any()
+
+
+def test_a_lasting_shift_of_one_period_is_one_hole():
+    assert camera_holes(*shifted(20, at=8, by=1)).tolist() == [0] * 8 + [1] + [0] * 11
+
+
+def test_a_lasting_shift_of_two_periods_is_two_holes():
+    assert camera_holes(*shifted(20, at=8, by=2)).tolist() == [0] * 8 + [2] + [0] * 11
+
+
+def test_a_shift_that_returns_after_three_images_is_no_hole():
+    assert camera_holes(*shifted(20, at=8, by=1, until=11)).tolist() == [0] * 20
+
+
+def test_a_lasting_shift_down_refuses_the_piece():
+    with pytest.raises(PieceRefused, match=r"moves -1\.00 periods against the pulses at row 8, and stays"):
+        camera_holes(*shifted(20, at=8, by=-1))
+
+
+def test_a_lasting_shift_of_one_and_a_half_refuses_the_piece():
+    with pytest.raises(PieceRefused, match=r"moves \+1\.50 periods against the pulses at row 8, and stays"):
+        camera_holes(*shifted(20, at=8, by=1.5))
+
+
+def test_a_lasting_shift_of_a_third_of_a_period_refuses_the_piece():
+    """Off the level by more than the tolerance, and nearest no whole number of periods above 0."""
+    with pytest.raises(PieceRefused, match=r"moves \+0\.30 periods against the pulses at row 30, and stays"):
+        camera_holes(*shifted(60, at=30, by=0.3))
+
+
+def test_a_period_off_nominal_is_no_hole():
+    assert not camera_holes(*shifted(2000, at=0, by=0, step=1.003)).any()
+
+
+def test_a_came_zero_row_between_is_no_hole():
+    pulse, came, camera_ns = shifted(20, at=0, by=0)
+    came[5], camera_ns[5] = 0, 0
+    assert camera_holes(pulse, came, camera_ns).tolist() == [0] * 20
+
+
+def test_no_two_images_one_pulse_apart_refuses_the_piece():
+    pulse, came, camera_ns = shifted(10, at=0, by=0)
+    with pytest.raises(PieceRefused, match="to measure the camera's period"):
+        camera_holes(pulse * 2, came, camera_ns)
+
+
+def test_fewer_than_two_images_is_no_hole():
+    pulse, came, camera_ns = shifted(10, at=0, by=0)
+    came[:] = 0
+    came[3] = 1
+    assert not camera_holes(pulse, came, camera_ns).any()
+
+
+def _random_case(seed: int, n: int):
+    """Drift, jitter, came-0 rows, shifts that come back, and lasting ones: every branch of the rule."""
+    rng = np.random.default_rng(seed)
+    pulse, came, camera_ns = shifted(n, at=0, by=0, step=1 + rng.uniform(-3e-6, 3e-6))
+    moved = rng.normal(0, 0.03, n)
+    for _ in range(rng.integers(1, 6)):
+        at = int(rng.integers(1, n - 1))
+        moved[at:at + int(rng.integers(1, 5))] += rng.choice([0.5, 1.0, -0.5])     # comes back: jitter
+    for at in sorted(rng.choice(np.arange(20, n - 20), size=int(rng.integers(0, 4)), replace=False)):
+        moved[at:] += rng.choice([1, 1, 1, 2, 2, -1, 1.5])                            # lasts: a hole, or refused
+    camera_ns = camera_ns + np.round(moved * PERIOD).astype(np.int64)
+    gone = rng.choice(n, size=int(rng.integers(0, n // 50 + 1)), replace=False)
+    came[gone], camera_ns[gone] = 0, 0
+    return pulse, came, camera_ns
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_camera_holes_is_the_designs_rule_exactly(seed):
+    case = _random_case(seed, 3000)
+    try:
+        expected = _reference_camera_holes(*case)
+    except PieceRefused as refused:
+        with pytest.raises(PieceRefused) as caught:
+            camera_holes(*case)
+        assert str(caught.value) == str(refused)
+        return
+    np.testing.assert_array_equal(camera_holes(*case), expected)
+
+
+def test_the_random_cases_reach_holes_and_refusals():
+    """So the agreement above covers both: the cases are not all clean."""
+    outcomes = []
+    for seed in range(40):
+        try:
+            outcomes.append("holes" if _reference_camera_holes(*_random_case(seed, 3000)).any() else "none")
+        except PieceRefused:
+            outcomes.append("refused")
+    assert set(outcomes) == {"holes", "none", "refused"}
+
+
+def _rows_of_eyes(n: int) -> np.ndarray:
+    return np.zeros(n, dtype=open_recording(GOLDEN["500"] / "1").rows.dtype)
+
+
+def test_the_two_eyes_disagreeing_refuses_the_piece():
+    rows = _rows_of_eyes(20)
+    pulse, came, left = shifted(20, at=8, by=1)
+    _, _, right = shifted(20, at=0, by=0)
+    rows["pulse"], rows["left_came"], rows["right_came"] = pulse, came, came
+    rows["left_camera_ns"], rows["right_camera_ns"] = left, right
+
+    with pytest.raises(PieceRefused, match="^the two eyes' cameras disagree on how many pulses no camera saw$"):
+        piece_holes(rows)
+
+
+def test_the_two_eyes_agreeing_is_their_holes():
+    rows = _rows_of_eyes(20)
+    pulse, came, both = shifted(20, at=8, by=1)
+    rows["pulse"], rows["left_came"], rows["right_came"] = pulse, came, came
+    rows["left_camera_ns"], rows["right_camera_ns"] = both, both
+    assert piece_holes(rows).tolist() == [0] * 8 + [1] + [0] * 11
+
+
+def test_an_eye_with_fewer_than_two_images_is_left_out():
+    rows = _rows_of_eyes(20)
+    pulse, came, left = shifted(20, at=8, by=1)
+    rows["pulse"], rows["left_came"], rows["left_camera_ns"] = pulse, came, left
+    rows["right_came"][4] = 1
+    assert piece_holes(rows).tolist() == [0] * 8 + [1] + [0] * 11
+
+
+def test_the_goldens_have_no_camera_holes():
+    for name in ("1000", "500", "killed", "deeper"):
+        for recording in read_xeyes(GOLDEN[name]):
+            for piece in recording.pieces():
+                rows = recording.rows[piece.rows]
+                for eye in EYES:
+                    assert not camera_holes(rows["pulse"], rows[f"{eye}_came"], rows[f"{eye}_camera_ns"]).any()
+                assert not piece_holes(rows).any()
+                assert piece.frame_gaps() == ()
+
+
+def test_a_pulse_no_camera_saw_is_a_hole_in_the_offsets(tmp_path):
+    """Until the eye box exists, such a pulse has no row and is not counted (X:141-143): one row taken out
+    and every later pulse one lower is what a missed pulse looks like in the file."""
+    folder = _copy(tmp_path, GOLDEN["1000"] / "1")
+    rows = _rows(folder)
+    rows = np.delete(rows, 1200)
+    rows["pulse"][1200:] -= 1
+    _write(folder, rows)
+
+    (piece,) = open_recording(folder).pieces()
+    offsets = piece.offsets()
+
+    assert piece.n_rows == 1999
+    assert offsets[:1200].tolist() == list(range(1200)) and offsets[1200:].tolist() == list(range(1201, 2000))
+    assert piece.frame_gaps() == (FrameGap(row=1199, n_missing=1),)
+
+
+# --- What wl-xeyes' own check() finds, by its kind (spec section 7.1) --------------------------------
+
+
+def _without_rows(tmp_path: Path, first: int, count: int) -> Path:
+    """The 1000 golden with `count` rows from `first` not written: pulses and cameras jump together."""
+    folder = _copy(tmp_path, GOLDEN["1000"] / "1")
+    _write(folder, np.delete(_rows(folder), np.arange(first, first + count)))
+    return folder
+
+
+def test_a_jump_nobody_explained_refuses_the_piece_in_wl_xeyes_words(tmp_path):
+    folder = _without_rows(tmp_path, 1000, 3)
+    (piece,) = open_recording(folder).pieces()
+
+    with pytest.raises(PieceRefused, match="^live.bin: no rows for pulses 6000 to 6002 of run 1015568748$"):
+        piece.offsets()
+    with pytest.raises(PieceRefused):
+        piece.fine("left")
+
+
+def test_a_jump_the_recorder_counted_as_rows_lost_is_a_hole_and_a_note(tmp_path):
+    folder = _without_rows(tmp_path, 1000, 3)
+    _add_events(folder, {"lab_ns": 0, "run": 1015568748, "pulse": 6003, "event": "rows_lost", "count": 3})
+    recording = open_recording(folder)
+    (piece,) = recording.pieces()
+
+    assert piece.offsets()[999:1001].tolist() == [999, 1003]
+    assert piece.frame_gaps() == (FrameGap(row=999, n_missing=3),)
+    assert [(n.code, n.text) for n in recording.notes()] == [("rows_lost", "lost while recording: 3 rows")]
+
+
+def test_rows_lost_that_do_not_cover_the_jumps_refuse(tmp_path):
+    folder = _without_rows(tmp_path, 1000, 3)
+    _add_events(folder, {"lab_ns": 0, "run": 1015568748, "pulse": 6003, "event": "rows_lost", "count": 2})
+    (piece,) = open_recording(folder).pieces()
+
+    with pytest.raises(PieceRefused, match="no rows for pulses 6000 to 6002"):
+        piece.offsets()
+
+
+def test_a_pulse_that_goes_back_refuses_the_piece_in_wl_xeyes_words(tmp_path):
+    folder = _copy(tmp_path, GOLDEN["1000"] / "1")
+    rows = _rows(folder)
+    rows["pulse"][1000] = rows["pulse"][999]
+    _write(folder, rows)
+    (piece,) = open_recording(folder).pieces()
+
+    with pytest.raises(PieceRefused, match="^live.bin: row 1000 goes back from pulse 5999 to 5999$"):
+        piece.offsets()
+
+
+@pytest.mark.parametrize("signal", ["fine", "coarse"])
+def test_a_mark_and_its_number_that_disagree_refuse_the_piece(tmp_path, signal):
+    folder = _copy(tmp_path, GOLDEN["500"] / "1")
+    rows = _rows(folder)
+    rows[f"right_{signal}_y"][700] = np.nan
+    _write(folder, rows)
+    (piece,) = open_recording(folder).pieces()
+
+    with pytest.raises(PieceRefused, match=f"^live.bin: right {signal}: a mark and its number disagree, first in row 700$"):
+        piece.fine("left")
+
+
+def test_a_refused_number_beside_a_good_mark_refuses_the_piece(tmp_path):
+    folder = _copy(tmp_path, GOLDEN["500"] / "1")
+    rows = _rows(folder)
+    rows["left_refused_fine_x"][600] = 1.0
+    _write(folder, rows)
+    (piece,) = open_recording(folder).pieces()
+
+    with pytest.raises(PieceRefused, match="^live.bin: left fine: a refused number beside a good mark, first in row 600$"):
+        piece.loss("right")
+
+
+def test_what_the_recorder_lost_otherwise_is_a_note_never_a_refusal(tmp_path):
+    folder = _copy(tmp_path, GOLDEN["500"] / "1")
+    _add_events(
+        folder,
+        {"lab_ns": 0, "run": 1, "pulse": 5100, "event": "notes_lost", "count": 2},
+        {"lab_ns": 0, "run": 1, "pulse": 5200, "event": "exchanges_lost", "count": 4},
+        {"lab_ns": 0, "run": 1, "pulse": 5300, "event": "notes_lost", "count": 1},
+        {"lab_ns": 0, "run": 1, "pulse": 5400, "event": "not_noted", "count": 5},
+    )
+    recording = open_recording(folder)
+
+    assert [(n.code, n.text) for n in recording.notes()] == [
+        ("lost_while_recording", "lost while recording: 3 events or settings' changes"),
+        ("lost_while_recording", "lost while recording: 4 exchanges of times with the rig"),
+        ("lost_while_recording", "lost while recording: 5 words on images or samples"),
+    ]
+    assert recording.pieces()[0].offsets().tolist() == list(range(1000))
+
+
+def test_a_middle_after_its_images_came_is_a_note(tmp_path):
+    """Pitfall P46 (P:519-525): a clock placed wrong, noted and not refused."""
+    folder = _copy(tmp_path, GOLDEN["500"] / "1")
+    rows = _rows(folder)
+    late = np.maximum(rows["left_arrived_ns"], rows["right_arrived_ns"]).astype(np.int64) + 1
+    rows["mid_pc_ns"][[300, 301]] = late[[300, 301]]
+    _write(folder, rows)
+    recording = open_recording(folder)
+
+    assert recording.notes() == [Note(
+        "exposure_after_arrival", "recording 1",
+        "live.bin: the middle of the exposure after its images came, in 2 rows, first in row 300",
+    )]
+    assert recording.pieces()[0].fine("left").shape == (1000, 2)
+
+
+def test_every_note_code_written_here_is_a_note_code():
+    codes = {"not_closed", "cut_row", "rows_lost", "lost_while_recording", "exposure_after_arrival"}
+    assert codes <= NOTE_CODES
+
+
+# --- Memory: the file is mapped, and only the named columns are taken --------------------------------
+
+
+def test_reading_a_column_never_decodes_the_file(tmp_path):
+    n = 200_000
+    folder = tmp_path / "xeyes" / "1"
+    folder.mkdir(parents=True)
+    shutil.copy(GOLDEN["500"] / "1" / "live.json", folder / "live.json")
+    rows = _rows_of_eyes(n)
+    rows["pulse"] = np.arange(n, dtype=np.uint64)
+    rows["run"] = 1
+    for eye in EYES:
+        rows[f"{eye}_came"] = 1
+        rows[f"{eye}_camera_ns"] = np.arange(n, dtype=np.int64) * PERIOD
+        for signal in ("fine", "coarse"):
+            rows[f"{eye}_{signal}_x"] = 1.5
+            rows[f"{eye}_{signal}_y"] = -2.5
+            rows[f"{eye}_refused_{signal}_x"] = np.nan
+            rows[f"{eye}_refused_{signal}_y"] = np.nan
+    _write(folder, rows)
+    assert (folder / "live.bin").stat().st_size == 88_000_000
+    del rows
+
+    (piece,) = open_recording(folder).pieces()
+    tracemalloc.start()
+    try:
+        fine = piece.fine("left")
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+    assert fine.shape == (n, 2) and (fine == [1.5, -2.5]).all()
+    assert peak < 16_000_000
+
+
+# --- session_over ------------------------------------------------------------------------------------
+
+
+def test_session_over_is_read_from_the_highest_recordings_events():
+    """deeper's one recording has wl-xcon's `session_over` line (it is what let its DONE be written)."""
+    assert session_over(GOLDEN["deeper"])
+    assert not any(session_over(GOLDEN[name]) for name in ("1000", "500", "killed"))
+
+
+def test_session_over_is_only_the_highest_recordings(tmp_path):
+    _copy(tmp_path, GOLDEN["deeper"] / "1", number=1)
+    _copy(tmp_path, GOLDEN["killed"] / "2", number=2)
+    assert not session_over(tmp_path / "xeyes")
+
+
+@waits_on_v1("session_over")
+def test_session_over_is_read():
+    assert session_over(V1_CASES["session_over"])
+
+
+# --- What waits on version 1's goldens ---------------------------------------------------------------
+
+
+@waits_on_v1("absent")
+def test_absent_is_a_hole_of_its_pulses():
+    found = 0
+    for recording in read_xeyes(V1_CASES["absent"]):
+        told = [e for e in recording.events if e.get("event") == "absent"]
+        for piece in recording.pieces():
+            pulse = recording.rows["pulse"][piece.rows].astype(np.int64)
+            offsets = piece.offsets()
+            gaps = {gap.row: gap.n_missing for gap in piece.frame_gaps()}
+            for event in told:
+                (before,) = np.flatnonzero(pulse == event["first"] - 1)
+                assert pulse[before + 1] == event["last"] + 1
+                assert offsets[before + 1] - offsets[before] == event["last"] - event["first"] + 2
+                assert gaps[int(before)] == event["last"] - event["first"] + 1
+                found += 1
+    assert found
+
+
+@waits_on_v1("restarts")
+def test_a_restart_is_a_second_piece_of_the_same_recording():
+    recordings = read_xeyes(V1_CASES["restarts"])
+    (recording,) = [r for r in recordings if len(r.pieces()) > 1]
+    pieces = recording.pieces()
+    n = recording.number
+    assert [p.segment_id for p in pieces][:2] == [f"{n}/0", f"{n}/1"]
+    assert sum(p.n_rows for p in pieces) == len(recording.rows)
+    for piece in pieces:
+        assert piece.offsets()[0] == 0
+        assert (recording.rows["restarts"][piece.rows] == piece.restarts).all()
