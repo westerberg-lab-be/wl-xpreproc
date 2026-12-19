@@ -281,6 +281,40 @@ def test_a_duplicated_trial_line_is_one_trial_to_the_cross_check(daemon_module, 
     assert (row["trial_count_agreement"], row["tier"]) == (1, "C")
 
 
+def test_the_cross_check_compares_the_trial_numbers_not_their_count(daemon_module, prefix, tmp_path_factory,
+                                                                    monkeypatch):
+    """The day's lines and its codes must hold the same trial numbers, not
+    only as many: a line numbered where the codes have no trial, beside a
+    coded trial no line names, is a disagreement, and the day is D (the
+    review's M1). The cut keeps the lined trials alone, so the lines are read
+    here as if one number had changed after it."""
+    import dataclasses
+
+    from tests.schema.frozen_cases import kiosk_spec, land_kiosk
+    from wl_xpreproc.contracts.animals import animal_id
+    from wl_xpreproc.events import rigtrials
+    from wl_xpreproc.schema import timebase
+
+    first, second, drinker = (new_animal().subject for _ in range(3))
+    keys = land_kiosk(daemon_module, prefix, tmp_path_factory, f"{second}-renumbered",
+                      kiosk_spec(first, second, drinker, DAY))
+    key = keys[(animal_id(second), LAB_DAY)]
+    assert _tier(key) == "C"
+    real = rigtrials.read_rig_trials
+
+    def renumbered(session_dir, subject):
+        record = real(session_dir, subject)
+        last = record.trials[-1]
+        return dataclasses.replace(record, trials=(*record.trials[:-1], dataclasses.replace(last, number=30000)))
+
+    monkeypatch.setattr(rigtrials, "read_rig_trials", renumbered)
+    (timebase.TimingProvenance & key).delete(prompt=False)
+    timebase.TimingProvenance.populate(key)
+
+    row = (timebase.TimingProvenance & key).fetch1()
+    assert (row["trial_count_agreement"], row["tier"]) == (0, "D")
+
+
 def test_a_kiosk_day_with_no_trial_earns_nothing_from_the_cross_check(daemon_module, prefix, tmp_path_factory):
     """The second animal's first lab day, every trial line of it carrying a
     trial number that is not a number: no trial on its lines, none in its

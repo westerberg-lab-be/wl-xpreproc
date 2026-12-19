@@ -1409,8 +1409,9 @@ class TimingProvenance(dj.Computed):
         # the set the stream's cut keeps (`events/rigtrials.py`), so agreeing
         # codes earn C and a disagreement D (the controller's ruling, the
         # kiosk intake's Task 8 fix round 1). None where it has no lines.
-        # Distinct trial numbers on both sides, so a line written twice is one
-        # trial (the deferred minor B7); and None where the day's lines hold
+        # The same distinct trial numbers on both sides, so a line written
+        # twice is one trial (the deferred minor B7), and equal counts of
+        # different numbers are no agreement (the review's M1); None where the day's lines hold
         # no trial: nothing to cross-check earns nothing, as a session with no
         # task file earns nothing (the deferred minor B8).
         from wl_xpreproc.contracts.kiosk import read_kiosk_day
@@ -1424,7 +1425,7 @@ class TimingProvenance(dj.Computed):
             lined = {trial.number for trial in kiosk_lines.trials} if kiosk_lines is not None else set()
             if lined:
                 coded = set((pipeline.trial.Trial & session_key).to_arrays("trial_id").tolist())
-                trial_count_agreement = len(lined) == len(coded)
+                trial_count_agreement = lined == coded
         elif task_file.is_file() and not under_the_ni:
             try:
                 task_trials = SyntheticTaskFileReader().trials(task_file)
