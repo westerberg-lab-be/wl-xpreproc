@@ -1,6 +1,26 @@
 # Where this build actually is
 
-**Last updated 2026-12-14**, describing `main` at `0ea3c62`: the merge of `feat/kiosk-intake`, wl-xcon's XC-678.
+**Last updated 2026-12-19**, describing `main` at `321ade0`: the merges of `fix/kiosk-minors` and
+`docs/wl-works-kiosk`.
+- **The kiosk intake's deferred minors and their review's.**
+  - Freeing names the archive that holds a freed day. It compares every copy of a file, says why a leftovers archive
+    failed verification, and says what to do when copies disagree.
+  - A kiosk folder the daemon freed has its own daily-report line, and leftovers archives are on the tape manifest
+    ("Archives staged for tape").
+  - The tier-C cross-check compares trial numbers as sets, and a kiosk day with no trial earns no C.
+  - A missing or empty kiosk word log is a named problem.
+  - Non-text kiosk-day names, and an animal folder too long to record, are refused.
+  - Spec §12, items 9 and 10.
+- **wl.works' open amendment for the kiosk intake** (`docs/pending-wl-works-amendments.md`). The kiosk lane tool's
+  topics are `[kiosk]`, which clears the registry's V016.
+- Full suite on `fix/kiosk-minors`: 4461 passed on 3.11 and on 3.13. The crossing tests on the merged tree passed, 49 on
+  each. CI on `321ade0` is green (`gh run view 50492812731`).
+- Next:
+  - A rig session with no trial on either side earns no C (`fix/empty-rig-no-c`, the owner's ruling of 2026-12-19).
+  - wl-xeyes' reader, designed in `docs/xeyes-reader` and awaiting approval.
+  - Eye maps (layout 3), which waits on code 101 and wl-xcon's real calibration demo.
+
+**Before that, `0ea3c62`**: the merge of `feat/kiosk-intake`, wl-xcon's XC-678.
 - **A kiosk session is taken in as one session per animal per lab day:** each animal's lab day is copied from the
   shared kiosk folder into its own complete session (`wl_xpreproc/ingest/kiosk.py`), the shared sync-box stream is cut
   to that animal's day before assembly (`events/kiosk.py`, `schema.events.session_stream`), and each run and block
