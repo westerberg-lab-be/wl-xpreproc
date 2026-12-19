@@ -424,7 +424,7 @@ The tier is **derived, not asserted** — underlying counts, rates, and residual
 > | Input | Source |
 > |---|---|
 > | `event_code_agreement` | The Pi's decoded word stream against the NI's, compared by **sequence position, not by time** — the strobe latches the same bus value on both systems, so the codes agree regardless of either clock's drift |
-> | `trial_count_agreement` | The trial count decoded from the event codes against the task file. `NULL` when there was no readable task file, which is *not* a pass — see tier C, which requires the cross-check to have succeeded |
+> | `trial_count_agreement` | The trial count decoded from the event codes against the task file. `NULL` when there was no readable task file, which is *not* a pass — see tier C, which requires the cross-check to have succeeded. Also `NULL` when the task file lists no trial and the codes frame none: nothing was cross-checked (amended 2026-12-19, the owner's ruling, as a kiosk day with no trial) |
 > | `camera_trigger_count` | The behaviour-camera sidecar: frames it declares, less those it declares dropped. `NULL` when the session had no camera at all |
 >
 > **Naming the site strengthens the sentence above rather than replacing it.** Each of these is stored in its own column on `TimingProvenance` beside the verdict, alongside the full-code-record and strobe-witness counts and the decode-error total, which is what makes re-derivation under different thresholds an operation someone can actually perform rather than an intention.

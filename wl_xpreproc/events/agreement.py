@@ -90,6 +90,17 @@ def resolve_tier(inputs: TierInputs) -> str:
     return "D"
 
 
+def task_file_agreement(n_task_trials: int, n_coded_trials: int) -> bool | None:
+    """Whether a rig session's task file and its codes count the same trials.
+
+    None where neither has a trial: nothing was cross-checked, so nothing is
+    earned, and one record without a witness is D (the owner's ruling of
+    2026-12-19, matching a kiosk day with no trial)."""
+    if n_task_trials == 0 and n_coded_trials == 0:
+        return None
+    return n_task_trials == n_coded_trials
+
+
 def code_agreement(reference: Sequence[int], other: Sequence[int]) -> float:
     """Fraction of codes two independent full-code records agree on,
     content-matched rather than position-matched -- fix round 2, caught by
