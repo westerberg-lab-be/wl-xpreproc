@@ -10,12 +10,12 @@
 - `P:<line>` is `wl_xeyes/files.py`.
 
 Every line number is at that commit. Every claim about this repository is at `main` 321ade0, with paths under
-`wl_xpreproc/`.
+`wl_xpreproc/`. The only exception is the eye-maps work (`feat/eye-maps-per-rerun`, NWB layout 3), which is not merged; this build starts from `main`, and its layout number is set by merge order (§9).
 
 ## 1. Why
 
 The lab is replacing OpenIris with its own dual-Purkinje tracker, wl-xeyes. Its first build is merged without hardware,
-and its cameras were chosen on 2026-12-19: a Blackfly S pair at 500 images a second. From then on a session's eye data
+and the PI chose its cameras on 2026-12-19: a Blackfly S pair at 500 images a second. That choice was relayed by wl-xcon the same day; wl-xeyes' own `docs/decisions.md:51` still says no camera is chosen. From then on a session's eye data
 arrives as a `<session>/xeyes/` folder, not as OpenIris text in `<session>/ohdpi/`. wl-xeyes and this repository agreed
 on 2026-12-12 that no real session may name `xeyes` in a manifest or a `DONE` until this reader is merged, because it
 would be refused as unknown (A:7-9). So until this reader exists, no session with the new tracker can be processed at
@@ -138,11 +138,20 @@ places that name `"ohdpi"`, among them `schema/eye.py`, `schema/detect.py`, `sch
 ## 6. Landing, verifying, archiving
 
 - **`xeyes` joins `SYSTEMS`** (`contracts/paths.py:14`). The manifest and DONE validators, the topology scan and the
-  archive's digest map follow from that tuple. Two database enums (`schema/core.py:26`, `schema/ingest.py:140`) need an
-  ALTER on the live tables, done by the migration the repository already uses for an enum.
+  archive's digest map follow from that tuple.
+- **The database migration is the largest single risk.** `system` is in `core.AcquisitionSystem`'s primary key
+  (`schema/core.py:601`), and its enum is copied by foreign key into the tables below it: `core.py:617` and `:967`,
+  `coverage.py:32` and `:82`, `timebase.py:475`, `ephys.py:242` and `:284`, and their part tables. `schema/ingest.py:140`
+  has a second enum. The existing enum migration (`schema/detect.py:1251`) changes a column outside any key, so it is not
+  enough. Widening an enum is only additive, but every key-copied column must be widened together, with the key checks
+  handled. The plan's first task writes and proves this migration on a copy of a live schema.
 - **DONE** is ours, version 1, and is verified like any system's. Its `files` cover `recordings.json`,
   `session_over.json` and every file of each numbered folder (X:532-534). `live.json`'s CRC-32 sums (X:473) are not
   ours to verify: BLAKE3 at landing already proves every byte.
+- **The format version.** Today wl-xeyes writes version 0, which may still change (X:6), and its golden sessions are
+  version 0. The build reads version 0 while it is built and tested. When the requester agrees version 1 (§11), wl-xeyes
+  re-makes its goldens at version 1. The fixtures are re-copied at that commit, and the merged reader accepts version 1
+  only. The merge waits for that.
 - **Before a session lands, the reader checks four things.** Any failure quarantines the session with the reason in
   words, never an exception:
   - wl-xeyes' `format` is `xeyes-files` at a version we read;
@@ -168,6 +177,17 @@ file path is today.
   (`eye/ohdpi.py:62-74`).
 - A piece's samples are counted by pulse, so its `n_samples` is the pulse span. That is what `core.Segment.n_samples`
   means today (`schema/eye.py`, the true frame span).
+
+- **The pulse count is checked against the cameras' own clocks.** Until wl-xeyes' eye box exists, a pulse that no camera
+  saw has no row and is not counted (X:141-143). Every later row would then sit one image early, with no hole to show it.
+  So within a piece, each eye's `camera_ns` (the start of its exposure, on that camera's own clock) must step by one image
+  period, give or take half a period, wherever the pulse steps by 1.
+  - A step of k periods is a hole of k − 1 samples, and is counted as such.
+  - A step that fits no whole number of periods, or where the two eyes disagree, refuses the piece with a named reason.
+  - wl-xeyes is asked to confirm this reading of X:141-143 against X:155.
+- **What wl-xeyes' own `check()` finds** (P:472-535) is treated by its kind. A killed recording's last row cut mid-row,
+  and rows the recorder reported lost, are holes, with a warning on the session. A mark and its number that disagree, or
+  pulses that go backward, mean the file contradicts itself: the piece is refused, with wl-xeyes' words as the reason.
 
 ### 7.2 The barcode
 
@@ -204,12 +224,19 @@ decodable barcode is rejected with the existing reason, never placed by copy.
 
 - **Gaze** is `fine` (P1 − P4), calibrated by the existing map from the dots (`eye/calibration.py`, the eye-maps work),
   as OpenIris's P1 − P4 is. Its sign and units do not matter to the fit, which is made per session.
-- **Usable where the fine mark is 0.** As each eye's `TrackerLoss`:
-  - **blink** is judged mark 1;
+- **The judged marks decide, throughout** (my call). They are what the image itself said, which is what an offline
+  analysis wants. As each eye's `TrackerLoss`, from `judged_fine_mark`:
+  - **blink** is mark 1;
   - **feature lost** is marks 2, 3, 4 and 6;
-  - **unreadable** is mark 7, plus any non-finite number where the mark is 0 (`check()` already refuses those, P:526-534).
+  - **unreadable** is mark 7, and mark 5 (an image that came but was never looked at, X:68), plus any non-finite number
+    where the mark is 0.
 - **Late images are used** (my call): live mark 5 with judged mark 0. The image is good, and its number is in
-  `refused_fine_*` with its true `mid_ns`. Lateness mattered only live (X:68).
+  `refused_fine_*` with its true `mid_ns`. Lateness mattered only live (X:68). The usable number is therefore `fine_*`
+  where the live mark is 0, else `refused_fine_*` where the judged mark is 0.
+- **wl-xcon's on-screen eye map** (`xcon/eye_calibration.yaml`, applied at `schema/eye.py:733`) is used for a wl-xeyes
+  session only once wl-xcon states that it is fitted to `fine` in camera pixels, per eye. wl-xcon is asked. Until then,
+  the map is our own fit from the dots. A map is never carried forward across trackers: the carry-forward at
+  `schema/eye.py:1082` also requires the same eye system.
 - **Blink pads.** We apply our own pads, not `blink_padded` (settled, A:10-14). wl-xeyes' blink starts earlier than
   OpenIris's, so the 50 and 80 ms (`validity.py:136-137`) were measured on the wrong onset. They stay the defaults
   until the first real recordings are measured, and that measurement is named in §10. Because they are measured from a
@@ -223,7 +250,8 @@ decodable barcode is rejected with the existing reason, never placed by copy.
 
 ## 9. What is published
 
-- **The NWB file takes a new layout number**, the next after eye maps' 3. For a wl-xeyes session:
+- **The NWB file takes a new layout number**, the next free one when it merges. Eye maps holds 3 on its unmerged branch,
+  and whichever of the two merges second renumbers and refreezes, as the kiosk intake and eye maps did. For a wl-xeyes session:
   - `pupil_{eye}` is `pupil_mm`;
   - each eye's marks (live and judged) are a column beside its validity table;
   - `coarse` is a raw series of its own;
@@ -272,7 +300,14 @@ decodable barcode is rejected with the existing reason, never placed by copy.
 
 ## 13. How it is proved
 
-- `killed` proves that two recordings become two pieces with a named gap, and that nothing is shifted.
+- **The goldens do not yet test the pieces.** `killed`'s barcode is 0 in every row, and its two recordings (168 and 400
+  rows) are each shorter than the 2 s a segment needs (`timebase/segments.py:54`). No golden has an `absent`, a
+  `restarts` above 0, a barcode of 2, or a `session_over`. By the requester's rule, the fixture is fixed, not the spec:
+  - wl-xeyes is asked for goldens that have these, with a barcode, and pieces long enough to be timed;
+  - nothing is faked here in their place;
+  - the multi-piece timing tests wait for those goldens.
+- With them, `killed` (or its successor) proves that two recordings become two pieces with a named gap, and that nothing
+  is shifted.
 - Each golden session's `what.json` names where each blink, loss, dropped and late image is. Tests check that the
   validity mask has exactly those, and that a late image is used.
 - The 1000 and 500 sessions decode their barcodes (305419896 at 500 ms, 305419897 at 1500 ms) and pass the
