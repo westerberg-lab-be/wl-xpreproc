@@ -1,0 +1,165 @@
+"""Synthetic sessions with wl-xeyes' folder (`synth/xeyes.py`), at 500 and 1000 a second.
+
+The writer's session must read back through the reader (`eye/xeyes.py`), the barcode extractor and the landing
+check with no note, no hole and no refusal. It writes one recording, `restarts` 0, no `absent`, and pulses rising
+by 1: it never stands in for a golden that does not exist yet.
+"""
+
+from __future__ import annotations
+
+import json
+import zlib
+
+import numpy as np
+import pytest
+from wl_sync.barcode import decode_edges
+
+from tests.xeyes_goldens import GOLDEN
+from wl_xpreproc.contracts.done import DoneMarker
+from wl_xpreproc.contracts.paths import DONE_MARKER_FILENAME, OPENIRIS_SYSTEM, XEYES_SYSTEM
+from wl_xpreproc.eye.xeyes import CLOCK_TRUSTED, LAB_IS_ARRIVAL, EYES, open_recording, read_xeyes
+from wl_xpreproc.ingest.verify import _check_files
+from wl_xpreproc.ingest.xeyes import check_xeyes
+from wl_xpreproc.synth.ohdpi import eye_traces
+from wl_xpreproc.synth.recipe import RECIPES, SessionRecipe
+from wl_xpreproc.synth.session import generate_session
+from wl_xpreproc.synth.xeyes import COARSE_OFFSET_PX, COARSE_SCALE, dtype_of_template
+from wl_xpreproc.timebase.extract import extract_xeyes
+
+
+def _xeyes_dir(root, recipe):
+    return root / recipe.session_id / XEYES_SYSTEM
+
+
+@pytest.mark.parametrize("profile", ["xeyes", "xeyes-1000"])
+def test_the_reader_reads_the_writers_session_back(tmp_path, profile):
+    recipe = RECIPES[profile]
+    truth = generate_session(tmp_path, recipe)
+    xeyes = _xeyes_dir(tmp_path, recipe)
+
+    (recording,) = read_xeyes(xeyes)
+    (piece,) = recording.pieces()
+    assert piece.fs_hz == recipe.xeyes_rate_hz and piece.frame_gaps() == ()
+    assert recording.notes() == []
+    stream = extract_xeyes(xeyes / "1" / "0")
+    assert {b.value for b in decode_edges(list(stream.edges))} == {v for v, _ in truth.barcodes}
+    assert stream.gaps == () and stream.unknown_spans == () and stream.n_frames_missing == 0
+    assert check_xeyes(xeyes, recipe.session_id) == (None, [])
+
+
+def test_the_two_rates_are_two_profiles_of_one_session():
+    eye, fast = RECIPES["xeyes"], RECIPES["xeyes-1000"]
+    assert (eye.xeyes_rate_hz, fast.xeyes_rate_hz) == (500, 1000)
+    assert XEYES_SYSTEM in eye.systems and OPENIRIS_SYSTEM not in eye.systems
+    assert eye.systems == fast.systems
+    assert eye.session_id != fast.session_id != RECIPES["eye"].session_id
+
+
+def test_the_writers_columns_are_the_goldens():
+    assert dtype_of_template() == open_recording(GOLDEN["500"] / "1").rows.dtype
+
+
+@pytest.mark.parametrize("profile", ["xeyes", "xeyes-1000"])
+def test_the_writer_states_every_column(tmp_path, profile):
+    recipe = RECIPES[profile]
+    generate_session(tmp_path, recipe)
+    recording = open_recording(_xeyes_dir(tmp_path, recipe) / "1")
+    rows = recording.rows
+    n = len(rows)
+    period_ns = 1_000_000_000 // recipe.xeyes_rate_hz
+
+    assert recording.rate_hz == recipe.xeyes_rate_hz and recording.session == recipe.session_id
+    assert recording.closed and recording.cut_bytes == 0
+    # The header.
+    assert np.array_equal(rows["pulse"], np.arange(n)) and np.array_equal(rows["box_pulse"], np.arange(n))
+    for name in ("restarts", "settings", "gap", "box_apart_100ns", "reserved"):
+        assert not np.asarray(rows[name]).any(), name
+    assert set(np.unique(rows["run"])) == {1} and set(np.unique(rows["sent"])) == {1}
+    assert set(np.unique(rows["sample_flags"])) == {1 | CLOCK_TRUSTED}
+    assert not (rows["sample_flags"] & LAB_IS_ARRIVAL).any()
+    assert set(np.unique(rows["barcode"])) == {0, 1}
+    assert (np.diff(rows["sent_pc_ns"].astype(np.int64)) > 0).all()
+    assert np.array_equal(rows["sent_ns"].astype(np.int64) - rows["mid_ns"].astype(np.int64), np.full(n, 2_000_000))
+    assert np.array_equal(rows["sent_pc_ns"].astype(np.int64) - rows["mid_pc_ns"].astype(np.int64),
+                          np.full(n, 2_000_000))
+    assert set(np.unique(rows["mid_error_ns"])) == set(np.unique(rows["mid_pc_error_ns"])) == {300_000}
+    assert set(np.unique(rows["lab_error_ns"])) == {1_000_000}
+    assert recording.promised.all()
+    # Each eye.
+    for eye in EYES:
+        assert np.array_equal(rows[f"{eye}_frame"], np.arange(n))
+        assert (np.diff(rows[f"{eye}_camera_ns"].astype(np.int64)) == period_ns).all()
+        assert (rows[f"{eye}_arrived_ns"].astype(np.int64) - rows["mid_pc_ns"].astype(np.int64) == 3_000_000).all()
+        assert set(np.unique(rows[f"{eye}_came"])) == {1}
+        for mark in ("fine_mark", "coarse_mark", "judged_fine_mark", "judged_coarse_mark"):
+            assert not rows[f"{eye}_{mark}"].any(), mark
+        for signal in ("fine", "coarse"):
+            assert np.isfinite(rows[f"{eye}_{signal}_x"]).all() and np.isfinite(rows[f"{eye}_{signal}_y"]).all()
+            assert np.isnan(rows[f"{eye}_refused_{signal}_x"]).all() and np.isnan(rows[f"{eye}_refused_{signal}_y"]).all()
+        for k, axis in enumerate("xy"):
+            expected = COARSE_SCALE * rows[f"{eye}_fine_{axis}"].astype(np.float64) + COARSE_OFFSET_PX[k]
+            np.testing.assert_allclose(rows[f"{eye}_coarse_{axis}"], expected, atol=1e-4)
+        found = [name for name in rows.dtype.names if name.startswith(f"{eye}_found_") and name != f"{eye}_found_rays"]
+        assert found and all(np.isnan(rows[name]).all() for name in found)
+        assert np.array_equal(rows[f"{eye}_barcode"], rows["barcode"])
+    # wl-xeyes' own rules hold: no mark and its number disagree, no P46 row, nothing noted.
+    (piece,) = recording.pieces()
+    assert np.isfinite(piece.fine("left")).all() and np.isfinite(piece.coarse("right")).all()
+    assert recording._exposures_after_arrival() is None
+    assert recording.notes() == []
+
+
+def test_fine_is_the_truths_p1_minus_p4(tmp_path):
+    recipe = RECIPES["xeyes"]
+    generate_session(tmp_path, recipe)
+    rows = open_recording(_xeyes_dir(tmp_path, recipe) / "1").rows
+    x, y = eye_traces(recipe, recipe.drift_ppm).left_p1_minus_p4()
+
+    assert len(rows) == len(x)
+    np.testing.assert_allclose(rows["left_fine_x"], x, rtol=0, atol=1e-4)
+    np.testing.assert_allclose(rows["left_fine_y"], y, rtol=0, atol=1e-4)
+    assert not np.allclose(rows["left_fine_x"], rows["right_fine_x"]), "the two eyes are two eyes"
+
+
+def test_edits_are_written_before_done(tmp_path):
+    recipe = RECIPES["xeyes"].model_copy(update={"xeyes_edits": (("left_judged_fine_mark", 100, 101, 3),)})
+    generate_session(tmp_path, recipe)
+    xeyes = _xeyes_dir(tmp_path, recipe)
+
+    marker = DoneMarker.from_yaml((xeyes / DONE_MARKER_FILENAME).read_text(encoding="utf-8"))
+    mismatches: list = []
+    _check_files(XEYES_SYSTEM, xeyes, marker, mismatches)
+    assert mismatches == []
+    assert {entry.path for entry in marker.files} >= {"recordings.json", "1/live.json", "1/live.bin"}
+
+    recording = open_recording(xeyes / "1")
+    assert recording.rows["left_judged_fine_mark"][99:102].tolist() == [0, 3, 0]
+    live_bin = (xeyes / "1" / "live.bin").read_bytes()
+    assert recording.about["closed"]["live.bin"] == {"bytes": len(live_bin), "crc32": f"0x{zlib.crc32(live_bin):08x}"}
+    listed = json.loads((xeyes / "recordings.json").read_text(encoding="utf-8"))["recordings"][0]["session_files"]
+    assert listed["live.bin"]["bytes"] == len(live_bin)
+
+
+def test_an_edit_needs_the_xeyes_system():
+    with pytest.raises(ValueError, match="xeyes_edits"):
+        SessionRecipe(**{**RECIPES["eye"].model_dump(), "xeyes_edits": (("left_fine_mark", 0, 1, 5),)})
+
+
+def test_an_edit_outside_the_rows_or_of_no_column_is_refused(tmp_path):
+    for edit, words in ((("left_fine_mark", 0, 10**9, 5), "rows"), (("left_nothing", 0, 1, 5), "column")):
+        recipe = RECIPES["xeyes"].model_copy(update={"xeyes_edits": (edit,)})
+        with pytest.raises(ValueError, match=words):
+            generate_session(tmp_path / words, recipe)
+
+
+def test_the_session_in_live_json_can_be_another(tmp_path):
+    from wl_xpreproc.synth.timeline import build_timeline
+    from wl_xpreproc.synth.xeyes import write_xeyes
+
+    recipe = RECIPES["xeyes"]
+    xeyes = tmp_path / XEYES_SYSTEM
+    xeyes.mkdir()
+    write_xeyes(xeyes, recipe, build_timeline(recipe), drift_ppm=recipe.drift_ppm, session_in_live="2027-01-14_02")
+
+    assert open_recording(xeyes / "1").session == "2027-01-14_02"
+    assert json.loads((xeyes / "recordings.json").read_text(encoding="utf-8"))["session"] == "2027-01-14_02"

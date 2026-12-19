@@ -10,7 +10,7 @@ import numpy as np
 from wl_sync.session import SessionId
 
 from wl_xpreproc.contracts.done import DONE_SCHEMA_VERSION, DoneMarker, FileEntry, blake3_file
-from wl_xpreproc.contracts.paths import DONE_MARKER_FILENAME, SessionLayout
+from wl_xpreproc.contracts.paths import DONE_MARKER_FILENAME, XEYES_SYSTEM, SessionLayout
 from wl_xpreproc.synth.faults import drop_camera_frames, truncate_file
 from wl_xpreproc.synth.peripherals import (
     camera_frame_count,
@@ -27,6 +27,7 @@ from wl_xpreproc.synth.rhs import write_rhs
 from wl_xpreproc.synth.spikeglx import write_spikeglx
 from wl_xpreproc.synth.syncbox import write_syncbox_segments
 from wl_xpreproc.synth.timeline import build_timeline
+from wl_xpreproc.synth.xeyes import write_xeyes
 from wl_xpreproc.synth.truth import GroundTruth
 
 
@@ -111,6 +112,8 @@ def generate_session(root: Path, recipe: SessionRecipe, *,
             write_rhs(directory, recipe, truth, drift_ppm=drift_ppm)
         elif system == "ohdpi":
             write_ohdpi(directory, recipe, truth, drift_ppm=drift_ppm)
+        elif system == XEYES_SYSTEM:
+            write_xeyes(directory, recipe, truth, drift_ppm=drift_ppm)
         elif system == "bcam":
             dropped = (
                 drop_camera_frames(camera_frame_count(recipe), rng)

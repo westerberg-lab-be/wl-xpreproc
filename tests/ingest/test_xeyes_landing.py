@@ -5,8 +5,8 @@ The checks that read files run on copies of wl-xeyes' `deeper` golden, the only
 one with a `recordings.json` and a `DONE` (spec section 15.9). The golden itself
 is never changed: each test copies it to `tmp_path` and edits the copy.
 
-Three tests need the synthetic xeyes writer (`synth/xeyes.py::write_xeyes`),
-which comes after this file. They are written whole and skipped until it lands.
+Three tests use the synthetic xeyes writer (`synth/xeyes.py::write_xeyes`): a
+whole session of this repository's own, never in place of a golden.
 """
 
 from __future__ import annotations
@@ -26,8 +26,6 @@ from wl_xpreproc.ingest.xeyes import Refusal, check_xeyes, has_eye_data
 from wl_xpreproc.schema import core, ingest, pipeline
 from wl_xpreproc.synth.recipe import CI_RECIPE, EYE_RECIPE
 from wl_xpreproc.synth.session import generate_session, write_done_marker
-
-NEEDS_THE_WRITER = pytest.mark.skip(reason="needs Task 6's synthetic xeyes writer")
 
 DEEPER_SESSION = "2027-01-14_01"
 TWO_TRACKERS_WORDS = (
@@ -65,9 +63,8 @@ def test_deeper_is_taken_with_a_null_session_noted():
     assert refusal is None and [(n.code, n.where) for n in notes] == [("session_null", "recording 1")]
 
 
-@NEEDS_THE_WRITER
 def test_another_sessions_files_are_refused(tmp_path):
-    # Task 6's writer, called as:
+    # The synthetic xeyes writer, called as:
     #   write_xeyes(directory, recipe, truth, drift_ppm=recipe.drift_ppm, session_in_live="2027-01-14_02")
     # where `directory` is the session's `xeyes/` folder.
     from wl_xpreproc.synth.recipe import RECIPES
@@ -407,9 +404,8 @@ def test_openiris_beside_deepers_recordings_quarantines_the_session(landing_root
     assert len(ingest.Ingestion & {"session_dir": str(layout.dir)}) == 0
 
 
-@NEEDS_THE_WRITER
 def test_both_trackers_with_data_quarantine_the_session(landing_root):
-    # Task 6's writer, through the session generator, then OpenIris's own writer beside it:
+    # The synthetic xeyes writer, through the session generator, then OpenIris's own writer beside it:
     #   generate_session(root, RECIPES["xeyes"])   # calls write_xeyes(<session>/xeyes, recipe, truth,
     #                                              #   drift_ppm=..., session_in_live=None) and writes its DONE
     #   write_ohdpi(<session>/ohdpi, recipe, truth, drift_ppm=recipe.drift_ppm)
@@ -469,9 +465,8 @@ def test_deepers_folder_lands_with_its_null_session_noted(landing_root):
     assert notes[0]["note_text"]
 
 
-@NEEDS_THE_WRITER
 def test_an_xeyes_session_lands_with_its_notes(landing_root):
-    # Task 6's writer, through the session generator:
+    # The synthetic xeyes writer, through the session generator:
     #   generate_session(root, RECIPES["xeyes"])   # calls write_xeyes(<session>/xeyes, recipe, truth,
     #                                              #   drift_ppm=..., session_in_live=None) and writes its DONE
     # Then an `empty` recording 2 is added to recordings.json and DONE is written again over the folder, as

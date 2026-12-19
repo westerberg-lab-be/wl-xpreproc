@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic_core import PydanticCustomError
 from wl_sync.log import LOSS_SHAPES, Loss
 
-from wl_xpreproc.contracts.paths import SYSTEMS
+from wl_xpreproc.contracts.paths import OPENIRIS_SYSTEM, SYSTEMS, XEYES_SYSTEM
 from wl_xpreproc.ephys.geometry import UnknownProbeType, electrode_rows
 from wl_xpreproc.synth.stim import STIM_GUARD_S, STIM_PULSE_DURATION_S
 
@@ -539,6 +539,15 @@ class SessionRecipe(BaseModel):
     # The eye tracker's analog copy on the NI (`EyeCopy`). None writes the NI
     # file as before, byte for byte.
     eye_copy: EyeCopy | None = None
+
+    # wl-xeyes' rate, the images a second its folder is written at
+    # (`synth/xeyes.py`). Read only where `systems` names xeyes.
+    xeyes_rate_hz: Literal[500, 1000] = 500
+    # Each `(column, start_row, stop_row, value)` is written into the xeyes
+    # `live.bin`'s rows `[start_row, stop_row)` by its writer, after the rows
+    # and before the sums in `live.json`'s `closed` and in `DONE` are taken,
+    # so a session stays whole with a row a test has marked. Empty by default.
+    xeyes_edits: tuple[tuple[str, int, int, float], ...] = ()
     ap_sample_rate_hz: float
     seed: int
     # The zone the synthetic NI machine's clock is set to: SpikeGLX writes
@@ -620,6 +629,8 @@ class SessionRecipe(BaseModel):
             )
         if self.eye_copy is not None and not {"spikeglx", "ohdpi"} <= set(self.systems):
             raise ValueError("eye_copy needs spikeglx (the NI it is written on) and ohdpi (the eye it copies)")
+        if self.xeyes_edits and XEYES_SYSTEM not in self.systems:
+            raise ValueError("xeyes_edits edit wl-xeyes' rows, and this session records no xeyes")
         if self.rig_record is not None and not self.runs:
             raise ValueError("rig_record needs runs: it is written with the run record")
         if self.rig_record is not None:
@@ -939,6 +950,19 @@ LAB_TIME_RECIPE = SessionRecipe(
     }
 )
 
+# wl-xeyes in OpenIris's place (`synth/xeyes.py`): the eye topology with the
+# lab's own tracker, at 500 and at 1000 images a second.
+XEYES_RECIPE = SessionRecipe(
+    **{
+        **EYE_RECIPE.model_dump(),
+        "systems": tuple(XEYES_SYSTEM if system == OPENIRIS_SYSTEM else system for system in EYE_RECIPE.systems),
+        "session_id": "2027-03-14_22",
+    }
+)
+XEYES_1000_RECIPE = SessionRecipe(
+    **{**XEYES_RECIPE.model_dump(), "xeyes_rate_hz": 1000, "session_id": "2027-03-14_23"}
+)
+
 # Recipes keyed by the CLI's own --profile name (wl_xpreproc/cli/main.py), so
 # a caller that wants "the ci recipe" or "the stim recipe" has one place to
 # look it up by name rather than importing three constants and building the
@@ -953,4 +977,6 @@ RECIPES: dict[str, SessionRecipe] = {
     "ni-clock": NI_CLOCK_RECIPE,
     "ni-intan": NI_INTAN_RECIPE,
     "lab-time": LAB_TIME_RECIPE,
+    "xeyes": XEYES_RECIPE,
+    "xeyes-1000": XEYES_1000_RECIPE,
 }

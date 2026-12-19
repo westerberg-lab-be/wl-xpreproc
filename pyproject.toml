@@ -278,6 +278,8 @@ include = ["wl_xpreproc*", "wl_preproc"]  # wl_preproc: the old name, kept one r
 # not packaged without this (design spec `2026-10-06-uneye-design.md` section 2).
 [tool.setuptools.package-data]
 "wl_xpreproc.eye.vendor.uneye" = ["PROVENANCE.md", "training/notes.md", "training/weights_*"]
+# The template of wl-xeyes' live.json the synthetic xeyes writer fills in (synth/xeyes.py).
+"wl_xpreproc.synth" = ["xeyes_live.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
