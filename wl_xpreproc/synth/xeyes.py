@@ -10,13 +10,15 @@ barcode of 2, no `session_over`. Those are what wl-xeyes' own goldens prove the 
 for a golden that does not exist yet would prove only that two pieces of this repository agree with each other.
 
 **Every column is stated**, so wl-xeyes' rules hold on every row and the reader notes and refuses nothing. With
-row `i`, `t_i` the pulse's true time in session seconds and `pc_ns = t_i * 1e9 + 5e9`:
+row `i`, `t_i` the true time in session seconds of its exposure's middle and `pc_ns = t_i * 1e9 + 5e9`:
 
 - the camera's own clock is the drifting one: `camera_ns = i * period`, exactly, and the barcode line is read at
   that clock's `i / rate` (`camera_read.time_stamp` and `barcode.read_at` say the start of the exposure, read
   at 0 ns);
-- the rig's clock (`mid_ns`, `sent_ns`) is the pulse's time offset by 1 s, with the drift; this PC's
-  (`mid_pc_ns`, `sent_pc_ns`, `arrived_ns`) and the lab's (`lab_ns`) are true time, offset;
+- `mid_ns`, `mid_pc_ns` and `lab_ns` date the exposure's middle, `camera_ns + exposure_ns / 2` on the camera's
+  clock (X:166-170, X:262), never its start. The rig's clock (`mid_ns`, `sent_ns`) is that middle's true time
+  offset by 1 s, with the drift; this PC's (`mid_pc_ns`, `sent_pc_ns`, `arrived_ns`) and the lab's (`lab_ns`)
+  are its true time, offset, and every image arrives after its middle (P46);
 - `fine` is the gaze truth OpenIris's writer draws (`synth/ohdpi.py::eye_traces`), each eye's P1 - P4, on this
   rate's grid; `coarse` is the same gaze through a second fixed linear map (`COARSE_SCALE`,
   `COARSE_OFFSET_PX`), so the two calibrate to the same degrees.
@@ -137,8 +139,11 @@ def _rows(recipe: SessionRecipe, truth: GroundTruth, drift_ppm: float) -> np.nda
     rate = recipe.xeyes_rate_hz
     n = row_count(recipe)
     i = np.arange(n, dtype=np.int64)
-    camera_s = i / rate
-    true_s = (camera_s - PRE_ROLL_S) / (1.0 + drift_ppm * 1e-6)
+    camera_s = i / rate  # the exposure's start, on the camera's clock: `camera_ns`, and the barcode's reading
+    # The exposure's middle, on the camera's clock (X:262), and its true time: what `mid_ns`, `mid_pc_ns` and
+    # `lab_ns` date (X:166-170).
+    middle_s = camera_s + EXPOSURE_NS / 2 * 1e-9
+    true_s = (middle_s - PRE_ROLL_S) / (1.0 + drift_ppm * 1e-6)
     pc_ns = np.round(true_s * 1e9).astype(np.int64) + PC_OFFSET_NS
     mid_ns = np.round((apply_drift(true_s, drift_ppm) + RIG_OFFSET_S) * 1e9).astype(np.int64)
     barcode = _barcode_line(recipe, truth, drift_ppm, n)

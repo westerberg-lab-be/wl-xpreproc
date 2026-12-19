@@ -163,3 +163,37 @@ def test_the_session_in_live_json_can_be_another(tmp_path):
 
     assert open_recording(xeyes / "1").session == "2027-01-14_02"
     assert json.loads((xeyes / "recordings.json").read_text(encoding="utf-8"))["session"] == "2027-01-14_02"
+
+
+@pytest.mark.parametrize("rate", [500, 1000])
+def test_the_clocks_date_the_middle_of_the_exposure(tmp_path, rate):
+    """`mid_ns`, `mid_pc_ns` and `lab_ns` are the middle of the exposure (X:166, X:168, X:170); `camera_ns` is
+    its start (X:190), as is the barcode's reading (`read_at` 0). On the camera's own clock the middle is
+    `camera_ns + exposure_ns / 2` (X:262), and the rig's clock is the camera's, offset."""
+    from wl_xpreproc.synth.recipe import SYNTH_EPOCH
+    from wl_xpreproc.synth.timeline import build_timeline
+    from wl_xpreproc.synth.xeyes import PC_OFFSET_NS, PRE_ROLL_S, RIG_OFFSET_S, write_xeyes
+
+    drift_ppm = 50.0
+    recipe = RECIPES["xeyes"].model_copy(update={"xeyes_rate_hz": rate})
+    xeyes = tmp_path / XEYES_SYSTEM
+    xeyes.mkdir()
+    write_xeyes(xeyes, recipe, build_timeline(recipe), drift_ppm=drift_ppm)
+    rows = open_recording(xeyes / "1").rows
+    mid, pc, lab = (rows[name].astype(np.int64) for name in ("mid_ns", "mid_pc_ns", "lab_ns"))
+
+    for eye in EYES:
+        start = rows[f"{eye}_camera_ns"].astype(np.int64)
+        half = rows[f"{eye}_exposure_ns"].astype(np.int64) // 2
+        assert half.min() > 0
+        offset_ns = round((RIG_OFFSET_S - PRE_ROLL_S) * 1e9)
+        assert np.abs(mid - start - offset_ns - half).max() <= 1
+        assert (rows[f"{eye}_arrived_ns"].astype(np.int64) > pc).all()  # P46: arrived after the middle
+    assert np.array_equal(lab - round(SYNTH_EPOCH.timestamp()) * 1_000_000_000, pc - PC_OFFSET_NS)
+    # The rig's clock runs at (1 + drift) against true time, which this PC's clock keeps.
+    rate_against_true = (mid[-1] - mid[0]) / (pc[-1] - pc[0])
+    assert abs(rate_against_true - (1 + drift_ppm * 1e-6)) < 1e-9
+    # The middle is not the start: true time at the middle, on this PC's clock, is half an exposure after
+    # the start's.
+    true_start_ns = (rows["left_camera_ns"].astype(np.int64) - round(PRE_ROLL_S * 1e9)) / (1 + drift_ppm * 1e-6)
+    np.testing.assert_allclose(pc - PC_OFFSET_NS - true_start_ns, 500_000 / (1 + drift_ppm * 1e-6), atol=1.0)
