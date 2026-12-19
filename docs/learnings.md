@@ -151,3 +151,19 @@ layout. Guard test 4 (`tests/schema/test_nwb_frozen_rebuild.py`) compares the ta
   fixes, 2026-12-13).
 - **Rule:** before re-freezing for a notes change, check whether the change reaches the `.nwb` at all. A notes-only
   change reaches the description alone.
+
+## CI installs the newest torch, and torch 2.16 refuses U'n'Eye's networks
+
+CI installs torch unpinned from the CPU index (`.github/workflows/ci.yml`), so a torch release reaches CI the
+day it ships, while the local interpreters stay on the torch they were built with (2.13 and 2.14). U'n'Eye's
+networks were saved in 2020, before torch's zipfile format. Torch 2.13 and 2.14 read them under the default
+`weights_only=True`; torch 2.16 refuses them with `UnpicklingError`. Every stage that runs U'n'Eye failed with it,
+and with them the NWB builds that wait on detection: 133 tests across 15 files on 3.11, on a docs-only commit.
+
+- **Cost:** a red main on two pointer commits and a merge (2026-12-19), found only on CI, because no local
+  interpreter had torch 2.16.
+- **Rule:** read the networks with `weights_only=False`; only the package's own files are read, and
+  `test_uneye_copy.py` holds them to upstream's sha256. A test that calls upstream's `DNN.predict` directly wraps
+  it in `tests/eye/detect/_upstream_load.py::upstream_loads`, because the copied classifier stays upstream's
+  byte for byte. When CI fails in U'n'Eye or torch alone, compare CI's torch (the install step's log) with the
+  local one before anything else, and reproduce in a scratch venv holding CI's version.
