@@ -27,6 +27,11 @@ window via `core.Segment`'s own session-time alignment, and runs the result
 through `wl_xpreproc.eye.calibration.resolve_calibration`. `EyeQuality.make()`
 reads tracking loss and blink rate straight off the raw file, by
 `ohdpi.TrackerLoss`'s rule (design spec `2026-10-11-eye-loss-design.md`).
+
+**Each reads the session's own eye tracker** (design spec
+`2026-12-19-xeyes-reader-design.md` sections 5 and 8): `eye_system` says which,
+by which eye folder holds data, and `eye.piece.eye_piece` opens each of its
+`core.Segment` pieces, OpenIris's or wl-xeyes', as one `EyePiece`.
 """
 
 from __future__ import annotations
@@ -57,9 +62,15 @@ from wl_xpreproc.eye.calibration import (
     validate_map,
 )
 from wl_xpreproc.eye.gaze import hold_inputs, hold_point
-from wl_xpreproc.eye.ohdpi import read_ohdpi, read_tracker_loss
+from wl_xpreproc.eye.piece import EyePiece, eye_piece
 from wl_xpreproc.eye.span import Span, clip_to_span, eye_span, inside_span, rows_inside
-from wl_xpreproc.contracts.paths import XCON_DIRNAME, XCON_MAP_FILENAME
+from wl_xpreproc.contracts.paths import (
+    EYE_SYSTEMS,
+    OPENIRIS_SYSTEM,
+    XCON_DIRNAME,
+    XCON_MAP_FILENAME,
+    XEYES_SYSTEM,
+)
 from wl_xpreproc.schema import DEFAULT_PREFIX, core, pipeline
 
 schema = dj.Schema()
@@ -131,27 +142,37 @@ def _blink_pad_rows(segment: dict) -> tuple[int, int]:
             round(DEFAULT_VALIDITY_PARAMS.blink_pad_after_ms * fs_hz / 1000.0))
 
 
-def _dropped_note(n_uncovered: int, n_found: int, n_lost: int, n_sampled: int) -> str:
-    """What `EyeCalibration.make()` dropped before fitting: windows no ohDPI
-    segment covered, then holds that lost more than half their frames (design
-    spec `2026-12-08-calibration-valid-frames-design.md` section 3), each
-    named only when it happened."""
+# How a stored reason names each eye tracker. OpenIris's is the word every
+# reason has always used.
+_TRACKER_WORDS = {OPENIRIS_SYSTEM: "ohDPI", XEYES_SYSTEM: "wl-xeyes"}
+
+
+def _dropped_note(
+    n_uncovered: int, n_found: int, n_lost: int, n_sampled: int, system: str = OPENIRIS_SYSTEM
+) -> str:
+    """What `EyeCalibration.make()` dropped before fitting: windows no
+    segment of the session's tracker (`system`) covered, then holds that lost
+    more than half their frames (design spec
+    `2026-12-08-calibration-valid-frames-design.md` section 3), each named
+    only when it happened."""
     parts = []
     if n_uncovered:
-        parts.append(f"{n_uncovered} of {n_found} fixation windows had no ohDPI coverage")
+        parts.append(f"{n_uncovered} of {n_found} fixation windows had no {_TRACKER_WORDS[system]} coverage")
     if n_lost:
         parts.append(f"{n_lost} of {n_sampled} fixation windows lost more than half their frames "
                      "to tracking loss or blinks")
     return "; ".join(parts)
 
 
-def _every_hold_lost_reason(n_lost: int, n_uncovered: int, n_found: int) -> str:
+def _every_hold_lost_reason(
+    n_lost: int, n_uncovered: int, n_found: int, system: str = OPENIRIS_SYSTEM
+) -> str:
     """Why an eye whose every sampled hold lost more than half its frames is
     refused, with the coverage drop beside it, if any."""
     held = (f"{n_lost} fixation window named a target, but it" if n_lost == 1
             else f"{n_lost} fixation windows named a target, but each")
     return _combine_reason(f"{held} lost more than half its frames to tracking loss or blinks",
-                           _dropped_note(n_uncovered, n_found, 0, 0))
+                           _dropped_note(n_uncovered, n_found, 0, 0, system))
 
 
 def _combine_reason(primary: str, note: str) -> str:
@@ -230,6 +251,64 @@ def _map_from_row(row: dict) -> CalibrationMap | None:
         n_points=row["n_points"],
         conditioning=row["conditioning"] if row["conditioning"] is not None else float("nan"),
     )
+
+
+def eye_system(session_key: dict) -> str | None:
+    """The session's eye tracker: `XEYES_SYSTEM` if its wl-xeyes folder holds
+    data, else `OPENIRIS_SYSTEM` if its OpenIris folder does, else `None`
+    (design spec `2026-12-19-xeyes-reader-design.md` section 5).
+
+    **Decided by the files, never by `core.AcquisitionSystem`**, with
+    landing's own rule, `ingest/xeyes.py::has_eye_data`: an `xeyes/` folder
+    holding only `recordings.json` beside OpenIris's data gets an
+    `AcquisitionSystem` row at landing, and the session is OpenIris's.
+
+    **A system the session was landed without is no data** (`ingest.
+    LandedWithout`), as landing does not judge it either
+    (`ingest/watcher.py`): its files are the partial ones a transfer that
+    never finished left behind.
+
+    **Both, after landing, is a fault, raised and never chosen between.**
+    Landing refuses a session with data from both (`two_eye_trackers`), so a
+    landed one that answers both here has changed on disk, or the disk could
+    not say (`has_eye_data` answers True for a fault it cannot see past).
+    Every row written from the answer is kept for good, so a guess would be
+    too; raising leaves the session to the next pass.
+
+    `None` for a session that never landed (no `ingest.Ingestion` row)."""
+    from wl_xpreproc.ingest.xeyes import has_eye_data
+    from wl_xpreproc.schema import ingest
+
+    key = {k: session_key[k] for k in pipeline.Session.primary_key}
+    landed = (ingest.Ingestion & key).to_arrays("session_dir")
+    if not len(landed):
+        return None
+    session_dir = Path(landed[0])
+    waived = set((ingest.LandedWithout & key).to_arrays("system").tolist())
+    found = [system for system in (XEYES_SYSTEM, OPENIRIS_SYSTEM)
+             if system not in waived and has_eye_data(session_dir, system)]
+    if len(found) > 1:
+        raise ValueError(
+            f"{session_dir}: both eye trackers' folders hold data, which landing refuses: "
+            "changed on disk since, or the disk could not say"
+        )
+    return found[0] if found else None
+
+
+# What `EyeCalibration.make()` says where its tracker has no `core.Segment`.
+# OpenIris's words are those it always wrote.
+_NO_SEGMENT_REASONS = {
+    OPENIRIS_SYSTEM: (
+        "no ohDPI recording could be aligned to session time "
+        "(AcquisitionSystem recorded this system as present, but no "
+        "file under it survived Segment's own alignment scan)"
+    ),
+    XEYES_SYSTEM: (
+        "no wl-xeyes recording could be aligned to session time "
+        "(AcquisitionSystem recorded this system as present, but no "
+        "piece of it survived Segment's own alignment scan)"
+    ),
+}
 
 
 def is_calibration_block(task_code: int | None) -> bool:
@@ -427,14 +506,15 @@ class EyeCalibration(dj.Computed):
         """
         from wl_xpreproc.schema import ingest
 
+        # Either eye tracker's row admits the session; which one it HAS is
+        # `make()`'s question, answered by `eye_system` from the files (design
+        # spec `2026-12-19-xeyes-reader-design.md` section 5). Restricted by a
+        # list of dicts, which DataJoint quotes itself: `system` is a reserved
+        # word in MySQL 8, so a hand-written condition on it needs backticks.
         return (
             pipeline.Session
             & ingest.Ingestion
-            # Backtick-quoted: `system` is a reserved word in MySQL 8 (an
-            # unquoted `system = "ohdpi"` fails with a syntax error --
-            # confirmed directly against this project's pinned MySQL 8.0
-            # test container, not merely assumed from the SQL standard).
-            & (core.AcquisitionSystem & '`system` = "ohdpi"')
+            & (core.AcquisitionSystem & [{"system": system} for system in EYE_SYSTEMS])
             & pipeline.event.BehaviorRecording
         )
 
@@ -471,26 +551,34 @@ class EyeCalibration(dj.Computed):
         session_key = {k: key[k] for k in pipeline.Session.primary_key}
         session_dir = Path((ingest.Ingestion & session_key).fetch1("session_dir"))
 
-        segments = (core.Segment & {**session_key, "system": "ohdpi"}).to_dicts(
-            order_by="start_s"
+        # The session's own tracker, from its files (`eye_system`).
+        system = eye_system(session_key)
+        segments = (
+            (core.Segment & {**session_key, "system": system}).to_dicts(order_by="start_s")
+            if system is not None
+            else []
         )
 
         if not segments:
             # `key_source` only proves `core.AcquisitionSystem` saw SOME file
-            # under `ohdpi/` -- see that property's own docstring.
-            # `core.Segment` is the fine-grained answer: no row here means
-            # nothing under that directory survived alignment, whether
-            # because the genuine per-frame recording was never written at
-            # all or because every file that was there got rejected. Both
+            # under an eye tracker's folder -- see that property's own
+            # docstring. `core.Segment` is the fine-grained answer: no row
+            # here means nothing under that directory survived alignment,
+            # whether because the genuine recording was never written at all
+            # or because every file that was there got rejected. Both
             # collapse to the same outcome for calibration's purposes --
             # there is no session-time-mapped raw signal to sample -- so
             # both get the SAME reason, distinct from every reason
             # `resolve_calibration` itself can produce (Controller ruling D).
-            reason = (
-                "no ohDPI recording could be aligned to session time "
-                "(AcquisitionSystem recorded this system as present, but no "
-                "file under it survived Segment's own alignment scan)"
-            )
+            #
+            # With no folder holding data (`system` None), the words are
+            # those of the tracker `AcquisitionSystem` recorded, OpenIris's
+            # first: they choose the words alone, never the tracker, and an
+            # OpenIris session keeps the reason it always got.
+            if system is None:
+                recorded = core.AcquisitionSystem & session_key & {"system": OPENIRIS_SYSTEM}
+                system = OPENIRIS_SYSTEM if recorded else XEYES_SYSTEM
+            reason = _NO_SEGMENT_REASONS[system]
             self.insert(
                 [
                     {
@@ -641,8 +729,8 @@ class EyeCalibration(dj.Computed):
             )
             return
 
-        # -- Resolve each window to an ohDPI row range, once: identical for
-        # both eyes (same file, same segment timing -- only the PURKINJE
+        # -- Resolve each window to a row range of its piece, once: identical
+        # for both eyes (same piece, same segment timing -- only the PURKINJE
         # VALUES sampled from it differ per eye, applied below).
         #
         # A window that named a real target but falls OUTSIDE every aligned
@@ -659,20 +747,19 @@ class EyeCalibration(dj.Computed):
         row_ranges: list[
             tuple[int, int, tuple[float, float], int | None, bool, dict]
         ] = []
-        # One read of each recording's frame counter, shared by every window
-        # that lands in it and by BOTH eyes -- see `_frame_offsets`. It
-        # belongs here rather than in the per-eye loop below for the same
-        # reason this whole loop does: which rows a window resolves to is a
-        # property of the file and the segment's timing, and only the values
-        # sampled from those rows differ per eye.
-        frame_offsets: dict[Path, np.ndarray] = {}
+        # One read of each piece's offsets, shared by every window that lands
+        # in it and by BOTH eyes -- see `_piece_offsets`. It belongs here
+        # rather than in the per-eye loop below for the same reason this
+        # whole loop does: which rows a window resolves to is a property of
+        # the piece and the segment's timing, and only the values sampled
+        # from those rows differ per eye.
+        pieces = _Pieces(session_dir, system)
+        frame_offsets: dict[str, np.ndarray] = {}
         for t_start, t_end, target_xy, block_id, is_calibration in windows:
             segment = _containing_segment(segments, t_start, t_end)
             if segment is None:
                 continue
-            offsets = _frame_offsets(
-                session_dir / "ohdpi" / segment["segment_id"], frame_offsets
-            )
+            offsets = _piece_offsets(pieces[segment["segment_id"]], frame_offsets)
             row_start = _session_time_to_row(segment, t_start, offsets)
             row_end = _session_time_to_row(segment, t_end, offsets)
             if row_start is None or row_end is None:
@@ -690,10 +777,11 @@ class EyeCalibration(dj.Computed):
             # ACTIVELY WRONG in this case and would point a design spec
             # section 8 report reader at the task code for a fault that is
             # actually the recording's own coverage.
+            tracker = _TRACKER_WORDS[system]
             reason = (
                 f"{n_windows_found} fixation epoch(s) named a target, but "
-                "none fell within an aligned ohDPI segment (recording "
-                "coverage gap: ohDPI starting late, a restart splitting the "
+                f"none fell within an aligned {tracker} segment (recording "
+                f"coverage gap: {tracker} starting late, a restart splitting the "
                 "window, or a stretch core.Segment never aligned)"
             )
             self.insert(
@@ -730,11 +818,18 @@ class EyeCalibration(dj.Computed):
         # earlier version of this line, which passed one shared candidate to
         # `resolve_calibration` for both eyes regardless of which reader
         # produced it.
-        online = read_online_map(_find_xcon_log(session_dir))
+        #
+        # **OpenIris sessions only** (design spec `2026-12-19-xeyes-reader-
+        # design.md` section 8). wl-xcon's map is fitted to OpenIris's raw
+        # signal; until wl-xcon states that its map is fitted to wl-xeyes'
+        # `fine` in camera pixels, per eye, no map of its is applied to a
+        # wl-xeyes session, whose chain goes from its own fit straight to the
+        # carry-forward.
+        online = read_online_map(_find_xcon_log(session_dir)) if system == OPENIRIS_SYSTEM else None
 
         rows = []
         block_rows = []
-        for eye_value, file_eye in (("left", "Left"), ("right", "Right")):
+        for eye_value in ("left", "right"):
             raw_points: list[np.ndarray] = []
             target_points: list[tuple[float, float]] = []
             n_from_calibration_block = 0
@@ -743,13 +838,15 @@ class EyeCalibration(dj.Computed):
             # Each kept point's block, in `raw_points`' order: a dropped hold
             # leaves `row_ranges` one longer than the points.
             point_blocks: list[int | None] = []
-            cache: dict[Path, tuple[np.ndarray, np.ndarray]] = {}
+            cache: dict[str, tuple[np.ndarray, np.ndarray]] = {}
 
             for lo, hi, target_xy, block_id, is_calibration, segment in row_ranges:
-                path = session_dir / "ohdpi" / segment["segment_id"]
-                if path not in cache:
-                    cache[path] = hold_inputs(path, file_eye, *_blink_pad_rows(segment))
-                trace, measured = cache[path]
+                segment_id = segment["segment_id"]
+                if segment_id not in cache:
+                    cache[segment_id] = hold_inputs(
+                        pieces[segment_id], eye_value, *_blink_pad_rows(segment)
+                    )
+                trace, measured = cache[segment_id]
                 # Design spec `2026-12-08-calibration-valid-frames-design.md`:
                 # only the rows the tracker measured, and no point from a hold
                 # that lost more than half of them.
@@ -772,7 +869,7 @@ class EyeCalibration(dj.Computed):
 
             carried = None
             carry_datetime = None
-            candidate = _best_carry_forward_candidate(eye_value, session_key)
+            candidate = _best_carry_forward_candidate(eye_value, session_key, system)
             if candidate is not None:
                 carry_datetime, candidate_map = candidate
                 carried = (candidate_map, carry_datetime.isoformat())
@@ -839,11 +936,11 @@ class EyeCalibration(dj.Computed):
             # silently drop this method's OWN coverage note in full every
             # time, the one case where a reader most needs to see both
             # causes at once. See `_combine_reason`'s own docstring.
-            note = _dropped_note(n_windows_dropped, n_windows_found, n_lost_holds, len(row_ranges))
+            note = _dropped_note(n_windows_dropped, n_windows_found, n_lost_holds, len(row_ranges), system)
             if not raw_points and n_lost_holds:
                 # `resolve_calibration`'s own "no fixation epoch named a target
                 # position" would be false here, as for the coverage refusal.
-                reason = _every_hold_lost_reason(n_lost_holds, n_windows_dropped, n_windows_found)
+                reason = _every_hold_lost_reason(n_lost_holds, n_windows_dropped, n_windows_found, system)
             else:
                 reason = _combine_reason(result.reason, note)
 
@@ -912,16 +1009,30 @@ def _containing_segment(segments: list[dict], t_start: float, t_end: float) -> d
     return None
 
 
-def _frame_offsets(path: Path, cache: dict[Path, np.ndarray]) -> np.ndarray:
-    """Each surviving row's own TRUE SAMPLE INDEX within its recording --
-    `frame_numbers - frame_numbers[0]`, straight off the file's own frame
-    counter -- which is what `_session_time_to_row` needs to turn a sample
-    index into a row.
+class _Pieces(dict):
+    """The session's pieces of one eye tracker, by `segment_id`, each opened
+    once (`eye.piece.eye_piece`) when first asked for."""
 
-    **Cached per FILE, and read once for both eyes.** Every fixation window
+    def __init__(self, session_dir: Path, system: str):
+        super().__init__()
+        self.session_dir = session_dir
+        self.system = system
+
+    def __missing__(self, segment_id: str) -> EyePiece:
+        piece = self[segment_id] = eye_piece(self.session_dir, self.system, segment_id)
+        return piece
+
+
+def _piece_offsets(piece: EyePiece, cache: dict[str, np.ndarray]) -> np.ndarray:
+    """Each surviving row's own TRUE SAMPLE INDEX within its piece
+    (`EyePiece.offsets`: for OpenIris, `frame_numbers - frame_numbers[0]`,
+    straight off the file's own frame counter) -- which is what
+    `_session_time_to_row` needs to turn a sample index into a row.
+
+    **Cached per PIECE, and read once for both eyes.** Every fixation window
     in a session usually falls in the same recording and needs this for both
-    of its bounds, so a `read_ohdpi` per window would re-read the largest
-    file in the pipeline (~2.5 s on a real 1.18M-row recording --
+    of its bounds, so a read per window would re-read the largest file in
+    the pipeline (~2.5 s on a real 1.18M-row OpenIris recording --
     `eye/gaze.py`'s own module docstring) once per window instead of once per
     session. The same shape of cache as `make()`'s own `hold_inputs`
     one, and a SEPARATE one deliberately: the trace is per eye and is read
@@ -930,16 +1041,14 @@ def _frame_offsets(path: Path, cache: dict[Path, np.ndarray]) -> np.ndarray:
 
     A second read of the same file rather than an extension of the hold
     cache, because the two want different columns: `hold_inputs` reads the
-    seven tracker-loss columns and `read_ohdpi` reads the frame counter, the
+    seven tracker-loss columns and the offsets the frame counter, the
     timestamp and the sync word. Widening either read to serve both would
     put the eye module's column list in the format reader, or the reader's
     in the eye module, to save one pass per file per session.
     """
-    offsets = cache.get(path)
+    offsets = cache.get(piece.segment_id)
     if offsets is None:
-        numbers = read_ohdpi(path).frame_numbers
-        offsets = numbers - numbers[0]
-        cache[path] = offsets
+        offsets = cache[piece.segment_id] = piece.offsets()
     return offsets
 
 
@@ -1011,7 +1120,7 @@ def _session_time_to_row(
 def row_session_times(segment: dict, offsets: np.ndarray) -> np.ndarray:
     """Every ohDPI file row's session time, in seconds.
 
-    `offsets[row]` is the row's own true sample index (`_frame_offsets`), and
+    `offsets[row]` is the row's own true sample index (`_piece_offsets`), and
     sample `k` is at `start_s + k * (end_s - start_s) / n_samples`:
     `core.Segment.end_s` is the time of sample `n_samples`, one past the last.
     A dropped frame leaves a gap in the times rather than shifting the rows
@@ -1080,7 +1189,7 @@ def _find_xcon_log(session_dir: Path) -> Path | None:
 
 
 def _best_carry_forward_candidate(
-    eye_value: str, session_key: dict
+    eye_value: str, session_key: dict, system: str | None = None
 ) -> tuple[datetime.datetime, CalibrationMap] | None:
     """Design spec section 3.5 step 3, and a real ambiguity in it, resolved
     rather than hidden (fix round, reviewer finding 6).
@@ -1113,7 +1222,17 @@ def _best_carry_forward_candidate(
     "nearest in time" agree; restricting to `fitted` candidates does not
     change which of the two rules above is being applied, only which rows
     are eligible for either.
+
+    **The same eye tracker** (design spec `2026-12-19-xeyes-reader-design.md`
+    section 8): a map is fitted to one tracker's raw signal, and is never
+    carried to a session of the other. A candidate is kept only where its own
+    `eye_system` is `system`, this session's tracker; `None` asks
+    `eye_system` for this session's. A candidate whose folder no longer holds
+    data (reclaimed from scratch) answers `None`, and is not carried: the
+    safe direction, a refusal rather than a map of unknown tracker.
     """
+    if system is None:
+        system = eye_system(session_key)
     candidates = (
         EyeCalibration
         & {
@@ -1130,6 +1249,7 @@ def _best_carry_forward_candidate(
         if row["session_datetime"] != this_datetime
         and row["session_datetime"].date() == this_datetime.date()
     ]
+    same_day = [row for row in same_day if eye_system(row) == system]
     if not same_day:
         return None
 
@@ -1244,9 +1364,14 @@ class EyeQuality(dj.Computed):
         """
         from wl_xpreproc.schema import ingest
 
-        # Backtick-quoted for the same reason `EyeCalibration.key_source`
-        # is: `system` is a reserved word in MySQL 8.
-        return pipeline.Session & ingest.Ingestion & (core.Segment & '`system` = "ohdpi"')
+        # Restricted by a list of dicts for the reason `EyeCalibration.
+        # key_source` gives; which tracker's segments `make()` reads is
+        # `eye_system`'s answer.
+        return (
+            pipeline.Session
+            & ingest.Ingestion
+            & (core.Segment & [{"system": system} for system in EYE_SYSTEMS])
+        )
 
     def make(self, key: dict) -> None:
         """Tracking loss and blink rate, per eye, straight off the file by
@@ -1279,31 +1404,40 @@ class EyeQuality(dj.Computed):
 
         session_key = {k: key[k] for k in pipeline.Session.primary_key}
         session_dir = Path((ingest.Ingestion & session_key).fetch1("session_dir"))
-        segments = (core.Segment & {**session_key, "system": "ohdpi"}).to_dicts()
+        # The session's own tracker, from its files (`eye_system`). None,
+        # where `key_source` found its segments, means the folder has changed
+        # since they were made: raised, so nothing is written from it.
+        system = eye_system(session_key)
+        if system is None:
+            raise ValueError(
+                f"{session_dir}: no eye tracker's folder holds data, though core.Segment has its pieces"
+            )
+        segments = (core.Segment & {**session_key, "system": system}).to_dicts()
         span = eye_span(session_key, session_dir)
-        frame_offsets: dict[Path, np.ndarray] = {}
+        pieces = _Pieces(session_dir, system)
+        frame_offsets: dict[str, np.ndarray] = {}
 
         rows = []
-        for eye_value, file_eye in (("left", "Left"), ("right", "Right")):
+        for eye_value in ("left", "right"):
             lost_frames = 0
             total_frames = 0
             blink_runs = 0
             total_duration_s = 0.0
             for segment in segments:
-                path = session_dir / "ohdpi" / segment["segment_id"]
+                piece = pieces[segment["segment_id"]]
                 # Read once and derive both metrics from the same arrays,
                 # rather than calling `gaze.tracking_loss_fraction` and then
                 # re-reading the identical columns separately: `eye/gaze.py`'s
                 # own module docstring measures a read alone at ~2.5 s on a
                 # real recording, dominating everything else done with it.
-                loss = read_tracker_loss(path, file_eye)
+                loss = piece.loss(eye_value)
                 duration_s = segment["end_s"] - segment["start_s"]
                 # The segment's own rate, from what it stores: no second read.
                 merge_samples = round(BLINK_MERGE_S * segment["n_samples"] / duration_s) if duration_s > 0 else 0
                 # The frame counter is read only where a span cuts the
                 # recording; the whole of it is `slice(None)`.
                 placed = slice(None) if span is None else placed_rows(
-                    span, segment, _frame_offsets(path, frame_offsets))
+                    span, segment, _piece_offsets(piece, frame_offsets))
                 extent = clip_to_span(segment["start_s"], segment["end_s"], span)
                 lost_frames += int((loss.lost | loss.unreadable)[placed].sum())
                 total_frames += loss.blink[placed].size
