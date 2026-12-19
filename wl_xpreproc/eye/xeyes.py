@@ -77,7 +77,7 @@ class Mark(IntEnum):
 
 NOTE_CODES = frozenset({
     "session_null", "recording_missing", "recording_empty", "not_closed", "cut_row", "rows_lost",
-    "lost_while_recording", "exposure_after_arrival", "rate_off", "piece_refused",
+    "lost_while_recording", "exposure_after_arrival", "rate_off", "piece_refused", "events_damaged",
 })
 
 EYES: tuple[str, ...] = ("left", "right")
@@ -160,35 +160,29 @@ def dtype_of(described: dict) -> np.dtype:
         raise XeyesUnreadable(f"live.json: its rows' columns cannot be read: {e}") from e
 
 
-def _events(path: Path) -> list[dict]:
-    """Every whole line of `events.jsonl`. A killed program's cut last line, or a damaged one, is passed over."""
+def _lines(path: Path) -> tuple[list[dict], list[str]]:
+    """Every whole line of a `.jsonl` file, and what is wrong with the others, in wl-xeyes' words (P:176-188)."""
     if not path.is_file():
-        return []
-    out = []
-    for line in path.read_bytes().split(b"\n"):
-        if not line.strip():
-            continue
+        return [], []
+    *whole, rest = path.read_bytes().split(b"\n")
+    lines, wrong = [], [f"{path.name}: cut {len(rest)} bytes into its last line"] if rest else []
+    for number, line in enumerate(whole, 1):
         try:
             event = json.loads(line)
         except ValueError:
-            continue
+            event = None
         if isinstance(event, dict):
-            out.append(event)
-    return out
+            lines.append(event)
+        else:
+            wrong.append(f"{path.name}: line {number} is damaged")
+    return lines, wrong
 
 
-@dataclass(frozen=True)
-class _Break:
-    """A place within one value of `restarts` where the pulse count does not rise by 1."""
-
-    row: int  # the recording's row before it
-    before: int
-    after: int
-    run: int
-
-    @property
-    def missing(self) -> int:
-        return self.after - self.before - 1
+def _blocks(start: int, stop: int):
+    """Slices of rows `start` to `stop`, `_BLOCK` at a time, each with the next block's first row too, so
+    that every step from one row to the next falls inside exactly one of them."""
+    for at in range(start, max(stop - 1, start), _BLOCK):
+        yield slice(at, min(stop, at + _BLOCK + 1))
 
 
 class Recording:
@@ -244,8 +238,13 @@ class Recording:
         return self._shape[1]
 
     @cached_property
+    def _events(self) -> tuple[list[dict], list[str]]:
+        return _lines(self.folder / "events.jsonl")
+
+    @property
     def events(self) -> list[dict]:
-        return _events(self.folder / "events.jsonl")
+        """Every whole line of `events.jsonl`. A damaged one is a note (spec section 15.13)."""
+        return self._events[0]
 
     def _counted(self, event: str) -> int:
         return sum(int(e.get("count") or 0) for e in self.events if e.get("event") == event)
@@ -281,20 +280,18 @@ class Recording:
         """One piece per value of `restarts`, in order (spec section 7.1)."""
         return list(self._pieces)
 
-    @cached_property
-    def _breaks(self) -> tuple[_Break, ...]:
-        """Every place the pulse count does not rise by 1 within one `restarts` (P:510-518)."""
-        out: list[_Break] = []
-        n = len(self.rows)
-        for at in range(0, max(n - 1, 0), _BLOCK):
-            block = slice(at, min(n, at + _BLOCK + 1))
-            pulse = np.array(self._column("pulse", block), dtype=np.int64)
-            restarts = self._column("restarts", block)
-            odd = np.flatnonzero((restarts[1:] == restarts[:-1]) & (pulse[1:] != pulse[:-1] + 1))
-            if odd.size:
-                run = self._column("run", block)
-                out += [_Break(at + int(k), int(pulse[k]), int(pulse[k + 1]), int(run[k])) for k in odd]
-        return tuple(out)
+    def _breaks(self, block: slice) -> tuple[np.ndarray, ...]:
+        """One block's places where the pulse count does not rise by 1 within one `restarts` (P:510-518), as
+        arrays: the row before each, the pulses either side, its run, and whether an `absent` names it."""
+        pulse = self._column("pulse", block).astype(np.int64)
+        restarts = self._column("restarts", block)
+        at = np.flatnonzero((restarts[1:] == restarts[:-1]) & (pulse[1:] != pulse[:-1] + 1))
+        before, after = pulse[at], pulse[at + 1]
+        run = self._column("run", block)[at].astype(np.int64)
+        absent = np.zeros(len(at), dtype=bool)
+        for told_run, first, last in self._absent:
+            absent |= (run == told_run) & (before + 1 == first) & (after - 1 == last)
+        return block.start + at, before, after, run, absent
 
     @cached_property
     def _absent(self) -> frozenset[tuple[int, int, int]]:
@@ -311,8 +308,11 @@ class Recording:
     @cached_property
     def _rows_lost_cover(self) -> bool:
         """Whether the rows the recorder said it lost cover every jump that no `absent` names."""
-        unexplained = sum(b.missing for b in self._breaks
-                          if b.after > b.before and (b.run, b.before + 1, b.after - 1) not in self._absent)
+        unexplained = 0
+        for block in _blocks(0, len(self.rows)):
+            _, before, after, _, absent = self._breaks(block)
+            forward = (after > before) & ~absent
+            unexplained += int((after - before - 1)[forward].sum())
         return unexplained <= self.rows_lost
 
     @cached_property
@@ -336,7 +336,12 @@ class Recording:
         return out
 
     def notes(self) -> list[Note]:
-        """What wl-xeyes' `check()` finds of the kinds that are noted, never refused (spec section 7.1)."""
+        """What wl-xeyes' `check()` finds of the kinds that are noted, never refused (spec section 7.1). The
+        file is read for them once."""
+        return list(self._notes)
+
+    @cached_property
+    def _notes(self) -> tuple[Note, ...]:
         where, out = f"recording {self.number}", []
         rows = self.rows
         if not self.closed:
@@ -344,6 +349,7 @@ class Recording:
             out.append(Note("not_closed", where, f"not closed: the recording stopped without its end, {last}"))
         if self.cut_bytes:
             out.append(Note("cut_row", where, f"live.bin: cut {self.cut_bytes} bytes into row {len(rows)}"))
+        out += [Note("events_damaged", where, wrong) for wrong in self._events[1]]
         if self.rows_lost:
             out.append(Note("rows_lost", where, f"lost while recording: {self.rows_lost} rows"))
         for event, what in _LOST_WHILE_RECORDING.items():
@@ -354,7 +360,7 @@ class Recording:
             out.append(Note("exposure_after_arrival", where,
                             f"live.bin: the middle of the exposure after its images came, in {count} rows, "
                             f"first in row {first}"))
-        return out
+        return tuple(out)
 
     def _exposures_after_arrival(self) -> tuple[int, int] | None:
         """Pitfall P46 (P:519-525): a middle after every image of its row came is a clock placed wrong.
@@ -414,7 +420,7 @@ def session_over(xeyes_dir: Path) -> bool:
     Who said it is never read."""
     xeyes_dir = Path(xeyes_dir)
     numbered = _numbered(xeyes_dir)
-    if numbered and any(e.get("event") == "session_over" for e in _events(numbered[-1] / "events.jsonl")):
+    if numbered and any(e.get("event") == "session_over" for e in _lines(numbered[-1] / "events.jsonl")[0]):
         return True
     path = xeyes_dir / "session_over.json"
     if not path.is_file():
@@ -442,6 +448,16 @@ def _first_off_level(r: np.ndarray, start: int) -> int:
     return n
 
 
+def _stretches(pulse: np.ndarray) -> np.ndarray:
+    """The first row of each stretch in which the pulse count rises by 1 from row to row: row 0, and each
+    row after a jump."""
+    starts = [np.zeros(1, dtype=np.int64)]
+    for block in _blocks(0, len(pulse)):
+        step = np.diff(np.asarray(pulse[block]).astype(np.int64))
+        starts.append(block.start + 1 + np.flatnonzero(step != 1))
+    return np.concatenate(starts)
+
+
 def camera_holes(pulse: np.ndarray, came: np.ndarray, camera_ns: np.ndarray) -> np.ndarray:
     """One eye's holes before each row: pulses no camera saw, from the camera's own clock (spec section 15.1).
 
@@ -453,11 +469,12 @@ def camera_holes(pulse: np.ndarray, came: np.ndarray, camera_ns: np.ndarray) -> 
     0.5 periods. A lasting shift down, or one more than `LEVEL_TOLERANCE` from a whole number, refuses the
     piece. Rows whose image did not come have no `camera_ns` and are skipped.
 
-    The level follows its own recent values, so a period a few parts per million off adds up to no hole over
-    43 million rows. `recent` holds only the last `SETTLE_IMAGES` values, since only those are read. Where
-    the last `SETTLE_IMAGES` images were each taken onto the level in turn, the level is their median, and
-    the stretch up to the next image off it is found a block at a time instead of image by image: the same
-    rule, give or take nothing, without a Python step per row.
+    **The comparison starts again after every jump in the pulse count** (spec section 15.10). The period is a
+    median of whole nanoseconds, so it may be half a nanosecond off; across a jump of Δ pulses that error
+    moves the offset by Δ times it at once, which over about 500 000 pulses would read as a hole. So each
+    stretch between jumps is anchored at its own first seen row, with a level of its own. A caller refuses
+    first any jump that `absent` or `rows_lost` does not explain (`XeyesPiece`), so every jump here is one
+    the recorder told of. A pulse missed exactly at such a jump goes unseen.
     """
     holes = np.zeros(len(pulse), dtype=np.int64)
     seen = np.flatnonzero(np.asarray(came) == 1)  # came-0 rows have no camera_ns
@@ -469,14 +486,29 @@ def camera_holes(pulse: np.ndarray, came: np.ndarray, camera_ns: np.ndarray) -> 
     if not single.any():
         raise PieceRefused("no two images one pulse apart, to measure the camera's period")
     period = float(np.median(np.diff(c)[single]))
+    del single
     if not period > 0:
         raise PieceRefused("the camera's clock does not move forward from one pulse to the next")
-    c -= c[0]
-    p -= p[0]
-    r = c / period  # images ahead of the pulse count
-    r -= p
-    del c, p, single
+    bounds = np.unique(np.r_[np.searchsorted(seen, _stretches(pulse)), len(seen)])
+    for a, b in zip(bounds[:-1].tolist(), bounds[1:].tolist()):
+        if b - a < 2:
+            continue
+        r = (c[a:b] - c[a]) / period  # images ahead of the pulse count
+        r -= p[a:b]
+        r += p[a]
+        _level_holes(r, seen[a:b], holes)
+    return holes
 
+
+def _level_holes(r: np.ndarray, rows: np.ndarray, holes: np.ndarray) -> None:
+    """The rule over one stretch: `r[i]` is image i's place ahead of the pulse count, `rows[i]` its row.
+
+    The level follows its own recent values, so a period a few parts per million off adds up to no hole over
+    43 million rows. `recent` holds only the last `SETTLE_IMAGES` values, since only those are read. Where
+    the last `SETTLE_IMAGES` images were each taken onto the level in turn, the level is their median, and
+    the stretch up to the next image off it is found a block at a time instead of image by image: the same
+    rule, give or take nothing, without a Python step per row.
+    """
     recent = deque([r[0]], maxlen=SETTLE_IMAGES)
     taken = 1  # images in a row, up to the one before i, taken onto the level
     i, n = 1, len(r)
@@ -501,11 +533,10 @@ def camera_holes(pulse: np.ndarray, came: np.ndarray, camera_ns: np.ndarray) -> 
         k = round(shift)
         if k < 1 or abs(shift - k) > LEVEL_TOLERANCE:
             raise PieceRefused(
-                f"the camera's clock moves {shift:+.2f} periods against the pulses at row {int(seen[i])}, and stays")
-        holes[seen[i]] = k  # before the first row of the new level
+                f"the camera's clock moves {shift:+.2f} periods against the pulses at row {int(rows[i])}, and stays")
+        holes[rows[i]] = k  # before the first row of the new level
         recent = deque(window, maxlen=SETTLE_IMAGES)
         i += 1
-    return holes
 
 
 def piece_holes(rows: np.ndarray) -> np.ndarray:
@@ -539,6 +570,10 @@ class XeyesPiece:
     restarts: int
     rows: slice
 
+    def __hash__(self) -> int:
+        # The dataclass's own hash would hash `rows`, and a slice is unhashable before Python 3.12.
+        return hash((self.recording, self.restarts, self.rows.start, self.rows.stop))
+
     @property
     def segment_id(self) -> str:
         return f"{self.recording.number}/{self.restarts}"
@@ -565,13 +600,18 @@ class XeyesPiece:
     def _check_pulses(self) -> None:
         """Pulses that go back, or jump where no `absent` and no lost rows explain it (P:510-518)."""
         recording = self.recording
-        for b in recording._breaks:
-            if not self.rows.start <= b.row < self.rows.stop - 1:
+        for block in _blocks(self.rows.start, self.rows.stop):
+            rows, before, after, run, absent = recording._breaks(block)
+            back = after <= before
+            unexplained = ~back & ~absent
+            if unexplained.any() and recording._rows_lost_cover:
+                unexplained[:] = False
+            if not (bad := np.flatnonzero(back | unexplained)).size:
                 continue
-            if b.after <= b.before:
-                raise PieceRefused(f"live.bin: row {b.row + 1} goes back from pulse {b.before} to {b.after}")
-            if (b.run, b.before + 1, b.after - 1) not in recording._absent and not recording._rows_lost_cover:
-                raise PieceRefused(f"live.bin: no rows for pulses {b.before + 1} to {b.after - 1} of run {b.run}")
+            k = int(bad[0])  # the first fault, whichever kind
+            if back[k]:
+                raise PieceRefused(f"live.bin: row {rows[k] + 1} goes back from pulse {before[k]} to {after[k]}")
+            raise PieceRefused(f"live.bin: no rows for pulses {before[k] + 1} to {after[k] - 1} of run {run[k]}")
 
     def _check_marks(self) -> None:
         """A number is there exactly where its live mark is good, and a refused one only where it is not
@@ -616,11 +656,12 @@ class XeyesPiece:
 
     def _usable(self, eye: str, signal: str) -> np.ndarray:
         """The live number where the live mark is good, else the late one where the judged mark is, else NaN
-        (spec section 8)."""
+        (spec section 8); NaN wherever the image did not come (section 15.12)."""
         self._holes  # noqa: B018
         out = np.full((self.n_rows, 2), np.nan)
-        live = self._column(f"{eye}_{signal}_mark") == Mark.GOOD
-        late = ~live & (self._column(f"{eye}_judged_{signal}_mark") == Mark.GOOD)
+        came = self._column(f"{eye}_came") == 1  # no image, no numbers, whatever the row holds (section 15.12)
+        live = came & (self._column(f"{eye}_{signal}_mark") == Mark.GOOD)
+        late = came & ~live & (self._column(f"{eye}_judged_{signal}_mark") == Mark.GOOD)
         for k, axis in enumerate("xy"):
             out[live, k] = self._column(f"{eye}_{signal}_{axis}")[live]
             out[late, k] = self._column(f"{eye}_refused_{signal}_{axis}")[late]

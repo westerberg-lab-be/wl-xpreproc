@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import time
 import tracemalloc
 from collections import deque
 from pathlib import Path
@@ -21,6 +22,7 @@ import pytest
 
 from tests.xeyes_goldens import GOLDEN, V1_CASES, WHAT, waits_on_v1
 from wl_xpreproc.contracts.paths import XEYES_SYSTEM
+from wl_xpreproc.eye import xeyes
 from wl_xpreproc.eye.ohdpi import FrameGap
 from wl_xpreproc.eye.xeyes import (
     BARCODE_UNKNOWN,
@@ -98,7 +100,7 @@ def test_the_constants_are_wl_xeyes():
     ]
     assert NOTE_CODES == frozenset({
         "session_null", "recording_missing", "recording_empty", "not_closed", "cut_row", "rows_lost",
-        "lost_while_recording", "exposure_after_arrival", "rate_off", "piece_refused",
+        "lost_while_recording", "exposure_after_arrival", "rate_off", "piece_refused", "events_damaged",
     })
     assert (SETTLE_IMAGES, LEVEL_TOLERANCE) == (5, 0.25)
     assert XeyesPiece.system == XEYES_SYSTEM
@@ -264,6 +266,16 @@ def test_a_piece_is_a_frozen_slice_of_its_recording():
         piece.restarts = 1  # type: ignore[misc]
 
 
+def test_a_piece_hashes_alike_on_every_interpreter():
+    """A frozen dataclass hashes its fields, and a `slice` is unhashable before 3.12."""
+    recording = open_recording(GOLDEN["500"] / "1")
+    (piece,) = recording.pieces()
+    again = XeyesPiece(recording, 0, slice(0, 1000))
+    assert hash(piece) == hash(again) and piece == again
+    assert {piece: "1/0"}[again] == "1/0"
+    assert hash(piece) != hash(XeyesPiece(recording, 0, slice(0, 999)))
+
+
 # --- What a row says: marks, numbers, losses ---------------------------------------------------------
 
 
@@ -358,8 +370,11 @@ def test_a_row_whose_image_did_not_come_is_unreadable_whatever_its_marks_say(tmp
     (piece,) = open_recording(folder).pieces()
 
     assert piece.marks("left")[700].tolist() == [Mark.GOOD] * 4
+    assert np.isfinite(piece.recording.rows["left_fine_x"][700])
     assert piece.loss("left").unreadable[700] and piece.coarse_loss("left").unreadable[700]
-    assert not piece.loss("right").unreadable[700]
+    # Spec section 15.12: where no image came there are no numbers, whatever the row holds.
+    assert np.isnan(piece.fine("left")[700]).all() and np.isnan(piece.coarse("left")[700]).all()
+    assert not piece.loss("right").unreadable[700] and np.isfinite(piece.fine("right")[700]).all()
 
 
 def test_marks_are_live_and_judged_fine_then_coarse():
@@ -505,6 +520,20 @@ def test_a_shift_that_returns_after_three_images_is_no_hole():
     assert camera_holes(*shifted(20, at=8, by=1, until=11)).tolist() == [0] * 20
 
 
+def test_a_return_after_exactly_four_images_is_jitter():
+    assert camera_holes(*shifted(20, at=8, by=1, until=12)).tolist() == [0] * 20
+
+
+def test_a_return_after_exactly_five_images_is_a_hole_then_refused_on_the_way_down():
+    """Five images hold the new level, so it is a hole; the way back down is a lasting shift down."""
+    with pytest.raises(PieceRefused, match=r"moves -1\.00 periods against the pulses at row 13, and stays"):
+        camera_holes(*shifted(30, at=8, by=1, until=13))
+
+
+def test_a_lasting_shift_in_the_last_four_images_is_no_hole():
+    assert camera_holes(*shifted(20, at=16, by=1)).tolist() == [0] * 20
+
+
 def test_a_lasting_shift_down_refuses_the_piece():
     with pytest.raises(PieceRefused, match=r"moves -1\.00 periods against the pulses at row 8, and stays"):
         camera_holes(*shifted(20, at=8, by=-1))
@@ -560,9 +589,24 @@ def _random_case(seed: int, n: int):
     return pulse, came, camera_ns
 
 
-@pytest.mark.parametrize("seed", range(40))
-def test_camera_holes_is_the_designs_rule_exactly(seed):
-    case = _random_case(seed, 3000)
+def _near_case(seed: int, n: int = 400):
+    """Shifts close to the tolerance's edge (0.18 to 0.32 of a period, up or down, lasting or not) over
+    noise of 0.03: where the level's window decides, so a window one image off gives another answer."""
+    rng = np.random.default_rng(10_000 + seed)
+    pulse, came, camera_ns = shifted(n, at=0, by=0)
+    moved = rng.normal(0, 0.03, n)
+    for _ in range(int(rng.integers(1, 5))):
+        at = int(rng.integers(5, n - 5))
+        size = rng.uniform(0.18, 0.32) * rng.choice([-1, 1])
+        until = None if rng.random() < 0.5 else at + int(rng.integers(1, 8))
+        moved[at:until] += size
+    return pulse, came, camera_ns + np.round(moved * PERIOD).astype(np.int64)
+
+
+def _same_as_the_design(case) -> None:
+    """`camera_holes` against the design's body: the same holes, or the same refusal in the same words.
+    The cases have no jump in the pulse count, so the body's one anchor is section 15.10's anchors."""
+    assert (np.diff(case[0].astype(np.int64)) == 1).all()
     try:
         expected = _reference_camera_holes(*case)
     except PieceRefused as refused:
@@ -571,6 +615,26 @@ def test_camera_holes_is_the_designs_rule_exactly(seed):
         assert str(caught.value) == str(refused)
         return
     np.testing.assert_array_equal(camera_holes(*case), expected)
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_camera_holes_is_the_designs_rule_exactly(seed):
+    _same_as_the_design(_random_case(seed, 3000))
+
+
+@pytest.mark.parametrize("seed", range(100))
+def test_camera_holes_is_the_designs_rule_exactly_near_the_tolerance(seed):
+    _same_as_the_design(_near_case(seed))
+
+
+@pytest.mark.parametrize("block", [1, 5, 7])
+def test_camera_holes_is_the_designs_rule_across_its_blocks(monkeypatch, block):
+    """The fast path's blocks are 32k images; small ones put block edges among the shifts."""
+    monkeypatch.setattr(xeyes, "_LEVEL_BLOCK", block)
+    for seed in range(0, 100, 5):
+        _same_as_the_design(_near_case(seed))
+    for seed in range(0, 40, 4):
+        _same_as_the_design(_random_case(seed, 600))
 
 
 def test_the_random_cases_reach_holes_and_refusals():
@@ -582,6 +646,43 @@ def test_the_random_cases_reach_holes_and_refusals():
         except PieceRefused:
             outcomes.append("refused")
     assert set(outcomes) == {"holes", "none", "refused"}
+
+
+def _jump(n_before, n_after, jump, period_ns):
+    """Two stretches of one pulse apart, `jump` pulses between them, camera_ns stepping `period_ns`."""
+    pulse = np.r_[np.arange(n_before), n_before + jump - 1 + np.arange(n_after)].astype(np.uint64)
+    came = np.ones(len(pulse), dtype=np.uint8)
+    return pulse, came, pulse.astype(np.int64) * period_ns
+
+
+def test_the_camera_clock_starts_again_after_an_explained_jump():
+    """Spec section 15.10. The period is a median of whole nanoseconds: here the camera's true period is
+    1_000_000.5 ns and the steps read 1_000_000 or 1_000_001, so the median is half a nanosecond off. Across
+    a jump of a million pulses that is half a period, which would read as a refusal without the anchor."""
+    pulse = np.r_[np.arange(3000), 1_003_000 + np.arange(3000)].astype(np.uint64)
+    came = np.ones(len(pulse), dtype=np.uint8)
+    camera_ns = np.floor(pulse.astype(np.float64) * 1_000_000.5).astype(np.int64)
+    assert float(np.median(np.diff(camera_ns[:3000]))) in (1_000_000.0, 1_000_001.0)
+    assert not camera_holes(pulse, came, camera_ns).any()
+
+
+def test_a_pulse_missed_after_an_explained_jump_is_still_a_hole():
+    pulse, came, camera_ns = _jump(100, 100, 1_000_000, PERIOD)
+    camera_ns[150:] += PERIOD
+    holes = camera_holes(pulse, came, camera_ns)
+    assert np.flatnonzero(holes).tolist() == [150] and holes[150] == 1
+
+
+def test_a_refusal_after_an_explained_jump_names_its_own_row():
+    pulse, came, camera_ns = _jump(100, 100, 1_000_000, PERIOD)
+    camera_ns[160:] -= PERIOD
+    with pytest.raises(PieceRefused, match="at row 160, and stays"):
+        camera_holes(pulse, came, camera_ns)
+
+
+def test_a_stretch_with_one_image_is_no_hole():
+    pulse, came, camera_ns = _jump(100, 1, 50, PERIOD)
+    assert not camera_holes(pulse, came, camera_ns).any()
 
 
 def _rows_of_eyes(n: int) -> np.ndarray:
@@ -752,21 +853,46 @@ def test_a_middle_after_its_images_came_is_a_note(tmp_path):
     assert recording.pieces()[0].fine("left").shape == (1000, 2)
 
 
+def test_notes_read_the_file_once(monkeypatch):
+    recording = open_recording(GOLDEN["killed"] / "1")
+    calls = []
+    real = xeyes.Recording._exposures_after_arrival
+    monkeypatch.setattr(xeyes.Recording, "_exposures_after_arrival", lambda self: calls.append(1) or real(self))
+    first = recording.notes()
+    first.append("not a note")
+    assert recording.notes() == first[:1] and len(calls) == 1
+
+
+def test_a_damaged_line_in_events_jsonl_is_a_note_in_wl_xeyes_words(tmp_path):
+    """Spec section 15.13: never passed over in silence."""
+    folder = _copy(tmp_path, GOLDEN["500"] / "1")
+    lines = (folder / "events.jsonl").read_bytes().split(b"\n")
+    lines[2] = b'{"lab_ns": 1, "event": "lab_cl'
+    (folder / "events.jsonl").write_bytes(b"\n".join(lines) + b'{"event": "cut')
+    recording = open_recording(folder)
+
+    assert [(n.code, n.where, n.text) for n in recording.notes()] == [
+        ("events_damaged", "recording 1", "events.jsonl: cut 14 bytes into its last line"),  # P:182's order
+        ("events_damaged", "recording 1", "events.jsonl: line 3 is damaged"),
+    ]
+    assert len(recording.events) == len(lines) - 2
+
+
 def test_every_note_code_written_here_is_a_note_code():
-    codes = {"not_closed", "cut_row", "rows_lost", "lost_while_recording", "exposure_after_arrival"}
+    codes = {"not_closed", "cut_row", "events_damaged", "rows_lost", "lost_while_recording", "exposure_after_arrival"}
     assert codes <= NOTE_CODES
 
 
 # --- Memory: the file is mapped, and only the named columns are taken --------------------------------
 
 
-def test_reading_a_column_never_decodes_the_file(tmp_path):
-    n = 200_000
+def _long(tmp_path: Path, n: int, pulse: np.ndarray) -> Path:
+    """`n` rows in the 500 golden's columns that the reader accepts but for `pulse`."""
     folder = tmp_path / "xeyes" / "1"
     folder.mkdir(parents=True)
     shutil.copy(GOLDEN["500"] / "1" / "live.json", folder / "live.json")
     rows = _rows_of_eyes(n)
-    rows["pulse"] = np.arange(n, dtype=np.uint64)
+    rows["pulse"] = pulse
     rows["run"] = 1
     for eye in EYES:
         rows[f"{eye}_came"] = 1
@@ -777,8 +903,13 @@ def test_reading_a_column_never_decodes_the_file(tmp_path):
             rows[f"{eye}_refused_{signal}_x"] = np.nan
             rows[f"{eye}_refused_{signal}_y"] = np.nan
     _write(folder, rows)
+    return folder
+
+
+def test_reading_a_column_never_decodes_the_file(tmp_path):
+    n = 200_000
+    folder = _long(tmp_path, n, np.arange(n, dtype=np.uint64))
     assert (folder / "live.bin").stat().st_size == 88_000_000
-    del rows
 
     (piece,) = open_recording(folder).pieces()
     tracemalloc.start()
@@ -792,11 +923,29 @@ def test_reading_a_column_never_decodes_the_file(tmp_path):
     assert peak < 16_000_000
 
 
+def test_a_pulse_that_runs_backward_throughout_refuses_at_once(tmp_path):
+    """A broken file is refused at its first fault, with no object built per row: 200 000 breaks."""
+    n = 200_000
+    folder = _long(tmp_path, n, np.arange(n, 0, -1, dtype=np.uint64))
+    (piece,) = open_recording(folder).pieces()
+
+    tracemalloc.start()
+    started = time.perf_counter()
+    try:
+        with pytest.raises(PieceRefused, match="^live.bin: row 1 goes back from pulse 200000 to 199999$"):
+            piece.offsets()
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert time.perf_counter() - started < 5
+    assert peak < 16_000_000
+
+
 # --- session_over ------------------------------------------------------------------------------------
 
 
-def test_session_over_is_read_from_the_highest_recordings_events():
-    """deeper's one recording has wl-xcon's `session_over` line (it is what let its DONE be written)."""
+def test_session_over_is_read():
+    """Spec section 15.11: deeper's one recording has wl-xcon's `session_over` line (it let its DONE be written)."""
     assert session_over(GOLDEN["deeper"])
     assert not any(session_over(GOLDEN[name]) for name in ("1000", "500", "killed"))
 
@@ -805,11 +954,6 @@ def test_session_over_is_only_the_highest_recordings(tmp_path):
     _copy(tmp_path, GOLDEN["deeper"] / "1", number=1)
     _copy(tmp_path, GOLDEN["killed"] / "2", number=2)
     assert not session_over(tmp_path / "xeyes")
-
-
-@waits_on_v1("session_over")
-def test_session_over_is_read():
-    assert session_over(V1_CASES["session_over"])
 
 
 # --- What waits on version 1's goldens ---------------------------------------------------------------
