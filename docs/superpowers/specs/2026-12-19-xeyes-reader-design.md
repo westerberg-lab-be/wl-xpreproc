@@ -330,3 +330,41 @@ Both were answered on 2026-12-19.
 - How U'n'Eye meets 1000/s (resample, or refuse), after measuring.
 - The order of the work. A suggested order: the archive fix and `SYSTEMS`; the reader and the pieces; timing; validity;
   multi-piece detection; NWB.
+
+## 15. Amendments while planning (2026-12-19)
+
+The plan's author checked this design against the code and wl-xeyes' files. Where they disagreed, the design is amended
+here, and the plan follows these.
+
+1. **A missed pulse is a lasting shift, not a single step** (amends §7.1; a controller ruling). The goldens' late images
+   step their `camera_ns` by 1.5 and then 0.5 periods (the 1000 golden's left eye, rows 439 to 441). A rule judged step by
+   step sits exactly on its own edge there. Instead:
+   - Each eye's camera clock is compared with the pulse count, against the piece's own period. That period is the median
+     single step, so a camera running slightly off its nominal rate is no problem.
+   - A hole is where the offset between the two steps up by a whole number of periods and stays there for at least 5
+     images. A shift that comes back within 5 images is jitter, not a hole.
+   - A lasting downward shift, a lasting step more than a quarter period from a whole number, or the two eyes
+     disagreeing, refuses the piece.
+   - Rows whose image did not come (`came` 0) have no `camera_ns` and are skipped.
+2. **A row whose image did not come is a row** (amends §7.1). wl-xeyes wrote it, so it is a counted sample, unusable as
+   mark 7. It is not a `FrameGap`: the pulse span already counts it.
+3. **OpenIris keeps its settings** (amends §8; a controller ruling from §3's anti-goal). Rules in milliseconds apply to
+   wl-xeyes sessions through paramsets of their own. OpenIris sessions keep today's paramsets in samples, so nothing they
+   produced is recomputed. A new default for OpenIris would have made the production daemon redo eye validity and
+   detection for every stored session.
+4. **No rate bound exists to agree "within"** (amends §7.2). `timebase/fit.py` has none. The fitted rate and
+   `live.json`'s `rate_hz` are both recorded. A difference beyond 1000 ppm, the rig clock's limit
+   (`events/rigtiming.py:55`), is a warning.
+5. **Blinks** (amends §13). The marks start when the lid begins to close, so they contain `what.json`'s shut interval and
+   are wider than it. Losses, dropped images and late images match `what.json` exactly.
+6. **Fixtures' provenance** (amends §12). `wl.yaml` has no fixture field. The source commit goes in
+   `tests/fixtures/xeyes/PROVENANCE.md`, as the xcon fixtures' does, and in a `consumes: xeyes-files` entry's `why`.
+   `.gitignore`'s `*.bin` gets an exception for these fixtures.
+7. **The new quarantine reasons** are values of `Quarantine.reason`, a MySQL enum (`schema/ingest.py:74,85`). They are
+   widened by the same migration as the `system` enums (§6).
+8. **Per-rerun maps** (amends §8). The eye-maps work is not on `main`: there `EyeCalibration` keeps one map per eye per
+   session. `coarse` follows whatever `fine` does, so it is one map per eye per session on `main`, and one per rerun once
+   eye maps merges.
+9. **DONE in the goldens.** Only `deeper-v1` has a `DONE` and a `recordings.json`. Landing tests use it, and synthetic
+   sessions. Its `recordings.json` names a temporary folder of the machine that wrote it (X:549, not a person). It is
+   copied as written.
