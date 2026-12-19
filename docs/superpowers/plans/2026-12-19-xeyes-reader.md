@@ -41,7 +41,7 @@
 
 ## Review Focus
 
-1. **A late image whose `camera_ns` is exactly half a period off.** wl-xeyes' goldens put the late image's exposure 1.5 periods after the row before it and 0.5 periods before the row after it. Both are exactly on the "give or take half a period" boundary (spec §7.1). A reasonable person expects no hole and no refusal. Test: `test_a_late_image_half_a_period_off_is_no_hole` (Task 3).
+1. **A late image whose `camera_ns` is half a period off for one image.** wl-xeyes' goldens put the late image's exposure 1.5 periods after the row before it and 0.5 periods before the row after it. A shift that returns within 5 images is jitter (spec §15.1). A reasonable person expects no hole and no refusal. Test: `test_the_goldens_late_image_is_no_hole` (Task 3).
 2. **An `xeyes/` folder that holds nothing.** For example, a `recordings.json` with only `empty` and `missing` entries, beside an OpenIris folder with data. This is not two eye trackers, and not an unreadable session. Test: `test_an_xeyes_folder_with_only_empty_recordings_is_not_a_second_tracker` (Task 5).
 3. **A validity run or a detected event at the boundary between two pieces.** None may cross it. Test: `test_no_run_or_event_crosses_a_piece_boundary` (Task 13).
 4. **A literal `"ohdpi"` coming back into an eye stage.** Every eye stage asks the session's eye system. Test: `test_no_eye_stage_names_ohdpi` (Task 10).
@@ -186,17 +186,9 @@ def test_every_xeyes_fixture_file_is_committed():
     assert on_disk and on_disk - tracked == set()
     assert any(name.endswith("/live.bin") for name in tracked)
 
-def test_the_goldens_are_the_sizes_wl_xeyes_wrote():
-    assert size(GOLDEN["1000"]/"1"/"live.bin") == 880_000
-    assert size(GOLDEN["500"]/"1"/"live.bin") == 440_000
-    assert size(GOLDEN["killed"]/"1"/"live.bin") == 73_920
-    assert size(GOLDEN["killed"]/"2"/"live.bin") == 176_000
-    assert size(GOLDEN["deeper"]/"1"/"live.bin") == 660_000
+def test_the_goldens_are_the_sizes_wl_xeyes_wrote(): ...   # live.bin: 1000 880_000; 500 440_000; killed 73_920 and 176_000; deeper 660_000
 
-def test_no_fixture_names_a_home_folder():
-    for p in XEYES_FIXTURES.rglob("*"):
-        if p.is_file() and p.suffix in {".json", ".jsonl", ".md", ""}:
-            assert "/Users/" not in p.read_text() and "/home/" not in p.read_text()
+def test_no_fixture_names_a_home_folder(): ...   # no "/Users/" or "/home/" in any text file under XEYES_FIXTURES
 ```
 
 - [ ] **Step 2: Run them and watch them fail.** Copy with `git -C <wl-xeyes checkout> archive 176af7ced526856ef5a28cbd8c8d86a5fcfc27ce tests/golden | tar -x -C <scratch>`. Never check the other repository out. Then copy the folders named above into place.
@@ -228,7 +220,7 @@ Pure: no database. Every claim is tested on the goldens.
     - `DOUBTED_NS = 1_000_000_000`;
     - `class Mark(IntEnum)`: `GOOD=0, BLINK=1, P1_LOST=2, P4_LOST=3, PUPIL_LOST=4, LATE=5, NOT_BELIEVABLE=6, NO_IMAGE=7`;
     - `BARCODE_UNKNOWN = 2`;
-    - `NOTE_CODES = frozenset({"session_null", "recording_missing", "recording_empty", "not_closed", "cut_row", "rows_lost", "lost_while_recording", "exposure_after_arrival"})`.
+    - `NOTE_CODES = frozenset({"session_null", "recording_missing", "recording_empty", "not_closed", "cut_row", "rows_lost", "lost_while_recording", "exposure_after_arrival", "rate_off"})`.
   - `class XeyesUnreadable(ValueError)`: the file cannot be read (format, version, a missing column, no `live.json`).
   - `class PieceRefused(ValueError)`: the file contradicts itself. Its `str` is the reason in words.
   - `@dataclass(frozen=True) class Note: code: str; where: str; text: str`.
@@ -271,8 +263,9 @@ Pure: no database. Every claim is tested on the goldens.
       - `unreadable` is marks 5 and 7, plus any row whose judged mark is 0 but whose `fine(eye)` is not finite.
 
       `coarse_loss` follows the same table on `judged_coarse_mark`.
-  - Holes: `camera_holes(pulse, came, camera_ns, period_ns) -> np.ndarray[int64]`. One eye's holes before each row. It raises `PieceRefused`. The body is given below.
-  - `piece_holes(rows, period_ns) -> np.ndarray[int64]` reconciles the two eyes. Where both eyes came at a row, their cumulative holes must be equal, or it raises `PieceRefused("the two eyes' cameras disagree on how many pulses no camera saw, at row N")`. The combined cumulative count at a row is that of an eye that came there. A row where neither eye came carries the count of the row before it.
+  - Holes (spec §15.1): `camera_holes(pulse, came, camera_ns) -> np.ndarray[int64]` gives one eye's holes before each row, and raises `PieceRefused`. The body is given below. `SETTLE_IMAGES = 5`, `LEVEL_TOLERANCE = 0.25` (periods).
+  - `piece_holes(rows) -> np.ndarray[int64]` computes each eye's array, then compares them. They must be equal, or it raises `PieceRefused("the two eyes' cameras disagree on how many pulses no camera saw")`. An eye that saw fewer than 2 images in the piece is left out of the comparison.
+  - A row whose image did not come (`came` 0) is a counted row, unusable as mark 7 (`loss.unreadable`), never a `FrameGap` (spec §15.2).
   - Pulse jumps inside a piece (spec §7.1, P:497-506), where `Δpulse > 1`:
     - a hole of `Δpulse − 1` if an `absent` event names `(run, first, last)` exactly;
     - otherwise a hole, with a `rows_lost` note, while the recording's `rows_lost` counts cover all such jumps;
@@ -289,25 +282,35 @@ Pure: no database. Every claim is tested on the goldens.
     Each is a note, never a refusal.
   - `promised()` follows X:246-254's two steps, computed over the whole recording and then sliced to the piece.
 
-`camera_holes`, the one algorithm the tests do not determine (spec §7.1). Ties at exactly half a period go to the pulse count, because the goldens' late images sit there:
+`camera_holes`, the one algorithm the tests do not determine (spec §15.1). The level follows its own recent values, so a period estimate a few parts per million off does not add up to a hole over 43 million rows:
 
 ```python
-def camera_holes(pulse, came, camera_ns, period_ns):
+def camera_holes(pulse, came, camera_ns):
     holes = np.zeros(len(pulse), dtype=np.int64)
-    seen = np.flatnonzero(came == 1)           # came-0 rows have camera_ns 0: never used
+    seen = np.flatnonzero(came == 1)                      # came-0 rows have no camera_ns
     if len(seen) < 2:
         return holes
-    d_pulse = np.diff(pulse[seen].astype(np.int64))
-    ratio = np.diff(camera_ns[seen].astype(np.int64)) / period_ns
-    lower = np.floor(ratio)
-    frac = ratio - lower
-    k = np.where(frac > 0.5, lower + 1,
-        np.where(frac < 0.5, lower, np.where(lower + 1 <= d_pulse, lower + 1, lower))).astype(np.int64)
-    extra = k - d_pulse
-    if (extra < 0).any():
-        at = int(seen[1:][extra < 0][0])
-        raise PieceRefused(f"camera_ns steps fewer exposures than pulses before row {at}")
-    holes[seen[1:]] = extra                  # the hole sits before the later row
+    p, c = pulse[seen].astype(np.int64), camera_ns[seen].astype(np.int64)
+    single = np.diff(p) == 1
+    if not single.any():
+        raise PieceRefused("no two images one pulse apart, to measure the camera's period")
+    period = float(np.median(np.diff(c)[single]))
+    r = (c - c[0]) / period - (p - p[0])                  # images ahead of the pulse count
+    recent = [r[0]]
+    for i in range(1, len(r)):
+        level = float(np.median(recent[-SETTLE_IMAGES:]))
+        if abs(r[i] - level) <= LEVEL_TOLERANCE:
+            recent.append(r[i])
+            continue
+        window = r[i:i + SETTLE_IMAGES]
+        if len(window) < SETTLE_IMAGES or np.abs(window - r[i]).max() > LEVEL_TOLERANCE:
+            continue                                      # comes back within 5 images: jitter
+        shift = float(np.median(window)) - level
+        k = round(shift)
+        if k < 1 or abs(shift - k) > LEVEL_TOLERANCE:
+            raise PieceRefused(f"the camera's clock moves {shift:+.2f} periods against the pulses at row {int(seen[i])}, and stays")
+        holes[seen[i]] = k                                # before the first row of the new level
+        recent = list(window)
     return holes
 ```
 
@@ -336,13 +339,17 @@ def test_the_marks_are_where_what_json_says(rate):
         assert not loss.lost[late] and np.isfinite(piece.fine(eye)[late]).all()
         assert piece.marks(eye)[late, 0] == Mark.LATE and piece.marks(eye)[late, 1] == Mark.GOOD
         assert piece.fine(eye)[late, 0] == piece.recording.rows[f"{eye}_refused_fine_x"][late]
-def test_a_late_image_half_a_period_off_is_no_hole():
-    assert camera_holes(pulse=[0, 1, 2], came=[1, 1, 1], camera_ns=[0, 1_500_000, 2_000_000], period_ns=1e6).tolist() == [0, 0, 0]
-def test_a_step_of_two_periods_for_one_pulse_is_one_hole(): ...      # [0, 2e6] -> [0, 1]
-def test_a_step_of_two_and_a_half_periods_for_one_pulse_is_one_hole(): ...
-def test_a_came_zero_row_between_is_no_hole(): ...                   # pulses 0,1,2; came 1,0,1; cam 0,0,2e6 -> zeros
-def test_fewer_exposures_than_pulses_refuses_the_piece(): ...        # pulses 0,2; cam 0,1e6 -> PieceRefused
-def test_the_two_eyes_disagreeing_refuses_the_piece(): ...
+def shifted(n, at, by, until=None): ...   # (pulse, came, camera_ns): n rows one period apart, camera_ns moved by `by` periods from row `at` (to `until`)
+def test_the_goldens_late_image_is_no_hole(): ...                    # 1000 left eye: rows 439-441 step 1.5 then 0.5 periods
+def test_a_lasting_shift_of_one_period_is_one_hole():
+    assert camera_holes(*shifted(20, at=8, by=1)).tolist() == [0] * 8 + [1] + [0] * 11
+def test_a_lasting_shift_of_two_periods_is_two_holes(): ...          # 2 at row 8
+def test_a_shift_that_returns_after_three_images_is_no_hole(): ...   # by=1, until=11 -> zeros
+def test_a_lasting_shift_down_refuses_the_piece(): ...               # by=-1
+def test_a_lasting_shift_of_one_and_a_half_refuses_the_piece(): ...  # by=1.5
+def test_a_period_off_nominal_is_no_hole(): ...                      # 2000 rows, camera_ns steps of 1.003 periods -> zeros
+def test_the_two_eyes_disagreeing_refuses_the_piece(): ...           # left shifted by 1, right not
+def test_a_came_zero_row_between_is_no_hole(): ...                   # came 0 at row 5, its camera_ns 0 -> zeros
 def test_the_goldens_have_no_camera_holes(): ...                     # both rates, both eyes, killed too
 def test_promised_is_wl_xeyes_rows():
     assert np.flatnonzero(piece_1000.promised()).tolist() == list(range(500, 800))
@@ -564,6 +571,7 @@ def test_the_writers_columns_are_the_goldens():
   - A `core.Segment` row per piece, with `segment_id` `"1/0"` and `n_samples` equal to the pulse span plus holes.
   - `SystemTimebase` for `xeyes` with `time_source` `'barcode'` and `nominal_rate_hz` equal to `live.json`'s `rate_hz` (`scans[0].stream.fs_hz`, already).
   - Under the NI's clock, a piece with no decodable barcode is rejected with the existing reasons. It is never placed by copy (spec §7.3).
+  - The rate (spec §15.4): `SystemTimebase` already stores `nominal_rate_hz` (`rate_hz`) and `fitted_rate_hz` beside it. Where a fitted `xeyes` row has `abs(drift_ppm) > RIG_CLOCK_DRIFT_LIMIT_PPM` (1000, imported from `events/rigtiming.py:55`), `SystemTimebase.make` inserts an `EyeRecordingNote` `rate_off`, where `""`, with both rates and the difference in ppm. It is a warning, never a refusal.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -580,10 +588,12 @@ def test_an_xeyes_piece_is_never_placed_by_an_analog_copy(...): ...            #
 def test_a_refused_piece_is_a_rejected_segment_in_its_words(...): ...          # monkeypatch extract to raise PieceRefused("x")
 def test_a_lab_time_session_with_xeyes_is_held_at_tier_d(...): ...             # timebase/clock.py:250-259
 def test_placement_inputs_change_when_live_bin_changes(tmp_path): ...
+def test_a_fitted_rate_off_by_more_than_1000_ppm_is_a_note_not_a_refusal(...): ...   # system_drift_ppm=[["xeyes", 1500.0]]: fitted, one rate_off note
+def test_a_fitted_rate_within_1000_ppm_has_no_note(...): ...                         # 18 ppm
 ```
 
 - [ ] **Step 2: Run them and watch them fail** (`tests/schema/test_xeyes_timing.py tests/schema/test_timebase.py tests/timebase tests/schema/test_guardrails.py`).
-- [ ] **Step 3: Implement as named.** Spec §7.2 says the fitted rate must agree with `rate_hz` "within the existing bound". No bound exists on a `SystemTimebase` fit (`timebase/fit.py`; the only drift limit is the rig clock's, `events/rigtiming.py:55`). None is invented here: the drift is stored as for every system, and the controller is told.
+- [ ] **Step 3: Implement as named.**
 - [ ] **Step 4: Run them and watch them pass**, with `tests/schema/test_segment_populate.py tests/schema/test_partial_sync_box.py`.
 - [ ] **Step 5: Commit** as `feat(timebase): an xeyes piece is placed by its barcodes, and by nothing else`.
 
@@ -724,10 +734,9 @@ def test_eye_quality_counts_an_xeyes_sessions_blinks(...): ...
 - [ ] **Step 1: Write the failing tests**
 
 ```python
-@pytest.mark.parametrize("profile", ["xeyes", "xeyes-1000"])
-def test_an_xeyes_session_is_masked_and_detected(profile, ...):
+def test_an_xeyes_session_is_masked_and_detected(...):    # the 500 a second recipe; 1000 a second is Task 12's
     assert (detect.EyeValidity & key).fetch("eye").tolist() == ["left", "right"]
-    assert set((detect.EyeDetection & key).fetch("status")) == {"computed"}     # U'n'Eye at 1000: as Task 12 rules; until then, refused with its reason
+    assert set((detect.EyeDetection & key).fetch("status")) == {"computed"}
 def test_a_marked_row_is_not_usable_and_a_late_number_is(...):
     # the synthetic xeyes session, with one left row's judged_fine_mark set to 3 in a tmp copy before landing
     # (our writer's session, not a golden), and one row live 5 / judged 0 with its number in refused_fine_*
@@ -759,6 +768,7 @@ Spec §8, the requester's decision of 2026-12-19. Detection, the consensus and t
   - `CoarseCalibration.key_source` is xeyes sessions only.
   - The dots are those where both of the row's `coarse` marks, live and judged, are 0 (spec §8).
   - The model, the dots' windows and the fallback chain are `fine`'s. There is no online map, and the carry-forward takes only a coarse map of the same tracker.
+  - Coarse follows whatever `EyeCalibration` does on `main`: one map per eye per session (spec §15.8). If eye maps merges first, coarse follows its per-rerun rule, and bringing it over is part of the second-to-merge's renumbering work.
   - `CoarseValidity` follows `coarse_loss` by `fine`'s table, with the session's `eye_validity` paramset.
 
 - [ ] **Step 1: Write the failing tests**
@@ -779,69 +789,68 @@ def test_detection_reads_fine_only(...): ...      # EyeDetection unchanged when 
 
 ### Task 12: Every rule that counts samples, checked at 1000 a second; U'n'Eye
 
-Spec §8: each rule is checked one by one, not just rescaled. A rule whose meaning is a duration becomes a rule in ms. At 500 Hz and at OpenIris's measured 498.55 Hz each converts to the samples it gives today: `round(ms · fs / 1000)`.
+Spec §8 and §15.3. Each rule is checked one by one. A rule whose meaning is a duration is stated in ms, **in paramsets of wl-xeyes' own**. OpenIris sessions keep today's paramsets in samples, and their hashes do not change, so nothing OpenIris produced is recomputed. A stage chooses a paramset by the session's eye system.
 
-| Rule | Where | Today | Ruling |
+| Rule | Where | Today (OpenIris, unchanged) | wl-xeyes paramset |
 |---|---|---|---|
 | `ValidityParams.dilate_samples` | `eye/detect/validity.py:89,126` | 5 | `dilate_ms` 10 |
 | `ValidityParams.min_epoch_samples` | `validity.py:90,127` | 10 | `min_epoch_ms` 20 |
-| Engbert-Kliegl `min_duration_samples` | `engbert_kliegl.py:26` | 6 | paramset `min_duration_ms` 12. EK's own field stays samples, because wl-xcon's published fixtures (`contract_fixtures.py`, 500 Hz) call it so |
-| Otero-Millan `min_isi_samples` | `otero_millan.py:203` | 10 ("20 ms at 500 Hz") | paramset `min_isi_ms` 20 |
-| BMD `gate_min_duration_samples` | `bmd.py:134` | 6 | paramset `gate_min_duration_ms` 12 |
-| consensus `DEFAULT_EVENT_F1_TOLERANCE_SAMPLES` | `eye/detect/consensus.py:152`, read at `schema/consensus.py:475` | 10 | `EVENT_F1_TOLERANCE_MS = 20.0`, converted at the session's rate |
-| velocity `_HALF_WINDOW` | `velocity.py:23` | 2 | **stays**: the 5-point differentiator EK defines, and wl-xcon's contract fixtures pin it. `rows_across_gaps` stays coupled to it |
-| registry floor of 2 samples | `registry.py:199-232` | 2 | **stays**: a one-sample event's amplitude is 0 by construction. Its `min_saccade_duration_ms` branch is already ms |
+| Engbert-Kliegl `min_duration_samples` | `engbert_kliegl.py:26` | 6 | `min_duration_ms` 12 |
+| Otero-Millan `min_isi_samples` | `otero_millan.py:203` | 10 ("20 ms at 500 Hz") | `min_isi_ms` 20 |
+| BMD `gate_min_duration_samples` | `bmd.py:134` | 6 | `gate_min_duration_ms` 12 |
+| consensus `DEFAULT_EVENT_F1_TOLERANCE_SAMPLES` | `eye/detect/consensus.py:152`, read at `schema/consensus.py:475` | 10 | `EVENT_F1_TOLERANCE_MS = 20.0` |
+| velocity `_HALF_WINDOW` | `velocity.py:23` | 2 | **stays** 2: EK's 5-point differentiator, which wl-xcon's contract fixtures pin |
+| registry floor | `registry.py:199-232` | 2 | **stays**: a one-sample event has amplitude 0 |
 | REMoDNaV `_odd_samples` | `remodnav.py:556` | ms | already ms |
-| U'n'Eye `MIN_PIECE_SAMPLES`, `WINDOW_SAMPLES`, `OVERLAP_SAMPLES` | `uneye.py:42,172,173` | 25, 50 000, 500 | **stay**, at the network's 500 Hz input (structural: pooling by 5 twice; memory windows) |
-| U'n'Eye `sampfreq` | `uneye.py:117` | `fs_hz` | resample to 500 Hz, or refuse: step 1 decides |
-| barcode decode floor | `extract.py::min_sample_rate_hz` | 400 Hz | **stays**: two samples per bit. 1000 Hz passes |
+| U'n'Eye `MIN_PIECE_SAMPLES`, `WINDOW_SAMPLES`, `OVERLAP_SAMPLES` | `uneye.py:42,172,173` | 25, 50 000, 500 | **stay**, at the network's 500 Hz input |
+| U'n'Eye `sampfreq` | `uneye.py:117` | `fs_hz` | at 1000/s, resample to 500 Hz or refuse: step 1 decides |
+| barcode decode floor | `extract.py::min_sample_rate_hz` | 400 Hz | **stays**: 1000 Hz passes |
 | blink pads, `max_glitch_ms`, `max_lost_ms`, `BLINK_MERGE_S`, BMD `block_s` | | ms or s | already durations |
 
 **Files:**
 - Create: `wl_xpreproc/eye/detect/durations.py`
-- Modify:
-  - `eye/detect/validity.py` (`ValidityParams` takes `dilate_ms`/`min_epoch_ms`; `DEFAULT_VALIDITY_PARAMS` uses them);
-  - `schema/detect.py` (`register_default_paramsets`, `_eye_detection_params`, and the two `make`s convert at the session's rate);
-  - `eye/detect/consensus.py`, `schema/consensus.py:475`;
-  - `eye/detect/uneye.py`;
-  - `eye/detect/registry.py::min_duration_samples` (reads the converted params).
-- Test: `tests/eye/detect/test_rate_rules.py`, `tests/eye/detect/test_uneye_rate.py`
+- Modify: `schema/detect.py` (registration; `EyeValidity`'s and `EyeDetection`'s `key_source` and `make`); `schema/consensus.py:475`; `eye/detect/uneye.py`; `nwb/gather.py:203` (`_paramsets`); `daemon.py` (registers both systems' defaults).
+- Test: `tests/eye/detect/test_rate_rules.py`, `tests/eye/detect/test_uneye_rate.py`, `tests/schema/test_xeyes_paramsets.py`
 
 **Interfaces:**
 - Produces:
   - `durations.DURATION_FIELDS = {"dilate_samples": "dilate_ms", "min_epoch_samples": "min_epoch_ms", "min_duration_samples": "min_duration_ms", "min_isi_samples": "min_isi_ms", "gate_min_duration_samples": "gate_min_duration_ms"}`.
-  - `samples_from_ms(ms: float, fs_hz: float) -> int`, which is `round(ms * fs_hz / 1000)`.
-  - `at_rate(params: dict, fs_hz: float) -> dict` replaces each `*_ms` key by its `*_samples` key at `fs_hz`. A stored paramset from before, which names `*_samples`, passes through unchanged and stays valid. Nothing is deleted.
-  - New default paramsets register, with new hashes. The NWB builder's `_paramsets()` (`nwb/gather.py:203`) waits on them, so the production daemon recomputes eye validity and detection once under the new defaults. Say so in Task 16's handoff.
+  - `samples_from_ms(ms: float, fs_hz: float) -> int` is `round(ms * fs_hz / 1000)`.
+  - `at_rate(params: dict, fs_hz: float) -> dict` drops `"eye_system"` and replaces each `*_ms` key by its `*_samples` key at `fs_hz`. A dict in samples passes through unchanged. `ValidityParams` and every detector's params class do not change.
+  - `paramset_eye_system(params: dict) -> str` is `params.get("eye_system", "ohdpi")`.
+  - `register_default_paramsets(eye_system: str = "ohdpi") -> dict[str, int]`. For `"ohdpi"` it registers exactly today's dicts. For `"xeyes"` it registers the same dicts with `"eye_system": "xeyes"` and the table's ms fields in place of their samples fields.
+  - `EyeValidity` and `EyeDetection` pair a session only with paramsets whose `paramset_eye_system` is the session's eye system. `make` builds params from `at_rate(params, fs_hz)`. `nwb/gather.py::_paramsets(eye_system)` picks the same way.
+  - `event_f1_tolerance_samples(eye_system: str, fs_hz: float) -> int` is 10 for `ohdpi`, and `samples_from_ms(EVENT_F1_TOLERANCE_MS, fs_hz)` for `xeyes`.
   - U'n'Eye:
-    - at 500 Hz, as today;
-    - at an integer multiple `m` of 500 Hz, per step 1's ruling: either each usable piece is decimated by `m` (`scipy.signal.decimate(x, m, ftype="fir", zero_phase=True)`), run at 500 Hz, and each event's `[start, stop)` mapped to `[m·start, m·stop)` and clipped to the piece; or it is refused;
-    - at any other rate, refused.
+    - OpenIris sessions, and `xeyes` at 500 Hz, run as today;
+    - `xeyes` at 1000 Hz, per step 1's ruling, either each usable piece is decimated by 2 (`scipy.signal.decimate(x, 2, ftype="fir", zero_phase=True)`), run at 500 Hz, and each event's `[start, stop)` mapped to `[2·start, 2·stop)` and clipped to the piece; or it is refused;
+    - `xeyes` at any other rate is refused.
 
-    A refusal is an `EyeDetection` row with `status` `refused` and the reason "U'n'Eye's network was trained at 500 Hz; this recording is {fs_hz:g} Hz". It never runs silently at a rate it was not trained on (spec §8).
+    A refusal is an `EyeDetection` row with `status` `refused` and the reason "U'n'Eye's network was trained at 500 Hz; this recording is {fs_hz:g} Hz".
 
 - [ ] **Step 1: Measure, then rule.**
-  - On the Andersson set (`tests/eye/detect/_andersson.py`, 500 Hz), upsample each recording to 1000 Hz by linear interpolation. Then compare:
-    - (a) U'n'Eye at 500 Hz on the original;
-    - (b) the resample path on the upsampled trace;
-    - (c) U'n'Eye run directly at `sampfreq=1000`, recorded only.
-  - Score each against the coders' saccades (indices ×2 for 1000 Hz), as `test_uneye_validation.py::_scores` does.
+  - On the Andersson set (`tests/eye/detect/_andersson.py`, 500 Hz), upsample each recording to 1000 Hz by linear interpolation. Compare (a) U'n'Eye at 500 Hz on the original, (b) the resample path on the upsampled trace, and (c) U'n'Eye at `sampfreq=1000`, recorded only. Score each against the coders' saccades (indices ×2 at 1000 Hz), as `test_uneye_validation.py::_scores` does.
   - **Rule:** resample if (b)'s recall ≥ (a)'s − 0.01 and its median onset and offset error ≤ 2 ms. Otherwise refuse.
-  - Write the numbers and the ruling into the test's docstring and into `docs/learnings.md`, with a line in `wl.yaml`'s `what:`. Note there that real 1000/s recordings re-measure it.
-- [ ] **Step 2: Write the failing tests**
+  - Write the numbers and the ruling into the test's docstring, `docs/learnings.md` and `wl.yaml`'s `what:`, noting that real 1000/s recordings re-measure it.
+- [ ] **Step 2: Record main's hashes.** On `main`, compute `content_hash` of `asdict(DEFAULT_VALIDITY_PARAMS)` and of each `_eye_detection_params(detector)`. Paste them as literals into the test below.
+- [ ] **Step 3: Write the failing tests**
 
 ```python
+def test_openiris_default_paramset_hashes_are_unchanged():
+    assert {name: content_hash(params) for name, params in ohdpi_defaults().items()} == MAINS_HASHES
+def test_an_xeyes_session_gets_the_ms_paramsets(...):
+    (params,) = [paramset_of(row) for row in (detect.EyeValidity & xeyes_key).fetch(as_dict=True)]
+    assert params["eye_system"] == "xeyes" and params["dilate_ms"] == 10 and "dilate_samples" not in params
+def test_an_openiris_session_gets_only_its_own_paramsets(...): ...
 @pytest.mark.parametrize(("ms", "fs", "n"), [(10, 500, 5), (10, 498.55, 5), (20, 498.55, 10), (12, 498.55, 6), (10, 1000, 10), (20, 1000, 20)])
 def test_a_duration_counts_the_samples_it_did(ms, fs, n): assert samples_from_ms(ms, fs) == n
-def test_the_default_validity_masks_at_500_are_unchanged(...): ...     # validity_labels on the OpenIris reference trace, before and after
-def test_a_stored_paramset_in_samples_still_reads(): ...
-def test_dilation_at_1000_spans_the_same_milliseconds(): ...
+def test_the_ms_paramset_masks_the_reference_trace_as_today(...): ...  # validity_labels on the OpenIris reference trace: at_rate(xeyes defaults) == today's
 def test_uneye_at_1000_is_resampled_or_refused_never_run(...): ...     # per step 1's ruling; `_network` never sees sampfreq 1000
 def test_uneye_at_750_is_refused_with_its_reason(...): ...
 ```
 
-- [ ] **Step 3: Run them and watch them fail.** **Step 4: Implement as named.**
-- [ ] **Step 5: Run** `tests/eye/detect tests/schema/test_detect_populate.py tests/schema/test_consensus_populate.py tests/schema/test_guardrails.py` with the NSLR, BMD and OpenIris references set, and watch them pass. Then **commit** as `feat(detect): durations in ms, at the recording's rate; U'n'Eye kept to its 500 Hz`.
+- [ ] **Step 4: Run them and watch them fail.** **Step 5: Implement as named.**
+- [ ] **Step 6: Run** `tests/eye/detect tests/schema/test_xeyes_paramsets.py tests/schema/test_detect_populate.py tests/schema/test_consensus_populate.py tests/schema/test_guardrails.py` with the NSLR, BMD and OpenIris references set, and watch them pass. **Commit** as `feat(detect): wl-xeyes' durations in ms, in paramsets of its own; U'n'Eye kept to 500 Hz`.
 
 ---
 
@@ -997,7 +1006,6 @@ def test_a_session_without_an_eye_tracker_has_no_eye_system_key(...): ...
   - what was built;
   - Task 1's live-schema proof;
   - Task 12's ruling and its numbers;
-  - the recomputation under the new default paramsets;
   - the waiting tests;
   - the layout number and who renumbers.
 - [ ] **Step 4: Commit** as `test: a wl-xeyes session end to end, at 500 and 1000 a second`.
