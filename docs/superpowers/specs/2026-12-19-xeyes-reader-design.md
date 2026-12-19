@@ -368,3 +368,16 @@ here, and the plan follows these.
 9. **DONE in the goldens.** Only `deeper-v1` has a `DONE` and a `recordings.json`. Landing tests use it, and synthetic
    sessions. Its `recordings.json` names a temporary folder of the machine that wrote it (X:549, not a person). It is
    copied as written.
+10. **The camera clock re-anchors at every explained jump** (amends §15.1; found in review of the reader). The period is a
+    median of whole-nanosecond steps, so it can be off by about half a nanosecond, about 0.5 ppm at 1000/s. Following the
+    level absorbs that slowly, but a jump of Δ pulses that `absent` or `rows_lost` explains moves the offset by Δ times
+    the error at once. About 500 000 pulses, roughly 8 minutes at 1000/s, would cross a quarter period and invent a hole or
+    a refusal. So the offset is judged only between explained jumps: after each one it is anchored again at the first seen
+    row, and the level starts again. A pulse missed exactly at an explained jump goes unseen. The barcode's own residuals
+    still show any timing it would have shifted.
+11. **`session_over` in the goldens** (amends §13). `deeper-v1` has a `session_over` line in its `events.jsonl`. It is
+    tested on that golden now; only the case of a session that recorded past it waits on version 1.
+12. **A row whose image did not come has no numbers** (amends §15.2). Where `came` is 0, `fine` and `coarse` are NaN
+    whatever the row holds, so the mask and the numbers never disagree.
+13. **Damaged lines in `events.jsonl`** are a note (`events_damaged`), as wl-xeyes' own `check()` reports them. They are
+    never silently passed over.
