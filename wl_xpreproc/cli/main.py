@@ -233,6 +233,11 @@ def main(argv: list[str] | None = None) -> int:
     schemas_sub = schemas.add_subparsers(dest="action", required=True)
     export = schemas_sub.add_parser("export", help="write JSON Schema for every contract")
     export.add_argument("--out", default="docs/schemas", type=Path)
+    widen_p = schemas_sub.add_parser(
+        "widen-systems", help="name, or with --apply run, the statements that give the database's enums xeyes"
+    )
+    widen_p.add_argument("--prefix", default=DEFAULT_PREFIX)
+    widen_p.add_argument("--apply", action="store_true")
 
     synth = subparsers.add_parser("synth", help="synthetic session tools")
     synth_sub = synth.add_subparsers(dest="action", required=True)
@@ -501,6 +506,23 @@ def main(argv: list[str] | None = None) -> int:
     if args.group == "schemas" and args.action == "export":
         for path in export_schemas(args.out):
             print(path)
+        return 0
+
+    if args.group == "schemas" and args.action == "widen-systems":
+        # Imported here: `schemas export` pays for no DataJoint import.
+        from wl_xpreproc.schema import systems_enum
+
+        pending = systems_enum.statements(args.prefix)
+        if not pending:
+            print("nothing to widen")
+            return 0
+        if not args.apply:
+            for statement in pending:
+                print(f"{statement};")
+            return 0
+        widened = systems_enum.widen(args.prefix)
+        print(f"widened {widened} column{'' if widened == 1 else 's'}; restart every process that holds the "
+              "pipeline open: DataJoint reads a table's columns once per process")
         return 0
 
     if args.group == "synth" and args.action == "generate":

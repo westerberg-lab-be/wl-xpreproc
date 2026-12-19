@@ -11,7 +11,22 @@ from pathlib import Path
 
 from wl_sync.session import SessionId
 
-SYSTEMS: tuple[str, ...] = ("syncbox", "spikeglx", "rhs", "ohdpi", "bcam")
+# The eye trackers, each by the folder its files land in. Every other module
+# names a tracker by these constants, never by the string: this is the one
+# file where either is written (design spec 2026-12-19-xeyes-reader-design.md
+# section 5).
+OPENIRIS_SYSTEM = "ohdpi"
+XEYES_SYSTEM = "xeyes"
+EYE_SYSTEMS: tuple[str, ...] = (OPENIRIS_SYSTEM, XEYES_SYSTEM)
+
+SYSTEMS: tuple[str, ...] = ("syncbox", "spikeglx", "rhs", OPENIRIS_SYSTEM, "bcam")
+
+# What the database's `system` enums declare: `SYSTEMS` and `xeyes` after it.
+# The database is widened first, so it takes `xeyes` before any code writes
+# it (`schema/systems_enum.py`); `SYSTEMS` gains `xeyes` only once a reader
+# and `find_recordings` can serve it. Deleted then, when `SYSTEMS` ends in
+# `XEYES_SYSTEM`, so the enum's order does not change.
+SCHEMA_SYSTEMS: tuple[str, ...] = (*SYSTEMS, XEYES_SYSTEM)
 
 # Where the experiment controller writes its own log for a session.
 #

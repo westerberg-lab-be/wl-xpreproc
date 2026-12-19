@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import datajoint as dj
 
-from wl_xpreproc.contracts.paths import SYSTEMS, XCON_DIRNAME
+from wl_xpreproc.contracts.paths import SCHEMA_SYSTEMS, XCON_DIRNAME
 from wl_xpreproc.schema import DEFAULT_PREFIX, pipeline
 
 schema = dj.Schema()
@@ -68,6 +68,24 @@ QUARANTINE_REASONS: frozenset[str] = frozenset(
         # unanticipated failure into a reason that implies a specific, known
         # cause would misdiagnose it the next time someone reads this table.
         "unexpected_failure",
+        # Data from both eye trackers, OpenIris's and wl-xeyes', in one
+        # session. wl-xeyes replaces OpenIris on the rig (the
+        # requester's ruling), so a session with both is a mistake, and the
+        # pipeline cannot choose between two eye records (design spec
+        # 2026-12-19-xeyes-reader-design.md section 5).
+        "two_eye_trackers",
+        # wl-xeyes' folder cannot be read as the format it names: no
+        # `recordings.json`, a format or version this code does not read, a
+        # recording state that is none of `whole`, `missing` and `empty`, a
+        # `whole` recording without its `live.json`, or a `live.json` that
+        # cannot be read. Its own name, not `manifest_invalid`: the manifest
+        # is sound, and the words say which file failed (spec section 6).
+        "xeyes_unreadable",
+        # A `live.json` or `recordings.json` that names another session than
+        # the manifest's (a null, a recording started by hand, is taken with
+        # a warning). Landing it would file another session's gaze under this
+        # one (spec section 6).
+        "xeyes_session_mismatch",
     }
 )
 
@@ -137,7 +155,9 @@ class Quarantine(dj.Manual):
     """
 
 
-_WAIVABLE_ENUM = "enum(" + ",".join(f"'{name}'" for name in (*SYSTEMS, XCON_DIRNAME)) + ")"
+# `SCHEMA_SYSTEMS`, not `SYSTEMS`: the database takes `xeyes` before any code
+# writes it (`schema/systems_enum.py`).
+_WAIVABLE_ENUM = "enum(" + ",".join(f"'{name}'" for name in (*SCHEMA_SYSTEMS, XCON_DIRNAME)) + ")"
 
 
 @schema

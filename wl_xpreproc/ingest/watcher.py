@@ -898,6 +898,15 @@ def scan_once(
             root_error=root_error,
         )
 
+    # Before the first read or write of the database: a database whose enums
+    # lack a value this code writes would land sessions until the first such
+    # insert failed mid-landing. After the refusal above, which touches no
+    # database. Imported here, as `held_in` imports its schema modules: this
+    # module's own imports stay free of the schema.
+    from wl_xpreproc.schema import systems_enum
+
+    systems_enum.require_widened(prefix)
+
     outcomes = {
         str(session_dir): _scan_one(session_dir, prefix, verify, at)
         for session_dir in candidates

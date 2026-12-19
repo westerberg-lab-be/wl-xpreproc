@@ -59,6 +59,7 @@ from wl_xpreproc.schema import (
     # pre-activation object.
     pipeline,
     request,
+    systems_enum,
     timebase,
 )
 
@@ -344,6 +345,13 @@ _COMPUTED_TABLES_EXEMPT: frozenset[str] = frozenset()
 # (design spec section 6.1), and its key has no consensus-paramset column to
 # record one under. It does depend on `detect`'s registration for a second
 # detector to compare -- see `wl_xpreproc/schema/consensus.py`'s own docstring.
+#
+# `systems_enum` (the xeyes reader, 2026-12-19) is shaped as `events` once
+# was: it declares no table and has no `.schema`, so `_project_schemas()`
+# gives `None` for it. It keeps the enum columns `core` and `ingest` declare
+# widened to what this code declares, and `run_once` calls it first. It is
+# listed because it sits in `wl_xpreproc/schema/`, where the test below
+# counts every module as one to sweep.
 _PROJECT_SCHEMA_MODULES: tuple[tuple[str, object], ...] = (
     ("archive", archive),
     ("behaviour", behaviour),
@@ -359,6 +367,7 @@ _PROJECT_SCHEMA_MODULES: tuple[tuple[str, object], ...] = (
     ("nwb", nwb),
     ("paramset", paramset),
     ("request", request),
+    ("systems_enum", systems_enum),
     ("timebase", timebase),
 )
 
@@ -1090,6 +1099,10 @@ def run_once(
     whole-branch review, cheap correction -- so the citation moved to the
     function that still does.)
     """
+    # FIRST: a database whose enums lack a value this code writes would take
+    # rows until the first such insert failed mid-stage. See
+    # `schema/systems_enum.py`.
+    systems_enum.require_widened(prefix)
     activate_all(prefix=prefix)
     # SECOND, and before the `_computed_tables()` loop below: two of its
     # stages have a `key_source` that names no candidate at all until these
