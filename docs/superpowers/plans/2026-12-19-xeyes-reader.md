@@ -14,7 +14,6 @@
 
 - **Base.** Branch `feat/xeyes-reader` from `main` at the time of starting (321ade0 or later).
 - **Sent before Task 1, not by a task.** The reply to wl-xeyes for version 1 (spec §11) and the design's asks (spec §7.1 `camera_ns`, §8 wl-xcon's map, §13 the version-1 goldens) go through Xcon. The controller sends them.
-- **Task 1, step 6** needs a schema-only dump of the production database, or leave to make one. Ask the user with the question dialog.
 - **Task 12, step 1** needs the Andersson reference set (`WLXPP_ANDERSSON_DATA`).
 - **Task 14** takes the next free NWB layout. Eye maps (`feat/eye-maps-per-rerun`) holds 3 on its unmerged branch. Whichever of the two merges second renumbers its layout and re-freezes its cases.
 - **Task 17 waits on wl-xeyes** re-making its goldens at version 1. The branch does not merge before Task 17 is done (spec §6, "the format version").
@@ -154,11 +153,11 @@ Name the helpers `tables_under`, `create_statement` (which normalises the schema
 
 - [ ] **Step 5: Commit** as `feat(schema): the system enums take xeyes, by a migration proven on a copy of main's schema`.
 
-- [ ] **Step 6: Prove it on the live schema.**
-  - Ask the user, with the question dialog, for a schema-only dump of the production databases (`mysqldump --no-data` of every `<prefix>*` database), or for leave to make one.
-  - Restore the dump into a local MySQL 8.0 container.
+- [ ] **Step 6: Run the CLI end to end on a schema built from the code.**
+  - No live pipeline database exists yet (the user, 2026-12-19), so there is no production schema to prove against.
+  - In the test MySQL container, build main's schema under a fresh prefix and narrow its enums to main's members.
   - Run `wlxpp schemas widen-systems --prefix <prefix>`, then the same with `--apply`, then without it again. Expect: the statements, then the count, then "nothing to widen".
-  - Record the counts and the MySQL version in the task's report. Commit nothing from the dump.
+  - Record the counts and the MySQL version in the task's report.
 
 ---
 
