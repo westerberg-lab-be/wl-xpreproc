@@ -25,7 +25,9 @@
 - Both interpreters, 3.11 and 3.13.
 - The OpenIris reference recording (`WLXPP_OHDPI_REFERENCE`) gives every result it gives today. Every frozen NWB case under `docs/fixtures/nwb/v1/` and `v2/` still reads and rebuilds (`tests/schema/test_nwb_frozen_rebuild.py`, `tests/nwb/test_frozen_files.py`).
 - `tests/schema/test_guardrails.py` is in every task's covering run.
-- During a task, run only that task's targeted tests on 3.11, plus the guardrails. The full suite runs once, in Task 16, on both interpreters with every reference set: `WLXPP_OHDPI_REFERENCE`, `WLXPP_NSLR_REFERENCE`, `WLXPP_BMD_REFERENCE`, `WLXPP_BMD_BOOST_INCLUDE`, `WLXPP_ANDERSSON_DATA`.
+- During a task, run only that task's targeted tests on 3.11, plus the guardrails. The full suite runs on both interpreters with every reference set (`WLXPP_OHDPI_REFERENCE`, `WLXPP_NSLR_REFERENCE`, `WLXPP_BMD_REFERENCE`, `WLXPP_BMD_BOOST_INCLUDE`, `WLXPP_ANDERSSON_DATA`) twice:
+  - once in Task 16, as the final review's gate;
+  - once after Task 17, because Task 17 changes the fixtures and the accepted version. That run gates the merge.
 - **wl-xeyes' goldens are tested as wl-xeyes wrote them, never edited to fit** (spec §12). Never write a synthetic stand-in for a golden that does not exist yet.
   - Our synthetic writer (Task 6) writes one recording, `restarts` 0, no `absent`, no header barcode of 2, no `session_over`. These are things version 0's goldens already prove we read.
   - Every test that needs an `absent`, a `restarts` above 0, a header barcode of 2, a `session_over`, or two pieces of 2 s or more with a barcode is written now and gated by `waits_on_v1(feature)` (Task 2). Task 17 un-gates it.
@@ -44,7 +46,7 @@
 1. **A late image whose `camera_ns` is half a period off for one image.** wl-xeyes' goldens put the late image's exposure 1.5 periods after the row before it and 0.5 periods before the row after it. A shift that returns within 5 images is jitter (spec §15.1). A reasonable person expects no hole and no refusal. Test: `test_the_goldens_late_image_is_no_hole` (Task 3).
 2. **An `xeyes/` folder that holds nothing.** For example, a `recordings.json` with only `empty` and `missing` entries, beside an OpenIris folder with data. This is not two eye trackers, and not an unreadable session. Test: `test_an_xeyes_folder_with_only_empty_recordings_is_not_a_second_tracker` (Task 5).
 3. **A validity run or a detected event at the boundary between two pieces.** None may cross it. Test: `test_no_run_or_event_crosses_a_piece_boundary` (Task 13).
-4. **A literal `"ohdpi"` coming back into an eye stage.** Every eye stage asks the session's eye system. Test: `test_no_eye_stage_names_ohdpi` (Task 10).
+4. **A literal `"ohdpi"` coming back into the code.** Every eye stage asks the session's eye system. Every other site names `OPENIRIS_SYSTEM` (Task 1). Test: `test_no_eye_stage_names_ohdpi` (Task 10). It allows the literal in `contracts/paths.py` only.
 5. **A golden `.bin` file kept out of git.** `.gitignore` ignores `*.bin`, so `live.bin` and `exchanges.bin` would be left out of the commit without a word, as the frozen `.nwb` files once were (`docs/learnings.md`). Test: `test_every_xeyes_fixture_file_is_committed` (Task 2).
 
 ---
@@ -55,7 +57,7 @@ Spec §6: "the database migration is the largest single risk". `system` is in `c
 
 **Files:**
 - Modify:
-  - `wl_xpreproc/contracts/paths.py` (add `SCHEMA_SYSTEMS`)
+  - `wl_xpreproc/contracts/paths.py` (add `SCHEMA_SYSTEMS` and the eye-system constants)
   - `wl_xpreproc/schema/core.py:26` (`_SYSTEM_ENUM` from `SCHEMA_SYSTEMS`)
   - `wl_xpreproc/schema/ingest.py` (`_WAIVABLE_ENUM` from `SCHEMA_SYSTEMS`; three reasons added to `QUARANTINE_REASONS`)
   - `wl_xpreproc/daemon.py` (`run_once` calls the guard)
@@ -67,7 +69,13 @@ Spec §6: "the database migration is the largest single risk". `system` is in `c
 
 **Interfaces:**
 - Produces:
-  - `contracts.paths.SCHEMA_SYSTEMS: tuple[str, ...] = (*SYSTEMS, "xeyes")`. Task 4 deletes it, once `SYSTEMS` ends in `"xeyes"`, so the enum's order does not change.
+  - The eye-system constants, in `contracts/paths.py`, defined above `SYSTEMS`. Every later task names a tracker by these, never by the string:
+    - `OPENIRIS_SYSTEM = "ohdpi"`;
+    - `XEYES_SYSTEM = "xeyes"`;
+    - `EYE_SYSTEMS: tuple[str, ...] = (OPENIRIS_SYSTEM, XEYES_SYSTEM)`.
+
+    `SYSTEMS` itself names `OPENIRIS_SYSTEM` in place of `"ohdpi"`. Its value does not change. `contracts/paths.py` is the one file where the string `"ohdpi"` is written (Task 10's guardrail).
+  - `contracts.paths.SCHEMA_SYSTEMS: tuple[str, ...] = (*SYSTEMS, XEYES_SYSTEM)`. Task 4 deletes it once `SYSTEMS` ends in `XEYES_SYSTEM`, so the enum's order does not change.
   - Three new `QUARANTINE_REASONS`, each with a comment saying why, in the module's style:
     - `"two_eye_trackers"`;
     - `"xeyes_unreadable"`;
@@ -77,10 +85,13 @@ Spec §6: "the database migration is the largest single risk". `system` is in `c
     - every enum column named `system`, declared as `_SYSTEM_ENUM`, except `` `{prefix}ingest`.`landed_without` ``, which is declared as `_WAIVABLE_ENUM`;
     - `` `{prefix}ingest`.`quarantine` ``.`reason`, declared as `_REASON_ENUM`.
 
-    It lists each column whose live type differs from its declared type. Where the live enum has a member the declared one lacks, it raises `ValueError`, because this code never narrows.
+    It lists each column whose live type differs from its declared type, or whose COMMENT's `:enum(...):` names other members. Where the live enum has a member the declared one lacks, it raises `ValueError`, because this code never narrows.
   - `systems_enum.statements(prefix: str) -> list[str]` returns:
     - `SET FOREIGN_KEY_CHECKS=0`;
-    - one `ALTER TABLE ... MODIFY COLUMN` per `Widening`, keeping the column's nullability, default and comment as `information_schema` states them;
+    - one `ALTER TABLE ... MODIFY COLUMN` per `Widening`. Each keeps the column's nullability and default as `information_schema` states them. Each **rewrites the column's COMMENT** with the new members:
+      - DataJoint keeps a core type's declared type in the comment, as `:enum(...):<the attribute's own comment>`, and a foreign-key child copies its parent's comment;
+      - a comment kept as it stands would go on naming main's members;
+      - so write `:enum(<declared members>):` followed by the text after the old comment's second colon, each quote doubled inside the SQL literal, as `schema/detect.py:1246-1252` (`_label_statement`) does;
     - `SET FOREIGN_KEY_CHECKS=1`.
   - `systems_enum.widen(prefix: str) -> int` runs `statements(prefix)` in order on `dj.conn()`, one connection, and returns how many columns it widened.
   - `systems_enum.require_widened(prefix: str) -> None` raises `SchemaBehind(RuntimeError)` when `behind(prefix)` is not empty. The message names:
@@ -100,14 +111,16 @@ def test_a_copy_of_mains_schema_is_widened_to_what_datajoint_declares(dj_conn, p
     # Copy every table under `prefix` into `w0_*` by SHOW CREATE TABLE, with the
     # schema names replaced and FOREIGN_KEY_CHECKS=0, so the foreign keys come
     # too. Narrow the copies to main's shape: each `system` enum to main's five
-    # SYSTEMS (and xcon on landed_without), and `reason` to main's eight.
+    # SYSTEMS (and xcon on landed_without), and `reason` to main's eight, each
+    # with main's COMMENT `:enum(<main's members>):<own comment>`, as main's
+    # DataJoint declared it, so the copy holds main's stale comments.
     # Insert one Quarantine, one LandedWithout and one AcquisitionSystem row
     # (with its Session parents, as tests/schema/test_core.py inserts them).
     before = systems_enum.behind("w0_")
     assert {w.column for w in before} == {"system", "reason"}
     assert systems_enum.widen("w0_") == len(before)
     assert systems_enum.behind("w0_") == []
-    for table in tables_under(prefix):
+    for table in tables_under(prefix):       # the COMMENTs included: each names the new members
         assert create_statement(table, prefix) == create_statement(table.replace(prefix, "w0_"), "w0_")
     assert rows_inserted_before_are_all_there()
     insert_acquisition_system("w0_", system="xeyes")   # takes, and is read back
@@ -220,7 +233,7 @@ Pure: no database. Every claim is tested on the goldens.
     - `DOUBTED_NS = 1_000_000_000`;
     - `class Mark(IntEnum)`: `GOOD=0, BLINK=1, P1_LOST=2, P4_LOST=3, PUPIL_LOST=4, LATE=5, NOT_BELIEVABLE=6, NO_IMAGE=7`;
     - `BARCODE_UNKNOWN = 2`;
-    - `NOTE_CODES = frozenset({"session_null", "recording_missing", "recording_empty", "not_closed", "cut_row", "rows_lost", "lost_while_recording", "exposure_after_arrival", "rate_off"})`.
+    - `NOTE_CODES = frozenset({"session_null", "recording_missing", "recording_empty", "not_closed", "cut_row", "rows_lost", "lost_while_recording", "exposure_after_arrival", "rate_off", "piece_refused"})`. `piece_refused` is the note Task 7 writes for a refused piece.
   - `class XeyesUnreadable(ValueError)`: the file cannot be read (format, version, a missing column, no `live.json`).
   - `class PieceRefused(ValueError)`: the file contradicts itself. Its `str` is the reason in words.
   - `@dataclass(frozen=True) class Note: code: str; where: str; text: str`.
@@ -239,6 +252,7 @@ Pure: no database. Every claim is tested on the goldens.
   - `read_xeyes(xeyes_dir: Path) -> list[Recording]` reads every numbered folder (`[1-9]\d{0,8}`) that holds a `live.json`, in number order.
   - `session_over(xeyes_dir: Path) -> bool`: a `session_over` line in the highest recording's `events.jsonl`, or a `session_over.json`. Who said it is never read.
   - `XeyesPiece` (its frozen fields are `recording`, `restarts` and `rows: slice`, the piece's rows within its recording). It has:
+    - `system = XEYES_SYSTEM`, a class attribute (`contracts.paths`, Task 1). Task 9's `EyePiece` protocol reads it;
     - `.segment_id -> str`, which is `f"{number}/{restarts}"`;
     - `.fs_hz -> float`, which is `rate_hz`;
     - `.n_rows`;
@@ -250,8 +264,8 @@ Pure: no database. Every claim is tested on the goldens.
     - `.loss(eye) -> TrackerLoss`;
     - `.coarse_loss(eye) -> TrackerLoss`;
     - `.marks(eye) -> np.ndarray` of shape `(n_rows, 4)`, uint8: live fine, judged fine, live coarse, judged coarse;
-    - `.pupil(eye) -> dict[str, np.ndarray]`, which is `{"pupil_mm": ...}`;
-    - `pupil_columns = ("pupil_mm",)`;
+    - `.pupil(eye) -> dict[str, np.ndarray]`, which is `{"pupil_mm": ...}`. Its keys are unprefixed, as `pupil_columns(eye)` names them;
+    - `.pupil_columns(eye) -> tuple[str, ...]`, which is `("pupil_mm",)` for either eye;
     - `.promised() -> np.ndarray[bool]`, `.mid_ns()`, `.mid_error_ns()`, `.lab_ns()`, `.lab_error_ns()`.
 
     Each method reads only the columns it needs from the memmap and returns float64 or int64 copies of those columns alone.
@@ -282,7 +296,9 @@ Pure: no database. Every claim is tested on the goldens.
     Each is a note, never a refusal.
   - `promised()` follows X:246-254's two steps, computed over the whole recording and then sliced to the piece.
 
-`camera_holes`, the one algorithm the tests do not determine (spec §15.1). The level follows its own recent values, so a period estimate a few parts per million off does not add up to a hole over 43 million rows:
+`camera_holes` is the one algorithm the tests do not determine (spec §15.1).
+- The level follows its own recent values, so a period estimate a few parts per million off does not add up to a hole over 43 million rows.
+- `recent` is a `collections.deque(maxlen=SETTLE_IMAGES)`, because only the last 5 values are ever read. A list would grow to the piece's length: 43 million Python floats per eye in a 12-hour piece at 1000/s (spec §12, memory).
 
 ```python
 def camera_holes(pulse, came, camera_ns):
@@ -296,9 +312,9 @@ def camera_holes(pulse, came, camera_ns):
         raise PieceRefused("no two images one pulse apart, to measure the camera's period")
     period = float(np.median(np.diff(c)[single]))
     r = (c - c[0]) / period - (p - p[0])                  # images ahead of the pulse count
-    recent = [r[0]]
+    recent = deque([r[0]], maxlen=SETTLE_IMAGES)
     for i in range(1, len(r)):
-        level = float(np.median(recent[-SETTLE_IMAGES:]))
+        level = float(np.median(recent))
         if abs(r[i] - level) <= LEVEL_TOLERANCE:
             recent.append(r[i])
             continue
@@ -310,7 +326,7 @@ def camera_holes(pulse, came, camera_ns):
         if k < 1 or abs(shift - k) > LEVEL_TOLERANCE:
             raise PieceRefused(f"the camera's clock moves {shift:+.2f} periods against the pulses at row {int(seen[i])}, and stays")
         holes[seen[i]] = k                                # before the first row of the new level
-        recent = list(window)
+        recent = deque(window, maxlen=SETTLE_IMAGES)
     return holes
 ```
 
@@ -332,12 +348,15 @@ def test_the_marks_are_where_what_json_says(rate):
     piece, r = ..., int(rate) / 1000
     for eye, what in WHAT["eyes"].items():
         loss = piece.loss(eye)
-        a, b = what["p4_lost_ms"];  assert loss.feature_lost[round(a*r):round(b*r)].all()
-        assert loss.unreadable[round(what["dropped_ms"]*r)]
-        lo, hi = what["shut_ms"];   assert loss.blink[round(lo*r):round(hi*r)].all()  # marks start at the lid's closing, so they contain the shut interval (spec §2)
+        # Losses, the dropped image and the late image match what.json EXACTLY (spec §15.5): no other row.
+        a, b = what["p4_lost_ms"];  assert np.flatnonzero(loss.feature_lost & ~loss.blink).tolist() == list(range(round(a*r), round(b*r)))
+        assert np.flatnonzero(loss.unreadable).tolist() == [round(what["dropped_ms"]*r)]
+        # Blinks only CONTAIN the shut interval: the marks start at the lid's closing (spec §15.5).
+        lo, hi = what["shut_ms"];   assert loss.blink[round(lo*r):round(hi*r)].all()
         late = round(what["late_ms"]*r)
         assert not loss.lost[late] and np.isfinite(piece.fine(eye)[late]).all()
-        assert piece.marks(eye)[late, 0] == Mark.LATE and piece.marks(eye)[late, 1] == Mark.GOOD
+        assert np.flatnonzero(piece.marks(eye)[:, 0] == Mark.LATE).tolist() == [late]
+        assert piece.marks(eye)[late, 1] == Mark.GOOD
         assert piece.fine(eye)[late, 0] == piece.recording.rows[f"{eye}_refused_fine_x"][late]
 def shifted(n, at, by, until=None): ...   # (pulse, came, camera_ns): n rows one period apart, camera_ns moved by `by` periods from row `at` (to `until`)
 def test_the_goldens_late_image_is_no_hole(): ...                    # 1000 left eye: rows 439-441 step 1.5 then 0.5 periods
@@ -358,7 +377,14 @@ def test_another_format_or_version_is_unreadable(tmp_path): ...      # live.json
 def test_a_missing_column_is_unreadable(tmp_path): ...
 def test_whole_rows_and_the_cut_bytes(): ...                          # whole_rows(881, 440) == (2, 1)
 def test_reading_a_column_never_decodes_the_file(tmp_path):
-    # 200_000 zero rows in the 500 golden's dtype beside a copy of its live.json;
+    # 200_000 rows in the 500 golden's dtype, beside a copy of its live.json,
+    # that the reader accepts as one piece:
+    #   - pulse rising by 1 from 0, restarts 0, run 1;
+    #   - both eyes came 1, camera_ns stepping by 2 ms, every mark 0;
+    #   - fine_*/coarse_* finite, refused_* NaN;
+    #   - every other column 0.
+    # Zero pulses would "go back" and refuse the piece (P:502), and a 0.0
+    # refused_* beside a good mark contradicts it (P:526-533).
     # tracemalloc's peak across piece.fine("left") stays under 16 MB (the whole file is 88 MB)
 @waits_on_v1("absent")
 def test_absent_is_a_hole_of_its_pulses(): ...                       # frame_gaps has it; offsets jump by last-first+1
@@ -379,13 +405,15 @@ def test_session_over_is_read(): ...
 
 **Files:**
 - Modify:
-  - `wl_xpreproc/contracts/paths.py`: `SYSTEMS` ends in `"xeyes"`; `SCHEMA_SYSTEMS` is deleted. Add `EYE_SYSTEMS = ("ohdpi", "xeyes")`, `OPENIRIS_SYSTEM = "ohdpi"` and `XEYES_SYSTEM = "xeyes"`.
+  - `wl_xpreproc/contracts/paths.py`: `SYSTEMS` ends in `XEYES_SYSTEM`; `SCHEMA_SYSTEMS` is deleted. `OPENIRIS_SYSTEM`, `XEYES_SYSTEM` and `EYE_SYSTEMS` stay as Task 1 defined them.
   - `wl_xpreproc/schema/core.py:26` and `schema/ingest.py:140` (back to `SYSTEMS`);
   - `wl_xpreproc/timebase/extract.py` (`extract_xeyes`; `EXTRACTORS`; `find_recordings`);
   - `wl_xpreproc/timebase/segments.py` (`scan_recording` keeps barcodes clear of `unknown_spans` too);
   - `tests/contracts/test_paths.py:34-35` (six systems);
   - `tests/schema/test_core.py` (back to `SYSTEMS`);
-  - `tests/timebase/test_extract.py:375-412` (`xeyes` measured from the `xeyes` recipe once Task 6 adds it; until then, from `GOLDEN["1000"]`).
+  - `tests/timebase/test_extract.py`. Both tests that loop over `SYSTEMS` get an `xeyes` case from Task 2's goldens here. Task 6 moves both to the `xeyes` recipe:
+    - `test_decode_reliability_is_measured_on_every_system` (lines 368-414): `xeyes` is measured on `GOLDEN["1000"]/"1"/"0"` against what.json's two barcode values;
+    - `test_every_system_can_find_its_own_recordings` (lines 417-430): it loops over `SYSTEMS` on the drift recipe, which has no `xeyes/`. Skip `xeyes` in that loop, and assert apart that `find_recordings(XEYES_SYSTEM, GOLDEN["1000"])` finds exactly one piece, which `extract_xeyes` opens with `n_samples > 0`.
 - Test: `tests/timebase/test_xeyes_extraction.py`
 
 **Interfaces:**
@@ -400,7 +428,7 @@ def test_session_over_is_read(): ...
     - `fs_hz` is `rate_hz`;
     - edges are timed at `round(i / fs_hz * 1e6) + read_at_us`.
   - `read_at_us(barcode: dict) -> int` is `0` where `barcode["read_at"]` is null, else `round(barcode["read_at"]["ns"] / 1000)`. The line is read that long after the exposure starts (X:274), and `camera_ns` and a row's sample time are the exposure's start. `line_bit` and `protocol` are not read (spec §7.2).
-  - `EXTRACTORS["xeyes"] = extract_xeyes`.
+  - `EXTRACTORS[XEYES_SYSTEM] = extract_xeyes`. The `EXTRACTORS`, `_RECORDING_GLOBS` and `_RECORDING_EXCLUDE_SUFFIXES` keys for OpenIris become `OPENIRIS_SYSTEM` (Task 10's guardrail).
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -412,7 +440,7 @@ def test_the_goldens_decode_both_barcodes_where_what_json_says(rate, period_us):
     assert [b.value for b in decoded] == [305419896, 305419897]
     assert [abs(b.start_us - ms * 1000) <= period_us for b, ms in zip(decoded, (500, 1500))] == [True, True]
 def test_find_recordings_lists_pieces():
-    assert [p.relative_to(GOLDEN["killed"]).as_posix() for p in find_recordings("xeyes", GOLDEN["killed"])] == ["1/0", "2/0"]
+    assert [p.relative_to(GOLDEN["killed"]).as_posix() for p in find_recordings(XEYES_SYSTEM, GOLDEN["killed"])] == ["1/0", "2/0"]
 def test_killed_has_no_barcode(): ...                  # both pieces decode nothing
 def test_inverted_inverts_and_two_stays_unknown(): ...  # bits_from([0,1,2,1], inverted=True) == [1,0,2,0]
 def test_read_at_null_is_no_shift_and_a_value_shifts_the_edges():
@@ -427,7 +455,7 @@ def test_every_system_has_an_extractor(): ...           # the existing test, now
 - [ ] **Step 3: Implement as named.**
   - `discover_topology`, the manifest's `_known`, DONE's `_known_system`, `SessionLayout.system_dir`, `archive/verify.py::_expected_digests`, `LandedWithout`'s enum and `timebase/clock.py::unplaced_devices` now take `xeyes` through `SYSTEMS`.
   - Check each with one assertion in `tests/contracts/test_paths.py` (`"xeyes" in SYSTEMS`).
-  - Run `tests/ingest/test_discover.py`, which compares against `set(SYSTEMS)`, and add no `xeyes` case there. Task 5 adds one.
+  - Run `tests/ingest/test_discover.py`, which compares against `set(SYSTEMS)`. Add no `xeyes` case there here: Task 5 adds it.
 - [ ] **Step 4: Run them and watch them pass**, with `tests/ingest tests/timebase tests/schema/test_systems_enum.py`. `behind(prefix)` must still be `[]` because the enum order is unchanged.
 - [ ] **Step 5: Commit** as `feat(timebase): xeyes is a known system; its pieces and their barcodes`.
 
@@ -444,7 +472,8 @@ def test_every_system_has_an_extractor(): ...           # the existing test, now
 - Test:
   - `tests/ingest/test_xeyes_landing.py`;
   - `tests/archive/test_layout.py` (add);
-  - `tests/ingest/test_verify.py` (add).
+  - `tests/ingest/test_verify.py` (add);
+  - `tests/ingest/test_discover.py` (add the `xeyes` case Task 4 left for here).
 
 **Interfaces:**
 - Consumes: Task 3's `read_xeyes`, `Recording.session`, `XeyesUnreadable`, `Note`, `READ_VERSIONS`.
@@ -459,13 +488,14 @@ def test_every_system_has_an_extractor(): ...           # the existing test, now
     - A `live.json` (or `recordings.json`) whose `session` is neither `session_id` nor null refuses with `xeyes_session_mismatch`.
     - A null session gives a `session_null` note, where `"recording <n>"`.
     - `missing` and `empty` give `recording_missing` and `recording_empty` notes.
-  - `has_eye_data(session_dir: Path, system: str) -> bool`:
-    - for `xeyes`, at least one recording with at least one row;
-    - for `ohdpi`, `find_recordings` is not empty.
-  - `_evaluate_session` makes three checks:
+  - `has_eye_data(session_dir: Path, system: str) -> bool`. It never raises. It is the one rule for which tracker a session has (spec §5). Task 9's `eye_system` is built on it, and it never counts `AcquisitionSystem` rows:
+    - for `XEYES_SYSTEM`, some `xeyes/<n>/live.bin` (`n` matching `[1-9]\d{0,8}`) holds at least one whole row. That is a file size of at least `live.json`'s `rows.bytes`, or at least 1 byte where `live.json` is unreadable, so an unreadable recording with data still counts;
+    - for `OPENIRIS_SYSTEM`, `find_recordings(OPENIRIS_SYSTEM, ...)` is not empty.
+  - `_evaluate_session` makes three checks, in order:
     - `has_eye_data` true for both trackers quarantines with `two_eye_trackers`, with the words "a session with data from both eye trackers: the pipeline cannot choose between two eye records";
-    - a `Refusal` quarantines with its reason, and `detail={"words": words}`;
+    - `check_xeyes` runs **only when `has_eye_data(session_dir, XEYES_SYSTEM)`**. A session without `xeyes/`, or whose `xeyes/` holds no data, is never checked, so it is never refused for a `recordings.json` it does not need. Its `Refusal` quarantines with its reason, and `detail={"words": words}`;
     - otherwise it lands, then inserts the notes as `EyeRecordingNote` rows with `skip_duplicates=True`.
+  - An empty `xeyes/` beside OpenIris data is an OpenIris session (spec §5). It may still get an `xeyes` `AcquisitionSystem` row from `discover_topology`, but no stage reads that row to choose the tracker.
   - `core.EyeRecordingNote(dj.Manual)`:
     ```
     -> AcquisitionSystem
@@ -482,28 +512,32 @@ def test_every_system_has_an_extractor(): ...           # the existing test, now
 def test_deepers_done_verifies(tmp_path):
     session = copy_into_session(GOLDEN["deeper"], tmp_path)   # a copy of the folder, unchanged, under <tmp>/<sid>/xeyes
     mismatches = []
-    _check_files("xeyes", session / "xeyes", DoneMarker.model_validate_json((session / "xeyes/DONE").read_text()), mismatches)
-    assert mismatches == []
+    _check_files(XEYES_SYSTEM, session / "xeyes", DoneMarker.from_yaml((session / "xeyes/DONE").read_text()), mismatches)
+    assert mismatches == []      # DONE is YAML (contracts/done.py::DoneMarker.from_yaml), never JSON
 def test_deeper_is_taken_with_a_null_session_noted():
     refusal, notes = check_xeyes(GOLDEN["deeper"], "2027-01-14_01")
-    assert refusal is None and [(n.code, n.where) for n in notes] == [("session_null", "recording 1")]
-def test_another_sessions_files_are_refused(): ...      # pure: the check on recordings.json and live.json dicts loaded from deeper, "session" set in memory
-def test_an_unknown_version_is_unreadable(): ...         # same, version 99
-def test_a_whole_recording_without_live_json_is_unreadable(): ...
-def test_an_xeyes_folder_with_only_empty_recordings_is_not_a_second_tracker(tmp_path): ...  # synthetic OpenIris session + recordings.json [missing, empty], landed
+    assert refusal is None and [(n.code, n.where) for n in notes] == [("session_null", "recording 1")]   # one note: recordings.json's null session adds none
+def test_another_sessions_files_are_refused(tmp_path): ...   # Task 6's writer, session_in_live="2027-01-14_02"; check_xeyes(<session>/xeyes, recipe.session_id) refuses xeyes_session_mismatch
+def test_an_unknown_version_is_unreadable(tmp_path): ...     # a tmp_path copy of deeper's folder, live.json's version set to 99 in the copy (the fixture is never changed)
+def test_a_whole_recording_without_live_json_is_unreadable(tmp_path): ...   # the same copy, 1/live.json removed
+def test_an_xeyes_folder_with_only_empty_recordings_is_not_a_second_tracker(tmp_path): ...  # synthetic OpenIris session + recordings.json [missing, empty], landed; check_xeyes never runs (no data)
+def test_a_session_without_xeyes_data_is_never_checked(...): ...            # an OpenIris session with no xeyes/ lands; no xeyes_unreadable
+def test_has_eye_data_counts_rows_never_rows_of_acquisition_system(tmp_path): ...  # empty live.bin -> False; one whole row -> True
 def test_both_trackers_with_data_quarantine_the_session(...): ...           # reason two_eye_trackers, the words in detail
 def test_an_xeyes_session_lands_with_its_notes(...): ...                    # Task 6's synthetic session; core.AcquisitionSystem has xeyes
 def test_live_bin_is_not_a_spikeglx_stream(tmp_path):
     # a session dir with spikeglx/run_g0_t0.nidq.{bin,meta} and xeyes/1/live.bin
-    assert [s.name for s in bulk_streams(session_dir, exclude=set())] == ["run_g0_t0.nidq.bin"]
+    assert [s.path.name for s in bulk_streams(session_dir, exclude=frozenset())] == ["run_g0_t0.nidq.bin"]
+# tests/ingest/test_discover.py:
+def test_an_xeyes_folder_is_present_when_declared_and_undeclared_when_not(...): ...  # with its DONE: PRESENT; not in the manifest but holding files: UNDECLARED
 def test_an_archived_xeyes_session_reconstructs_against_done(...): ...      # tests/archive/test_verify_reconstruction.py's helper, deeper's folder
 ```
 
-The three landing tests that need a whole session use Task 6's writer. Write them in this task, and run them after Task 6.
+Three tests use Task 6's writer: `test_another_sessions_files_are_refused`, `test_both_trackers_with_data_quarantine_the_session` and `test_an_xeyes_session_lands_with_its_notes`. Write them in this task, and run them after Task 6.
 
-- [ ] **Step 2: Run them and watch them fail** (`tests/ingest/test_xeyes_landing.py tests/archive/test_layout.py tests/ingest/test_verify.py tests/schema/test_guardrails.py`).
+- [ ] **Step 2: Run them and watch them fail** (`tests/ingest/test_xeyes_landing.py tests/archive/test_layout.py tests/ingest/test_verify.py tests/ingest/test_discover.py tests/schema/test_guardrails.py`).
 - [ ] **Step 3: Implement as named.**
-- [ ] **Step 4: Run them and watch them pass**, all but the three that wait on Task 6.
+- [ ] **Step 4: Run them and watch them pass**, all but those three, which wait on Task 6.
 - [ ] **Step 5: Commit** as `feat(ingest): a session's xeyes folder is checked before it lands; the archive stores live.bin verbatim`.
 
 ---
@@ -513,22 +547,47 @@ The three landing tests that need a whole session use Task 6's writer. Write the
 **Files:**
 - Create: `wl_xpreproc/synth/xeyes.py`
 - Modify:
-  - `wl_xpreproc/synth/session.py:112` (write `xeyes/` where the recipe names it);
-  - `wl_xpreproc/synth/recipe.py` (`xeyes_rate_hz: Literal[500, 1000] = 500`; `XEYES_RECIPE` and `XEYES_1000_RECIPE`, which are `EYE_RECIPE` with `xeyes` in place of `ohdpi`, in `RECIPES` as `"xeyes"` and `"xeyes-1000"`).
+  - `wl_xpreproc/synth/session.py:112` (write `xeyes/` where the recipe names it; the branch tests `XEYES_SYSTEM`);
+  - `wl_xpreproc/synth/recipe.py`. It gains:
+    - `xeyes_rate_hz: Literal[500, 1000] = 500`;
+    - `xeyes_edits: tuple[tuple[str, int, int, float], ...] = ()`;
+    - `XEYES_RECIPE` and `XEYES_1000_RECIPE`, which are `EYE_RECIPE` with `XEYES_SYSTEM` in place of `OPENIRIS_SYSTEM`, in `RECIPES` as `"xeyes"` and `"xeyes-1000"`.
 - Create: `wl_xpreproc/synth/xeyes_live.json`. This is the 500 golden's `live.json`, copied from Task 2's fixture. It is the template for the row's columns, so the writer writes the format wl-xeyes wrote.
 - Test: `tests/synth/test_xeyes_synth.py`
 
 **Interfaces:**
 - Consumes: `synth/ohdpi.py::eye_traces(recipe, drift_ppm) -> EyeTraces` (the same gaze truth OpenIris's writer uses); Task 3's reader.
-- Produces: `write_xeyes(directory: Path, recipe: SessionRecipe, truth, drift_ppm: float) -> None` writes `xeyes/1/{live.json, live.bin, events.jsonl, settings.jsonl, exchanges.bin}` and `xeyes/recordings.json`. The writer's rules:
+- Produces: `write_xeyes(directory: Path, recipe: SessionRecipe, truth, drift_ppm: float, session_in_live: str | None = None) -> None`. It writes `xeyes/1/{live.json, live.bin, events.jsonl, settings.jsonl, exchanges.bin}` and `xeyes/recordings.json`. The writer's rules:
   - It writes one recording, `restarts` 0, pulses rising by 1, and no `absent` (Global Constraints).
-  - The header barcode is the session's barcode line at each pulse, 0 or 1.
-  - Both eyes have `came` 1 and marks 0. `fine_*` is the truth's P1 − P4 in pixels. `coarse_*` is the same gaze through a second, fixed linear map (scale 0.5, offset (3, −2) px), so coarse calibrates to the same degrees. `pupil_mm` is 4.0.
-  - `camera_ns` steps by exactly one period. `mid_ns` is the pulse's true time on a rig clock offset by 1 s. `sample_flags` has `CLOCK_TRUSTED` throughout. `mid_error_ns` is 300_000.
-  - `session` is the recipe's `session_id`, or `session_in_live` when given (for the mismatch test).
+  - **Every column is stated**, so the reader's self-contradiction checks (Task 3, P:502, P:526-533) and P46 all pass. With row `i`, `t_i` the pulse's true time in seconds, `period_ns = 1e9 / xeyes_rate_hz`, and `pc_ns = t_i·1e9 + 5e9` the PC's clock:
+    - **Header:**
+      - `pulse` = `box_pulse` = `i`; `restarts` 0; `run` 1; `settings` 0; `gap` 0; `box_apart_100ns` 0; `reserved` 0;
+      - `sent` 1 on every row (every image came);
+      - `sample_flags` = 1 | `CLOCK_TRUSTED` (both eyes in step; the clock trusted; never `LAB_IS_ARRIVAL`);
+      - `barcode` is the session's barcode line at the pulse, 0 or 1;
+      - `mid_ns` is the pulse's true time on a rig clock offset by 1 s, with the drift;
+      - `sent_ns` = `mid_ns` + 2_000_000;
+      - `mid_pc_ns` = `pc_ns`; `sent_pc_ns` = `pc_ns` + 2_000_000, rising;
+      - `lab_ns` = `SYNTH_EPOCH` in ns + `t_i`·1e9;
+      - `mid_error_ns` = `mid_pc_error_ns` = 300_000; `lab_error_ns` 1_000_000.
+    - **Each eye:**
+      - `frame` = `i`; `camera_ns` = `i·period_ns`, stepping by exactly one period; `exposure_ns` 1_000_000;
+      - `arrived_ns` = `pc_ns` + 3_000_000, never before the exposure's middle (P46);
+      - `came` 1; every mark (`fine_mark`, `coarse_mark`, both judged) 0;
+      - `fine_*` is the truth's P1 − P4 in pixels;
+      - `coarse_*` is the same gaze through a second, fixed linear map (scale 0.5, offset (3, −2) px), so coarse calibrates to the same degrees;
+      - `refused_fine_*` and `refused_coarse_*` are NaN, because each mark is good;
+      - `fine_confidence` and `coarse_confidence` 1.0;
+      - `pupil_mm` 4.0; `p1_x`, `p1_y` (80.0, 60.0); `lid_upper_mm`, `lid_lower_mm`, `torsion_deg` 0.0;
+      - every `found_*` float NaN; `found_rays` 0;
+      - `said_by`, `lamp`, `blink_padded`, `reserved` 0;
+      - the eye's own `barcode` equals the header's.
+  - `session` is the recipe's `session_id`, or `session_in_live` when given. The mismatch test calls `write_xeyes` directly with it, then `check_xeyes`.
   - `live.json`'s `rate_hz` is `recipe.xeyes_rate_hz`. `closed` is filled in.
-
-  `generate_session` then writes the system's `DONE`, as for every system.
+  - **`xeyes_edits`**, each `(column, start_row, stop_row, value)`, are written into `live.bin`'s rows `[start_row, stop_row)` after the rows, by the writer. They are how a test marks a row (Tasks 10 and 11).
+    - `closed`'s byte counts and CRC-32 sums are taken after the edits.
+    - `generate_session` writes the system's `DONE` last, after `write_xeyes` returns, as for every system.
+    - So DONE always covers the edited bytes. No test edits a session's files after DONE is written (C10).
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -542,11 +601,19 @@ def test_the_reader_reads_the_writers_session_back(tmp_path, profile):
     assert check_xeyes(xeyes, RECIPES[profile].session_id) == (None, [])
 def test_the_writers_columns_are_the_goldens():
     assert dtype_of_template() == open_recording(GOLDEN["500"] / "1").rows.dtype
+def test_the_writer_states_every_column(tmp_path):
+    # refused_* NaN wherever its mark is good, sent 1, sent_pc_ns rising, run constant;
+    # wl-xeyes' own rules hold: no "a mark and its number disagree", no P46 row
+def test_edits_are_written_before_done(tmp_path):
+    recipe = RECIPES["xeyes"].model_copy(update={"xeyes_edits": (("left_judged_fine_mark", 100, 101, 3),)})
+    generate_session(tmp_path, recipe)   # then the DONE verifies (_check_files: no mismatch) and row 100's mark is 3
 ```
 
-- [ ] **Step 2: Run them and watch them fail.**
+- [ ] **Step 2: Run them and watch them fail** (`tests/synth/test_xeyes_synth.py tests/schema/test_guardrails.py`).
 - [ ] **Step 3: Implement as named.**
-- [ ] **Step 4: Run them and watch them pass.** Then run Task 5's three waiting landing tests and `tests/timebase/test_extract.py`, with `xeyes` now measured from the `xeyes` recipe in `test_every_system_decodes_its_barcodes` and `test_every_system_can_find_its_own_recordings`. The latter uses `DRIFT_RECIPE`: give it its own `xeyes` case from the `xeyes` recipe, not by adding `xeyes` to `DRIFT_RECIPE`. That session would hold two trackers.
+- [ ] **Step 4: Run them and watch them pass.** Then run Task 5's three waiting landing tests and `tests/timebase/test_extract.py`, with `xeyes` moved from Task 4's golden cases to the `xeyes` recipe:
+  - in `test_decode_reliability_is_measured_on_every_system`, `xeyes` is measured against `truth.barcodes`;
+  - `test_every_system_can_find_its_own_recordings` uses the drift recipe (`RECIPES["drift"]`). Give it its own `xeyes` case from the `xeyes` recipe; do not add `xeyes` to the drift recipe, whose session would then hold two trackers.
 - [ ] **Step 5: Commit** as `feat(synth): sessions with wl-xeyes' folder, at 500 and 1000 a second`.
 
 ---
@@ -555,21 +622,31 @@ def test_the_writers_columns_are_the_goldens():
 
 **Files:**
 - Modify:
-  - `wl_xpreproc/schema/timebase.py:64` (`_BY_THE_NIS_BARCODES` gains `"xeyes"`);
+  - `wl_xpreproc/schema/timebase.py:64`: `_BY_THE_NIS_BARCODES = frozenset({"syncbox", OPENIRIS_SYSTEM, "bcam", XEYES_SYSTEM})`. The string `"ohdpi"` is gone from this file, as Task 10's guardrail requires;
   - `schema/timebase.py:668` (the analog copy branch tests `OPENIRIS_SYSTEM`);
-  - `wl_xpreproc/timebase/bridges.py:87-95` (`THROUGH_XEYES = "xeyes"`, `BRIDGE_SOURCES[THROUGH_XEYES] = "the eye tracker's barcodes"`);
-  - `bridges.py:533` (`_DEVICE_SYSTEMS` gains `("xeyes", THROUGH_XEYES)` after `ohdpi`);
-  - `bridges.py:637` (`placement_inputs` stats each `xeyes/<n>/live.bin` and `live.json`, not the virtual piece paths);
-  - `wl_xpreproc/timebase/segments.py` (`XEYES_REFUSED = "xeyes_refused"` in `REJECTION_REASONS`; `RecordingScan.refused: str | None = None`);
-  - `scan_recording` catches `PieceRefused` for `xeyes` and returns a scan with no barcodes and `refused` set to its words;
-  - `wl_xpreproc/schema/core.py` (`Segment.make`: a refused scan becomes a `RejectedSegment` with reason `xeyes_refused`, and its words are logged and stored as an `EyeRecordingNote`. Each `Note` of a recording whose pieces were scanned is inserted too.)
+  - `wl_xpreproc/timebase/bridges.py`:
+    - lines 87-95: `THROUGH_OHDPI = OPENIRIS_SYSTEM`, `THROUGH_XEYES = XEYES_SYSTEM`, and `BRIDGE_SOURCES[THROUGH_XEYES] = "the eye tracker's barcodes"`;
+    - line 533: `_DEVICE_SYSTEMS` names `(OPENIRIS_SYSTEM, THROUGH_OHDPI)` and gains `(XEYES_SYSTEM, THROUGH_XEYES)` after it;
+    - line 637: `placement_inputs` stats each `xeyes/<n>/live.bin` and `live.json`, not the virtual piece paths. Its OpenIris line names `OPENIRIS_SYSTEM`;
+  - `wl_xpreproc/timebase/segments.py`:
+    - `XEYES_REFUSED = "xeyes_refused"` joins `REJECTION_REASONS`;
+    - `RefusedPiece = NamedTuple("RefusedPiece", [("path", Path), ("words", str)])`;
+    - `scan_system_and_refusals(system, system_dir) -> tuple[list[RecordingScan], list[RefusedPiece]]` catches `PieceRefused` from the extractor, for `XEYES_SYSTEM` only. **A refused piece gets no `RecordingScan`**: it goes to the second list, and `RecordingScan` is unchanged;
+    - `scan_system(system, system_dir)` returns the first list;
+  - `wl_xpreproc/schema/core.py` (`Segment.make`). For `XEYES_SYSTEM` it calls `scan_system_and_refusals`, and for each `RefusedPiece` it writes the following apart from the scans:
+    - a `RejectedSegment` row with reason `xeyes_refused` and `file_path` the piece's `"n/r"`;
+    - its words, logged;
+    - an `EyeRecordingNote` with code `piece_refused` (Task 3's `NOTE_CODES`), where the piece's `"n/r"`, with skip_duplicates.
+
+    Each `Note` of a recording whose pieces were scanned is inserted too, with skip_duplicates;
+  - `schema/timebase.py` (`SystemTimebase.make`). For `XEYES_SYSTEM`, `nominal_rate_hz` is the first accepted scan's `stream.fs_hz`. Where every piece was refused, it is the first recording's `live.json` `rate_hz`.
 - Test: `tests/schema/test_xeyes_timing.py`
 
 **Interfaces:**
 - Consumes: Tasks 4, 5 and 6.
 - Produces:
   - A `core.Segment` row per piece, with `segment_id` `"1/0"` and `n_samples` equal to the pulse span plus holes.
-  - `SystemTimebase` for `xeyes` with `time_source` `'barcode'` and `nominal_rate_hz` equal to `live.json`'s `rate_hz` (`scans[0].stream.fs_hz`, already).
+  - `SystemTimebase` for `xeyes` with `time_source` `'barcode'` and `nominal_rate_hz` equal to `live.json`'s `rate_hz`: the first accepted scan's `stream.fs_hz`, or `live.json`'s `rate_hz` when none was accepted.
   - Under the NI's clock, a piece with no decodable barcode is rejected with the existing reasons. It is never placed by copy (spec §7.3).
   - The rate (spec §15.4): `SystemTimebase` already stores `nominal_rate_hz` (`rate_hz`) and `fitted_rate_hz` beside it. Where a fitted `xeyes` row has `abs(drift_ppm) > RIG_CLOCK_DRIFT_LIMIT_PPM` (1000, imported from `events/rigtiming.py:55`), `SystemTimebase.make` inserts an `EyeRecordingNote` `rate_off`, where `""`, with both rates and the difference in ppm. It is a warning, never a refusal.
 
@@ -585,7 +662,8 @@ def test_an_xeyes_session_is_placed_by_its_barcodes(profile, ...):
     assert abs(seg["offset_s"] - truth_offset) < 1 / RECIPES[profile].xeyes_rate_hz
 def test_under_the_ni_an_xeyes_piece_is_fitted_by_the_nis_barcodes(...): ...   # NI_CLOCK_RECIPE with xeyes in place of ohdpi
 def test_an_xeyes_piece_is_never_placed_by_an_analog_copy(...): ...            # no SystemTimebase.Copy row for xeyes
-def test_a_refused_piece_is_a_rejected_segment_in_its_words(...): ...          # monkeypatch extract to raise PieceRefused("x")
+def test_a_refused_piece_is_a_rejected_segment_in_its_words(...): ...          # monkeypatch extract to raise PieceRefused("x"): no Segment, a RejectedSegment xeyes_refused, a piece_refused note "x"
+def test_a_session_whose_pieces_are_all_refused_states_live_jsons_rate(...): ...   # nominal_rate_hz == rate_hz; no RecordingScan was made
 def test_a_lab_time_session_with_xeyes_is_held_at_tier_d(...): ...             # timebase/clock.py:250-259
 def test_placement_inputs_change_when_live_bin_changes(tmp_path): ...
 def test_a_fitted_rate_off_by_more_than_1000_ppm_is_a_note_not_a_refusal(...): ...   # system_drift_ppm=[["xeyes", 1500.0]]: fitted, one rate_off note
@@ -605,8 +683,10 @@ Spec §7.4. The cross-check goes in a side table, so `core.Segment` is not alter
 
 **Files:**
 - Create: `wl_xpreproc/timebase/cross_check.py`
-- Modify: `wl_xpreproc/schema/timebase.py` (add `XeyesCrossCheck`)
-- Test: `tests/timebase/test_cross_check.py`, `tests/schema/test_xeyes_cross_check.py`
+- Modify:
+  - `wl_xpreproc/schema/timebase.py` (add `XeyesCrossCheck`);
+  - `wl_xpreproc/daemon.py`: `_computed_tables()` gains `timebase.XeyesCrossCheck` after `timebase.SystemTimebase` and `core.Segment`, so the daemon populates it and `tests/schema/test_daemon.py::test_every_computed_table_is_a_daemon_stage` holds.
+- Test: `tests/timebase/test_cross_check.py`, `tests/schema/test_xeyes_cross_check.py`, `tests/schema/test_daemon.py`
 
 **Interfaces:**
 - Consumes: Task 3's `promised()`, `mid_ns()`, `mid_error_ns()`; `schema/eye.py::row_session_times(segment, offsets)`.
@@ -641,9 +721,10 @@ def test_moving_the_later_promised_rows_beyond_the_bound_is_outside():
     assert cross_check(..., mid, ...).within is False
 def test_no_promised_row_is_no_check(): ...                     # (0, None, None)
 def test_a_synthetic_session_has_a_cross_check_row_within(...): ...   # Task 6's session, both rates
+def test_the_daemon_populates_the_cross_check(...): ...                # daemon.run_once on Task 6's session leaves one XeyesCrossCheck row per piece
 ```
 
-- [ ] **Step 2: Run them and watch them fail.** **Step 3: Implement as named.** **Step 4: Run them and watch them pass**, with the guardrails.
+- [ ] **Step 2: Run them and watch them fail.** **Step 3: Implement as named.** **Step 4: Run them and watch them pass**, with `tests/schema/test_daemon.py` and the guardrails.
 - [ ] **Step 5: Commit** as `feat(timebase): wl-xeyes' promised times, checked against the barcode`.
 
 ---
@@ -654,27 +735,41 @@ def test_a_synthetic_session_has_a_cross_check_row_within(...): ...   # Task 6's
 - Create: `wl_xpreproc/eye/piece.py`
 - Modify:
   - `wl_xpreproc/eye/gaze.py` (`purkinje_vector` stays OpenIris's; `gaze_trace`, `tracking_loss_fraction` and `hold_inputs` take an `EyePiece`);
-  - `wl_xpreproc/schema/eye.py`: the sites 434, 437, 474, 674, 749 (`EyeCalibration`); 1249, 1282, 1293 (`EyeQuality`); 733 (the online map); 1082 (`_best_carry_forward_candidate`).
+  - `wl_xpreproc/schema/eye.py`: the sites 434, 437, 474, 674, 749 (`EyeCalibration`); 1249, 1282, 1293 (`EyeQuality`); 733 (the online map); 1082 (`_best_carry_forward_candidate`). Line 434's comment is reworded so that it no longer quotes the string `"ohdpi"` (Task 10's guardrail scans comments too).
 - Test:
   - `tests/eye/test_piece.py`;
   - `tests/schema/test_xeyes_calibration.py`;
   - the existing `tests/eye/*`, `tests/schema/test_eye_populate.py` and `tests/schema/test_eye_loss_populate.py` unchanged.
 
 **Interfaces:**
-- Consumes: Task 3's `XeyesPiece`; `eye/ohdpi.py` unchanged.
+- Consumes:
+  - Task 3's `XeyesPiece`, with `system = XEYES_SYSTEM` and `pupil_columns(eye)`;
+  - Task 5's `ingest.xeyes.has_eye_data`;
+  - `OPENIRIS_SYSTEM`, `XEYES_SYSTEM` and `EYE_SYSTEMS` (Task 1);
+  - `eye/ohdpi.py`, unchanged.
 - Produces:
-  - `eye.piece.EyePiece(Protocol)` has `system: str`, `segment_id: str`, `fs_hz: float`, `n_rows: int`, `pupil_columns: tuple[str, ...]`, and the methods `offsets()`, `frame_gaps()`, `fine(eye)`, `loss(eye)` and `pupil(eye)`. `eye` is `"left"` or `"right"` throughout.
-  - `OhdpiPiece(path: Path)` adapts today's functions without changing them:
+  - `eye.piece.EyePiece(Protocol)` has:
+    - the attributes `system: str`, `segment_id: str`, `fs_hz: float` and `n_rows: int`;
+    - the methods `offsets()`, `frame_gaps()`, `fine(eye)`, `loss(eye)`, `pupil(eye)` and `pupil_columns(eye) -> tuple[str, ...]`.
+
+    `eye` is `"left"` or `"right"` throughout. `pupil(eye)`'s keys are exactly `pupil_columns(eye)`, **unprefixed**, for both adapters.
+  - `OhdpiPiece(path: Path)`, with `system = OPENIRIS_SYSTEM`, adapts today's functions without changing them:
     - `fine` is `purkinje_vector(path, "Left"/"Right")`;
     - `loss` is `read_tracker_loss(path, "Left"/"Right")`;
     - `offsets` is `read_ohdpi(path).frame_numbers - frame_numbers[0]`;
-    - `pupil` is `read_columns(path, [f"{File}{c}" for c in PUPIL_COLUMNS])`.
+    - `pupil_columns(eye)` is `nwb/eye.py`'s `PUPIL_COLUMNS` (`PupilX`, …), unprefixed;
+    - `pupil(eye)` reads `read_columns(path, [f"{File}{c}" for c in PUPIL_COLUMNS])` and returns it keyed by the unprefixed `c`.
   - `eye_piece(session_dir: Path, system: str, segment_id: str) -> EyePiece`:
-    - for `ohdpi`, `OhdpiPiece(session_dir/"ohdpi"/segment_id)`;
-    - for `xeyes`, it splits `"n/r"` and returns that piece of `open_recording(session_dir/"xeyes"/n)`.
-  - `schema.eye.eye_system(session_key: dict) -> str | None` is the session's one `core.AcquisitionSystem` row in `EYE_SYSTEMS`, else `None`.
+    - for `OPENIRIS_SYSTEM`, `OhdpiPiece(session_dir/OPENIRIS_SYSTEM/segment_id)`;
+    - for `XEYES_SYSTEM`, it splits `"n/r"` and returns that piece of `open_recording(session_dir/XEYES_SYSTEM/n)`.
+  - `schema.eye.eye_system(session_key: dict) -> str | None` is decided by **which eye folder has data**, never by counting `core.AcquisitionSystem` rows (spec §5). With `session_dir` from `ingest.Ingestion`:
+    - `XEYES_SYSTEM` if `has_eye_data(session_dir, XEYES_SYSTEM)`;
+    - else `OPENIRIS_SYSTEM` if `has_eye_data(session_dir, OPENIRIS_SYSTEM)`;
+    - else `None`.
+
+    An empty `xeyes/` beside OpenIris data is therefore OpenIris, even where landing gave `xeyes` an `AcquisitionSystem` row. Data in both never lands (Task 5, `two_eye_trackers`).
   - Changes in `schema/eye.py`:
-    - `EyeCalibration.key_source` uses `core.AcquisitionSystem & 'system in ("ohdpi","xeyes")'`;
+    - `EyeCalibration.key_source` restricts by `core.AcquisitionSystem & [{"system": s} for s in EYE_SYSTEMS]`, with no `"ohdpi"` string in the file;
     - `make` reads `eye_system(...)` and `eye_piece(...)`;
     - `EyeQuality` follows the same rule.
   - The online map (spec §8) is read only when `eye_system == OPENIRIS_SYSTEM`. An `xeyes` session's fallback chain goes from its own fit straight to the carry-forward. Until wl-xcon states its map is fitted to `fine` in camera pixels, per eye, a map from wl-xcon is never applied to `xeyes`.
@@ -692,6 +787,8 @@ def test_an_xeyes_session_calibrates_from_its_dots(profile, ...):
     assert row["calibration_source"] == "fitted"
 def test_an_xeyes_session_never_takes_wl_xcons_online_map(...): ...    # xcon/eye_calibration.yaml present, the fit refused -> calibration_source is not "online"
 def test_a_map_is_never_carried_across_trackers(...): ...              # an OpenIris session the same day with a fit; the xeyes one refused -> no carry-forward
+def test_an_empty_xeyes_folder_beside_openiris_data_is_openiris(...): ...   # Review Focus 2's session: eye_system == OPENIRIS_SYSTEM; it calibrates
+def test_both_adapters_key_pupil_by_pupil_columns(tmp_path): ...       # set(piece.pupil(eye)) == set(piece.pupil_columns(eye)), unprefixed, for OhdpiPiece and XeyesPiece
 def test_eye_quality_counts_an_xeyes_sessions_blinks(...): ...
 ```
 
@@ -710,7 +807,13 @@ def test_eye_quality_counts_an_xeyes_sessions_blinks(...): ...
   - `wl_xpreproc/eye/span.py:74`;
   - `wl_xpreproc/cli/report.py:1657,1660` (the copy is OpenIris's: `OPENIRIS_SYSTEM`);
   - `wl_xpreproc/nwb/gather.py:588, 590, 629, 719, 725`;
-  - `wl_xpreproc/nwb/eye.py` (`add_eye_series` takes `system` and names the tracker in its description).
+  - `wl_xpreproc/nwb/eye.py` (`add_eye_series` takes `system` and names the tracker in its description);
+  - the last `"ohdpi"` strings outside `contracts/paths.py`, each replaced by `OPENIRIS_SYSTEM` (Task 1):
+    - `wl_xpreproc/synth/session.py:112`;
+    - `wl_xpreproc/synth/spikeglx.py:466, 497`;
+    - `wl_xpreproc/synth/recipe.py:621, 823, 840, 870`.
+
+    Tasks 4, 6, 7 and 9 have already replaced theirs: `timebase/extract.py`, `timebase/bridges.py`, `schema/timebase.py:64`, and `schema/eye.py` with its line-434 comment.
 - Test:
   - `tests/schema/test_xeyes_validity.py`;
   - `tests/schema/test_guardrails.py` (add `test_no_eye_stage_names_ohdpi`).
@@ -720,16 +823,12 @@ def test_eye_quality_counts_an_xeyes_sessions_blinks(...): ...
 - Produces:
   - The validity mask of an `xeyes` piece comes from `piece.loss(eye)`. That is the judged marks (spec §8), plus Task 3's late numbers in `fine`.
   - The blink pads are ours: `ValidityParams.blink_pad_before_ms` and `blink_pad_after_ms`, 50 and 80 ms, unchanged. `blink_padded` is never read.
-  - The single-piece refusals stay in this task, with tracker-neutral words: `f"{n} {SEGMENT_WORDS[system]}: the eye tables assume one (section 4.3)"`, where `eye.piece.SEGMENT_WORDS = {"ohdpi": "ohDPI segments", "xeyes": "wl-xeyes pieces"}`. `tests/schema/test_nwb_build.py:1827`'s `"2 ohDPI segments"` still passes. Task 13 lifts them.
-  - `test_no_eye_stage_names_ohdpi` scans `wl_xpreproc/` for a `"ohdpi"` or `'ohdpi'` literal outside:
-    - `contracts/paths.py`;
-    - `eye/ohdpi.py`;
-    - `timebase/extract.py` (the `EXTRACTORS` and glob tables);
-    - `timebase/bridges.py` (`THROUGH_OHDPI`);
-    - `eye/piece.py` (`SEGMENT_WORDS`);
-    - `synth/`.
-
-    It fails naming each file and line.
+  - The single-piece refusals stay in this task, with tracker-neutral words: `f"{n} {SEGMENT_WORDS[system]}: the eye tables assume one (section 4.3)"`, where `eye.piece.SEGMENT_WORDS = {OPENIRIS_SYSTEM: "ohDPI segments", XEYES_SYSTEM: "wl-xeyes pieces"}`. `tests/schema/test_nwb_build.py:1827`'s `"2 ohDPI segments"` still passes. Task 13 lifts them.
+  - `test_no_eye_stage_names_ohdpi` scans every `.py` file under `wl_xpreproc/` for a `"ohdpi"` or `'ohdpi'` literal:
+    - comments and docstrings are included;
+    - the one exception is `contracts/paths.py`, where `OPENIRIS_SYSTEM` is defined; there are no other exemptions;
+    - it fails naming each file and line;
+    - every later task runs it, so no later code may write the string either.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -738,8 +837,12 @@ def test_an_xeyes_session_is_masked_and_detected(...):    # the 500 a second rec
     assert (detect.EyeValidity & key).fetch("eye").tolist() == ["left", "right"]
     assert set((detect.EyeDetection & key).fetch("status")) == {"computed"}
 def test_a_marked_row_is_not_usable_and_a_late_number_is(...):
-    # the synthetic xeyes session, with one left row's judged_fine_mark set to 3 in a tmp copy before landing
-    # (our writer's session, not a golden), and one row live 5 / judged 0 with its number in refused_fine_*
+    # the "xeyes" recipe with Task 6's xeyes_edits, written by the writer before generate_session
+    # writes DONE (never an edit after DONE: the session would be quarantined checksum_mismatch):
+    #   ("left_judged_fine_mark", k, k+1, 3)                                            -> row k unusable
+    #   ("left_fine_mark", m, m+1, 5), ("left_fine_x", m, m+1, nan), ("left_fine_y", m, m+1, nan),
+    #   ("left_refused_fine_x", m, m+1, x), ("left_refused_fine_y", m, m+1, y)          -> row m late but usable
+    # (x, y the row's own fine values; our writer's session, not a golden)
 def test_main_sequence_runs_on_an_xeyes_session(...): ...
 def test_no_eye_stage_names_ohdpi(): ...
 ```
@@ -769,7 +872,7 @@ Spec §8, the requester's decision of 2026-12-19. Detection, the consensus and t
   - The dots are those where both of the row's `coarse` marks, live and judged, are 0 (spec §8).
   - The model, the dots' windows and the fallback chain are `fine`'s. There is no online map, and the carry-forward takes only a coarse map of the same tracker.
   - Coarse follows whatever `EyeCalibration` does on `main`: one map per eye per session (spec §15.8). If eye maps merges first, coarse follows its per-rerun rule, and bringing it over is part of the second-to-merge's renumbering work.
-  - `CoarseValidity` follows `coarse_loss` by `fine`'s table, with the session's `eye_validity` paramset.
+  - `CoarseValidity` follows `coarse_loss` by `fine`'s table, with the session's `eye_validity` paramset. Task 12 gives it the wl-xeyes paramsets and `at_rate`, and Task 13 makes it and `CoarseCalibration` work per piece.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -779,7 +882,7 @@ def test_coarse_calibrates_to_the_same_degrees_as_fine(...):
     assert np.nanmax(np.abs(gaze_coarse - gaze_fine)) < 0.05
 def test_an_openiris_session_has_no_coarse_rows(...): ...
 def test_coarse_validity_follows_the_judged_coarse_mark(...): ...
-def test_detection_reads_fine_only(...): ...      # EyeDetection unchanged when coarse is moved in a tmp copy
+def test_detection_reads_fine_only(...): ...      # two "xeyes" sessions, the second with xeyes_edits moving left_coarse_x by +50 px over rows [1000, 2000), written before DONE; EyeDetection rows equal
 ```
 
 - [ ] **Step 2: Run them and watch them fail.** **Step 3: Implement as named.** **Step 4: Run them and watch them pass**, with `tests/schema/test_eye_populate.py tests/schema/test_guardrails.py`.
@@ -809,7 +912,12 @@ Spec §8 and §15.3. Each rule is checked one by one. A rule whose meaning is a 
 
 **Files:**
 - Create: `wl_xpreproc/eye/detect/durations.py`
-- Modify: `schema/detect.py` (registration; `EyeValidity`'s and `EyeDetection`'s `key_source` and `make`); `schema/consensus.py:475`; `eye/detect/uneye.py`; `nwb/gather.py:203` (`_paramsets`); `daemon.py` (registers both systems' defaults).
+- Modify:
+  - `schema/detect.py`: registration; the `key_source` and `make` of `EyeValidity`, `EyeDetection` and Task 11's `CoarseValidity`;
+  - `schema/consensus.py:475`;
+  - `eye/detect/uneye.py`;
+  - `nwb/gather.py:203` (`_paramsets`, and its caller `readiness`);
+  - `daemon.py` (registers both systems' defaults).
 - Test: `tests/eye/detect/test_rate_rules.py`, `tests/eye/detect/test_uneye_rate.py`, `tests/schema/test_xeyes_paramsets.py`
 
 **Interfaces:**
@@ -817,10 +925,12 @@ Spec §8 and §15.3. Each rule is checked one by one. A rule whose meaning is a 
   - `durations.DURATION_FIELDS = {"dilate_samples": "dilate_ms", "min_epoch_samples": "min_epoch_ms", "min_duration_samples": "min_duration_ms", "min_isi_samples": "min_isi_ms", "gate_min_duration_samples": "gate_min_duration_ms"}`.
   - `samples_from_ms(ms: float, fs_hz: float) -> int` is `round(ms * fs_hz / 1000)`.
   - `at_rate(params: dict, fs_hz: float) -> dict` drops `"eye_system"` and replaces each `*_ms` key by its `*_samples` key at `fs_hz`. A dict in samples passes through unchanged. `ValidityParams` and every detector's params class do not change.
-  - `paramset_eye_system(params: dict) -> str` is `params.get("eye_system", "ohdpi")`.
-  - `register_default_paramsets(eye_system: str = "ohdpi") -> dict[str, int]`. For `"ohdpi"` it registers exactly today's dicts. For `"xeyes"` it registers the same dicts with `"eye_system": "xeyes"` and the table's ms fields in place of their samples fields.
-  - `EyeValidity` and `EyeDetection` pair a session only with paramsets whose `paramset_eye_system` is the session's eye system. `make` builds params from `at_rate(params, fs_hz)`. `nwb/gather.py::_paramsets(eye_system)` picks the same way.
-  - `event_f1_tolerance_samples(eye_system: str, fs_hz: float) -> int` is 10 for `ohdpi`, and `samples_from_ms(EVENT_F1_TOLERANCE_MS, fs_hz)` for `xeyes`.
+  - `paramset_eye_system(params: dict) -> str` is `params.get("eye_system", OPENIRIS_SYSTEM)`. The constants are Task 1's. No string `"ohdpi"` is written here (Task 10's guardrail).
+  - `register_default_paramsets(eye_system: str = OPENIRIS_SYSTEM) -> dict[str, int]`:
+    - for `OPENIRIS_SYSTEM`, exactly today's dicts;
+    - for `XEYES_SYSTEM`, the same dicts with `"eye_system": XEYES_SYSTEM` and the table's ms fields in place of their samples fields.
+  - `EyeValidity`, `EyeDetection` and `CoarseValidity` (Task 11) pair a session only with paramsets whose `paramset_eye_system` is the session's eye system (Task 9's `eye_system`). Each `make` builds `ValidityParams` or detector params from `at_rate(params, fs_hz)`. `CoarseValidity` is never paired with an OpenIris paramset in samples (spec §15.3). `nwb/gather.py::_paramsets(eye_system)` picks the same way, and `readiness` passes the session's eye system.
+  - `event_f1_tolerance_samples(eye_system: str, fs_hz: float) -> int` is 10 for `OPENIRIS_SYSTEM`, and `samples_from_ms(EVENT_F1_TOLERANCE_MS, fs_hz)` for `XEYES_SYSTEM`.
   - U'n'Eye:
     - OpenIris sessions, and `xeyes` at 500 Hz, run as today;
     - `xeyes` at 1000 Hz, per step 1's ruling, either each usable piece is decimated by 2 (`scipy.signal.decimate(x, 2, ftype="fir", zero_phase=True)`), run at 500 Hz, and each event's `[start, stop)` mapped to `[2·start, 2·stop)` and clipped to the piece; or it is refused;
@@ -839,8 +949,11 @@ Spec §8 and §15.3. Each rule is checked one by one. A rule whose meaning is a 
 def test_openiris_default_paramset_hashes_are_unchanged():
     assert {name: content_hash(params) for name, params in ohdpi_defaults().items()} == MAINS_HASHES
 def test_an_xeyes_session_gets_the_ms_paramsets(...):
-    (params,) = [paramset_of(row) for row in (detect.EyeValidity & xeyes_key).fetch(as_dict=True)]
-    assert params["eye_system"] == "xeyes" and params["dilate_ms"] == 10 and "dilate_samples" not in params
+    rows = (detect.EyeValidity & xeyes_key).fetch(as_dict=True)
+    assert sorted(row["eye"] for row in rows) == ["left", "right"]           # one row per eye
+    for params in (paramset_of(row) for row in rows):
+        assert params["eye_system"] == XEYES_SYSTEM and params["dilate_ms"] == 10 and "dilate_samples" not in params
+def test_coarse_validity_gets_the_ms_paramsets_at_rate(...): ...      # CoarseValidity rows of an xeyes session: only xeyes paramsets, masked through at_rate
 def test_an_openiris_session_gets_only_its_own_paramsets(...): ...
 @pytest.mark.parametrize(("ms", "fs", "n"), [(10, 500, 5), (10, 498.55, 5), (20, 498.55, 10), (12, 498.55, 6), (10, 1000, 10), (20, 1000, 20)])
 def test_a_duration_counts_the_samples_it_did(ms, fs, n): assert samples_from_ms(ms, fs) == n
@@ -850,7 +963,7 @@ def test_uneye_at_750_is_refused_with_its_reason(...): ...
 ```
 
 - [ ] **Step 4: Run them and watch them fail.** **Step 5: Implement as named.**
-- [ ] **Step 6: Run** `tests/eye/detect tests/schema/test_xeyes_paramsets.py tests/schema/test_detect_populate.py tests/schema/test_consensus_populate.py tests/schema/test_guardrails.py` with the NSLR, BMD and OpenIris references set, and watch them pass. **Commit** as `feat(detect): wl-xeyes' durations in ms, in paramsets of its own; U'n'Eye kept to 500 Hz`.
+- [ ] **Step 6: Run** `tests/eye/detect tests/schema/test_xeyes_paramsets.py tests/schema/test_detect_populate.py tests/schema/test_consensus_populate.py tests/schema/test_coarse_calibration.py tests/schema/test_guardrails.py` with the NSLR, BMD and OpenIris references set, and watch them pass. **Commit** as `feat(detect): wl-xeyes' durations in ms, in paramsets of its own; U'n'Eye kept to 500 Hz`.
 
 ---
 
@@ -861,12 +974,13 @@ Spec §9: the single-segment refusals at `nwb/gather.py:719-723`, `schema/detect
 **Files:**
 - Modify:
   - `wl_xpreproc/schema/eye.py` (add `session_pieces`);
-  - `schema/detect.py` (`EyeValidity.make`, `EyeDetection.make`, `_repaired_gaze`, `_inside`, `_gaps_inside`, `_loss_inside` over a list of piece slices);
+  - `schema/detect.py` (`EyeValidity.make`, `EyeDetection.make`, Task 11's `CoarseValidity.make`, `_repaired_gaze`, `_inside`, `_gaps_inside`, `_loss_inside` over a list of piece slices);
+  - `schema/eye.py`'s `_calibrate` (Task 11), which reads the dots' holds through `session_pieces` for both `EyeCalibration` and `CoarseCalibration`;
   - `schema/main_sequence.py:131-180`;
   - `nwb/gather.py::_eye` and `_edges`;
   - `eye/detect/validity.py` (`ValidityMask.concatenate`);
   - `synth/recipe.py` and `synth/ohdpi.py` (`eye_split_at_s: float | None = None`: OpenIris's recording written as two files, the second starting 1 s after the split. OpenIris is not under the goldens rule).
-- Test: `tests/schema/test_multi_piece.py`; the three `waits_on_v1` tests below live in `tests/timebase/test_xeyes_pieces_v1.py`, as they need no database. `tests/schema/test_nwb_build.py::test_a_session_with_two_ohdpi_segments_is_refused` is replaced by `test_a_session_with_two_eye_pieces_is_one_file`.
+- Test: `tests/schema/test_multi_piece.py`; three of the `waits_on_v1` tests below (two xeyes recordings, a restart, an absent) live in `tests/timebase/test_xeyes_pieces_v1.py`, as they need no database. The coarse one needs the database and lives in `tests/schema/test_multi_piece.py`. `tests/schema/test_nwb_build.py::test_a_session_with_two_ohdpi_segments_is_refused` is replaced by `test_a_session_with_two_eye_pieces_is_one_file`.
 
 **Interfaces:**
 - Produces:
@@ -874,6 +988,7 @@ Spec §9: the single-segment refusals at `nwb/gather.py:719-723`, `schema/detect
   - `session_pieces(session_key: dict, session_dir: Path) -> list[PlacedPiece]` gives the session's eye pieces in `start_s` order. The rows are concatenated in that order. If their `fs_hz` differ, it raises `ValueError("eye pieces at different rates: ...")`, and each stage refuses with those words.
   - Every per-sample computation runs per piece, over that piece's rows ∩ its covered span (today's `placed`):
     - glitch repair, velocity, `validity_labels`, `fill_lost` and each detector;
+    - `CoarseValidity`'s mask, by the same per-piece path as `EyeValidity`'s;
     - its runs are offset by `rows.start` and concatenated.
 
     `EyeValidity`'s `span_row_start/stop`, and every `Run`'s `run_start/run_stop`, index the concatenation. The table definitions do not change.
@@ -897,6 +1012,8 @@ def test_pieces_at_two_rates_are_refused_in_words(...): ...
 @waits_on_v1("two_long_pieces")
 def test_two_xeyes_recordings_are_two_pieces_with_a_named_gap_and_nothing_shifted(): ...
     # extract each piece of the v1 golden; each piece's first decoded barcode's start_us equals what.json's, within one period
+@waits_on_v1("two_long_pieces")
+def test_coarse_validity_and_calibration_run_per_piece(...): ...   # in tests/schema/test_multi_piece.py: no CoarseValidity run crosses a piece boundary
 @waits_on_v1("restarts")
 def test_a_restart_is_placed_as_its_own_piece(): ...
 @waits_on_v1("absent")
@@ -930,20 +1047,24 @@ def test_an_absent_hole_shifts_no_later_barcode(): ...
 **Interfaces:**
 - Produces: for a wl-xeyes session (spec §9):
   - `pupil_{eye}` is `pupil_mm`;
-  - `eye_marks_{eye}` is a `TimeSeries`, uint8, shape `(n, 4)`, on the gaze's timestamps. Its columns are live fine, judged fine, live coarse and judged coarse, and its description gives the mark table 0-7;
+  - each eye's marks are **columns beside that eye's validity table** (spec §9).
+    - Beside `eye_validity_{eye}`, in the same `behavior` module, is a table `eye_marks_{eye}`, one row per gaze sample.
+    - Its columns are `timestamp` (the gaze's session seconds) and four uint8 columns: `live_fine`, `judged_fine`, `live_coarse`, `judged_coarse`.
+    - Each column's description gives the mark table 0-7.
+    - `eye_validity_{eye}` itself is unchanged;
   - `coarse_raw_{eye}` is pixels, `gaze_coarse_{eye}` is degrees, and each has a validity table `validity_coarse_{eye}`;
   - the calibration table `calibration_coarse` has `CALIBRATION_FIELDS`;
   - `eye_pieces` is a `TimeIntervals` with `start_time`, `stop_time`, `kind` (`"piece"` or `"gap"`) and `segment_id` (`""` for a gap);
   - in the notes:
     - per piece, "eye piece 1/0: wl-xeyes' promised times (300 rows) agree with the barcode within X ms", or "...differ by up to X ms, beyond the bound Y ms: a warning, not used for timing";
     - for each `EyeRecordingNote`, its text;
-    - with `session_over`, "wl-xcon declared the session over". Who said it is never published.
+    - with `session_over`, "the session's record says it is over". No author is named, and who said it is never read or published.
 - An OpenIris file changes only in its layout number.
 
 - [ ] **Step 1: Write the failing tests**
 
 ```python
-def test_an_xeyes_file_has_its_marks_coarse_and_pieces(...): ...
+def test_an_xeyes_file_has_its_marks_coarse_and_pieces(...): ...   # eye_marks_{eye} beside eye_validity_{eye}, its four named columns, one row per gaze sample
 def test_the_cross_check_is_in_the_notes(...): ...
 def test_an_openiris_file_is_byte_stable_but_for_layout(...): ...   # the layout tests in place, re-frozen
 def test_no_person_is_named_in_the_file(...): ...                    # every string in the file
@@ -965,7 +1086,7 @@ def test_no_person_is_named_in_the_file(...): ...                    # every str
 
 **Interfaces:**
 - Produces:
-  - `entry["eye_system"]` is `"ohdpi"` or `"xeyes"` for a session with a tracker, and absent otherwise.
+  - `entry["eye_system"]` is `"ohdpi"` or `"xeyes"` for a session with a tracker, and absent otherwise. It is Task 9's `eye_system`, decided by which eye folder has data, never by `AcquisitionSystem` rows. The code writes `OPENIRIS_SYSTEM`/`XEYES_SYSTEM`, never the string.
   - Flags:
     - one `eye_recording_warning` per `EyeRecordingNote`, with `segment_id` when the note names a piece;
     - one `eye_cross_check_outside` per `XeyesCrossCheck` row with `within = 0`.
@@ -1001,7 +1122,7 @@ def test_a_session_without_an_eye_tracker_has_no_eye_system_key(...): ...
   - the listing names `xeyes`.
 
   It runs as a test of the whole chain: a failure is a finding about the code, and the fixture is not changed.
-- [ ] **Step 2: Run the whole suite once, on 3.11 and on 3.13, with every reference set** (Global Constraints). Expect every test to pass but the `waits_on_v1` ones, which skip with their reasons. Count those skips and list them in the handoff.
+- [ ] **Step 2: Run the whole suite once, on 3.11 and on 3.13, with every reference set** (Global Constraints). This run is the final review's gate; the merge-gating run comes after Task 17. Expect every test to pass but the `waits_on_v1` ones, which skip with their reasons. Count those skips and list them in the handoff.
 - [ ] **Step 3: Write the handoff.** It covers:
   - what was built;
   - Task 1's live-schema proof;
@@ -1020,7 +1141,8 @@ The merge waits for this task (spec §6). Do it once wl-xeyes says its goldens a
 - Create: `tests/fixtures/xeyes/v1/...`, copied byte for byte at wl-xeyes' commit, with a row in `PROVENANCE.md`.
 - Delete: `tests/fixtures/xeyes/v0/`.
 - Modify:
-  - `tests/xeyes_goldens.py` (`GOLDEN` points at `v1`; `V1_CASES` names each case's folder);
+  - `tests/xeyes_goldens.py`: `V0` is replaced by `V1 = XEYES_FIXTURES / "v1"`; `GOLDEN` and `WHAT` are read from `V1`; `V1_CASES` names each case's folder;
+  - `tests/test_xeyes_fixtures.py`: `test_the_goldens_are_the_sizes_wl_xeyes_wrote`, which pins v0's sizes, is removed;
   - `wl_xpreproc/eye/xeyes.py` (`READ_VERSIONS = frozenset({1})`);
   - `wl_xpreproc/synth/xeyes_live.json` (re-copied from the version-1 500 golden);
   - `wl.yaml` (`consumes: xeyes-files`'s `why` names the new commit; run `wl-check`).
@@ -1029,5 +1151,5 @@ The merge waits for this task (spec §6). Do it once wl-xeyes says its goldens a
 - [ ] **Step 2: Fill in `V1_CASES`.** Each name is wl-xeyes' folder for that feature. Every `waits_on_v1` test now runs.
 - [ ] **Step 3: Accept version 1 only.** Add `test_version_0_is_now_unreadable`.
 - [ ] **Step 4: Run `tests/eye tests/timebase tests/ingest tests/schema/test_multi_piece.py tests/test_xeyes_fixtures.py tests/schema/test_guardrails.py` and watch them pass.** A failure is a finding about our reader or about wl-xeyes' files: diagnose it. The fixture stays as it was copied.
-- [ ] **Step 5: Re-freeze `docs/fixtures/nwb/vN/xeyes/`** if the template's change moved it, then run the whole suite once more on both interpreters.
+- [ ] **Step 5: Re-freeze `docs/fixtures/nwb/vN/xeyes/`** if the template's change moved it. Then run the whole suite on 3.11 and 3.13 with every reference set. This task changes the fixtures and the accepted version, so this run, not Task 16's, gates the merge (Global Constraints).
 - [ ] **Step 6: Commit** as `feat(eye): wl-xeyes' files at version 1, and only those`.
