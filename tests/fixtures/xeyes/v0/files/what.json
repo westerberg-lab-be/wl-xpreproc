@@ -1,0 +1,86 @@
+{
+ "seconds": 2,
+ "first_pulse": 5000,
+ "video_images": {
+  "1000": 2,
+  "500": 1,
+  "killed": 1
+ },
+ "patches_ms": 500,
+ "eyes": {
+  "left": {
+   "shut_ms": [
+    150,
+    170
+   ],
+   "p4_lost_ms": [
+    330,
+    342
+   ],
+   "dropped_ms": 400,
+   "late_ms": 440
+  },
+  "right": {
+   "shut_ms": [
+    190,
+    210
+   ],
+   "p4_lost_ms": [
+    350,
+    360
+   ],
+   "dropped_ms": 420,
+   "late_ms": 460
+  }
+ },
+ "barcodes": [
+  {
+   "starts_ms": 500,
+   "value": 305419896
+  },
+  {
+   "starts_ms": 1500,
+   "value": 305419897
+  }
+ ],
+ "rig": {
+  "ahead_ms": 37000,
+  "asked_every_ms": 20,
+  "answers_from_ms": 100,
+  "set_at_ms": 1790,
+  "set_by_ms": 50
+ },
+ "lab_clock": {
+  "1000": {
+   "synchronized_until_ms": 900
+  },
+  "500": {
+   "synchronized_until_ms": 0
+  },
+  "killed": {
+   "synchronized_until_ms": 5000
+  }
+ },
+ "killed": {
+  "rate_hz": 500,
+  "killed_ms": 900,
+  "recordings": [
+   {
+    "first_pulse": 5000,
+    "starts_ms": 0,
+    "seconds": 1.0
+   },
+   {
+    "first_pulse": 0,
+    "starts_ms": 2500,
+    "seconds": 0.8
+   }
+  ]
+ },
+ "hardware": {
+  "cameras": "the simulation's model of a camera: what it says of itself, and its sensor's warmth from 30 C toward 40 C after power-on",
+  "eye_box": "the simulation's: its pulse count is the images', and both exposures start together",
+  "pc": "says nothing of its warmth, so the files have no pc_temperature line",
+  "optics": "made up, in the settings' file"
+ }
+}

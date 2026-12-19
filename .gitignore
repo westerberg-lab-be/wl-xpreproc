@@ -10,6 +10,7 @@ scratch/
 # they are the published set, so they are committed.
 !docs/fixtures/nwb/**/*.nwb
 *.bin
+!tests/fixtures/xeyes/**/*.bin
 *.meta
 .venv/
 *.egg-info/

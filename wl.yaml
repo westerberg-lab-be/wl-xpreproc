@@ -998,3 +998,12 @@ consumes:
       PAYLOAD_WORD_COUNTS rather than importing it. New task events are
       requested there and never added here. When wl-xtasks ships a package this
       becomes a `requires` edge with a commit pin, the way wl-sync already is.
+  - name: xeyes-files
+    why: >-
+      The xeyes-files format wl-xeyes writes (live.json, live.bin,
+      events.jsonl, exchanges.bin, settings.jsonl, per recording) is what the
+      eye-tracker reader reads. tests/fixtures/xeyes/ holds wl-xeyes' own
+      version-0 goldens, copied unedited at
+      176af7ced526856ef5a28cbd8c8d86a5fcfc27ce (see its PROVENANCE.md). The
+      reader accepts version 0 until the version-1 goldens land, then version
+      1 only.

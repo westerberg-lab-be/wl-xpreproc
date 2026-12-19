@@ -1,0 +1,12 @@
+{"lab_ns":1797000000000000000,"run":0,"pulse":0,"event":"opened","video":"full","hours_left":{"full":900283.2880793808,"condensed":3473624.5871458645}}
+{"lab_ns":1797000000000000000,"run":0,"pulse":0,"event":"lab_clock","state":"synchronized","offset_ns":-1500,"error_ns":40000,"most_ns":900000}
+{"lab_ns":1797000000000000000,"run":0,"pulse":0,"event":"camera_temperature","eye":"left","sensor_c":30.0,"board_c":null,"powered_s":0.0}
+{"lab_ns":1797000000000000000,"run":0,"pulse":0,"event":"camera_temperature","eye":"right","sensor_c":30.0,"board_c":null,"powered_s":0.0}
+{"lab_ns":1797000000000000000,"run":0,"pulse":0,"event":"eye_box","pulses":0,"left_exposures":0,"right_exposures":0,"mismatches":0}
+{"lab_ns":1797000000001000000,"run":1,"pulse":5000,"event":"run","why":"the recording began"}
+{"lab_ns":1797000000001000000,"run":1,"pulse":5001,"event":"video_stopped","why":"shortened, to keep the example small","left_from":5002,"right_from":5002}
+{"lab_ns":1797000000101000000,"run":1015568748,"pulse":5100,"event":"run","why":"the rig's clock turned out to be another"}
+{"lab_ns":1797000000500000000,"run":1015568748,"pulse":5500,"event":"patches_stopped","why":"shortened, to keep the example small","from_row":500}
+{"lab_ns":1797000001002000000,"run":1015568748,"pulse":6002,"event":"lab_clock","state":"not synchronized","offset_ns":0,"error_ns":16000000000,"most_ns":16000000000}
+{"lab_ns":1797000001003000000,"run":1015568748,"pulse":6002,"event":"eye_box","pulses":697,"left_exposures":697,"right_exposures":697,"mismatches":0}
+{"lab_ns":1797000001999000000,"run":1015568748,"pulse":6999,"event":"closed"}

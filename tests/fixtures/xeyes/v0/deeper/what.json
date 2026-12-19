@@ -1,0 +1,34 @@
+{
+ "rate_hz": 1000,
+ "pulses": 1500,
+ "size": [
+  16,
+  12
+ ],
+ "pixel_format": "mono10p",
+ "bits": 10,
+ "limits": {
+  "start_s": 0.2,
+  "end_s": 0.2,
+  "around_s": 0.02,
+  "for_now_s": 0.3
+ },
+ "condensed": {
+  "every_ms": 100,
+  "audit_s": 0.1,
+  "audit_every_s": 0.5
+ },
+ "lab_s": 1800000000.3305,
+ "left_blink": [
+  700,
+  710
+ ],
+ "patches_until": 50,
+ "hardware": {
+  "cameras": "the simulation's model of a camera: what it says of itself, and its sensor's warmth from 30 C toward 40 C after power-on",
+  "eye_box": "the simulation's: its pulse count is the images', and both exposures start together",
+  "pc": "says nothing of its warmth, so the files have no pc_temperature line",
+  "optics": "made up, in the settings' file"
+ },
+ "storage": "storage/ is the lab's storage root; the recording PC's leftovers are not kept"
+}
