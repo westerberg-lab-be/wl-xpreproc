@@ -11,7 +11,7 @@ says why when none is found.
   `SyncBoxSession.origin_us`, session time's t = 0 tick. A clock's ticks in
   those units are its *clock seconds*, and session time's clock has offset 0.
 * **The order (§5.2, R2).** A clock is placed by the first of: a device, in
-  the fixed order `nidq`, `intan`, `ohdpi`, `bcam`; then the task PC. A device
+  the fixed order `nidq`, `intan`, `ohdpi`, `xeyes`, `bcam`; then the task PC. A device
   is a system: its recordings pool one rate, each with its own intercept, as
   `SystemTimebase` fits them (`fit_rate_across`, then `fit_offset` per
   recording). A clock a device placed is a reference for the next clock. A
@@ -50,7 +50,7 @@ from wl_sync.barcode import Barcode
 
 from wl_xpreproc.contracts.events import DecodedEvent, decode_stream
 from wl_xpreproc.contracts.manifest import SessionManifest
-from wl_xpreproc.contracts.paths import MANIFEST_FILENAME, XCON_DIRNAME
+from wl_xpreproc.contracts.paths import MANIFEST_FILENAME, OPENIRIS_SYSTEM, XCON_DIRNAME, XEYES_SYSTEM
 from wl_xpreproc.events.agreement import MIN_CODE_WORD_SLOT_S
 from wl_xpreproc.events.assemble import assemble
 from wl_xpreproc.events.rigrecords import CHANGES_NAME, CONTROLS_NAME, RigRecords, read_rig_records
@@ -84,15 +84,16 @@ BRIDGE_NONE = "none"
 # Through what it was placed.
 THROUGH_NIDQ = "nidq"
 THROUGH_INTAN = "intan"
-THROUGH_OHDPI = "ohdpi"
+THROUGH_OHDPI = OPENIRIS_SYSTEM
+THROUGH_XEYES = XEYES_SYSTEM
 THROUGH_BCAM = "bcam"
 THROUGH_TASK_PC = "task_pc"
 
 # What placed a later clock, by `bridge_through`, as the daily report and the
 # NWB file's notes both word it.
 BRIDGE_SOURCES = {THROUGH_NIDQ: "the NI's barcodes", THROUGH_INTAN: "Intan's barcodes",
-                  THROUGH_OHDPI: "the eye tracker's barcodes", THROUGH_BCAM: "the behaviour camera's barcodes",
-                  THROUGH_TASK_PC: "the task PC's coded moments"}
+                  THROUGH_OHDPI: "the eye tracker's barcodes", THROUGH_XEYES: "the eye tracker's barcodes",
+                  THROUGH_BCAM: "the behaviour camera's barcodes", THROUGH_TASK_PC: "the task PC's coded moments"}
 
 # An offset needs two pairs: one pair is a position that nothing checks.
 MIN_BRIDGE_PAIRS = 2
@@ -530,7 +531,8 @@ def fill_downtime(
 
 # The systems a device bridge reads, in R2's order, each with the name it
 # places through.
-_DEVICE_SYSTEMS = (("rhs", THROUGH_INTAN), ("ohdpi", THROUGH_OHDPI), ("bcam", THROUGH_BCAM))
+_DEVICE_SYSTEMS = (("rhs", THROUGH_INTAN), (OPENIRIS_SYSTEM, THROUGH_OHDPI), (XEYES_SYSTEM, THROUGH_XEYES),
+                   ("bcam", THROUGH_BCAM))
 # The rig's record files the task PC reads (`read_rig_runs`, `read_rig_records`).
 _RIG_FILES = (RECORD_NAME, CONFIG_NAME, CHANGES_NAME, CONTROLS_NAME)
 
@@ -614,7 +616,7 @@ def _devices(session_dir: Path) -> tuple[_Ni | None, tuple[Device, ...]]:
 
 
 def device_recordings(session_dir: Path) -> tuple[Device, ...]:
-    """The session's devices, in R2's order `nidq`, `intan`, `ohdpi`, `bcam`:
+    """The session's devices, in R2's order `nidq`, `intan`, `ohdpi`, `xeyes`, `bcam`:
     each system's readable recordings, a system with none omitted. The NI's
     first file counts as readable only where its code words read too, as a
     fill needs them (`_ni_recordings`)."""
@@ -626,15 +628,19 @@ def placement_inputs(session_dir: Path) -> str:
     `clock.choice_inputs` makes its own: by path within the session, size and
     `mtime_ns`, stat only. Every sync box log; every NI file and its
     `.meta`; every Intan recording's `digitalin.dat` and `info.rhs`; every
-    eye-tracker file and camera sidecar; the manifest; and the rig's
-    `runs.jsonl`, `config.json`, `parameter_changes.jsonl` and
-    `controls.jsonl`."""
+    OpenIris file; every wl-xeyes recording's `live.bin` and `live.json`,
+    never its pieces' paths, which name no file; every camera sidecar; the
+    manifest; and the rig's `runs.jsonl`, `config.json`,
+    `parameter_changes.jsonl` and `controls.jsonl`."""
+    from wl_xpreproc.eye.xeyes import _numbered
+
     paths = [
         *find_recordings("syncbox", session_dir / "syncbox"),
         *(path for nidq in timebase_clock.nidq_files(session_dir) for path in (nidq, nidq.with_suffix(".meta"))),
         *(path for recording in find_recordings("rhs", session_dir / "rhs")
           for path in (recording / RHS_DIGITAL_IN_FILENAME, recording / INFO_FILENAME)),
-        *find_recordings("ohdpi", session_dir / "ohdpi"),
+        *find_recordings(OPENIRIS_SYSTEM, session_dir / OPENIRIS_SYSTEM),
+        *(folder / name for folder in _numbered(session_dir / XEYES_SYSTEM) for name in ("live.bin", "live.json")),
         *find_recordings("bcam", session_dir / "bcam"),
         session_dir / MANIFEST_FILENAME,
         *(session_dir / XCON_DIRNAME / name for name in _RIG_FILES),

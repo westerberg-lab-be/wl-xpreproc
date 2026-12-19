@@ -29,10 +29,11 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from wl_sync.barcode import INTERVAL_US
 
+from wl_xpreproc.contracts.paths import XEYES_SYSTEM
 from wl_xpreproc.timebase._syncbox_log import SyncBoxLog, read_syncbox_log
 
 if TYPE_CHECKING:
@@ -132,6 +133,14 @@ NO_ANALOG_MATCH = "no_analog_match"
 # 6.4). Its cameras and eye tracker come by their host stamps, part 4c.
 NOT_ON_LAB_TIME = "not_on_lab_time"
 
+# Not a verdict `classify_segment` can reach either: a wl-xeyes piece that
+# contradicts itself, or a recording that cannot be read, so the reader refused
+# it (`eye/xeyes.py`'s `PieceRefused` and `XeyesUnreadable`). It is never
+# scanned, so nothing places it under any clock; its words are its
+# `core.EyeRecordingNote` `piece_refused` (design spec
+# `2026-12-19-xeyes-reader-design.md` section 7.1, the plan's ruling C18).
+XEYES_REFUSED = "xeyes_refused"
+
 #: Every reason `RejectedSegment.reason` can hold, and where each is
 #: decided. `TOO_SHORT` and `NO_BARCODE` come from `classify_segment`.
 #: `UNFITTED_SYSTEM` is decided per SYSTEM, above the file, when no rate fit
@@ -150,9 +159,11 @@ NOT_ON_LAB_TIME = "not_on_lab_time"
 #: `NO_ANALOG_MATCH` is decided per SYSTEM, in `SystemTimebase.make`, under
 #: the NI's clock, for the eye tracker whose copy was refused and whose
 #: barcodes do not place it; `Segment.make` writes it for its file.
+#: `XEYES_REFUSED` is decided per PIECE, by `scan_system_and_refusals`, under
+#: every clock; `Segment.make` writes it.
 REJECTION_REASONS: frozenset[str] = frozenset(
     {TOO_SHORT, NO_BARCODE, UNFITTED_SYSTEM, GAP_CORRUPTED, NO_SHARED_BARCODE, NI_RESTARTED,
-     NO_STROBE_ANCHOR, OUTSIDE_COVERED_SPAN, NO_ANALOG_MATCH, NOT_ON_LAB_TIME}
+     NO_STROBE_ANCHOR, OUTSIDE_COVERED_SPAN, NO_ANALOG_MATCH, NOT_ON_LAB_TIME, XEYES_REFUSED}
 )
 
 
@@ -821,19 +832,48 @@ class RecordingScan:
         return classify_segment(self.duration_s, len(self.barcodes))
 
 
-def scan_system(system: str, system_dir: Path) -> list[RecordingScan]:
-    """Extract and decode every recording of one system.
+#: A wl-xeyes piece the reader refused: its virtual path, `<xeyes>/<n>/<r>`
+#: (`timebase/extract.py::find_recordings`), and the reader's words.
+RefusedPiece = NamedTuple("RefusedPiece", [("path", Path), ("words", str)])
+
+
+def scan_system_and_refusals(system: str, system_dir: Path) -> tuple[list[RecordingScan], list[RefusedPiece]]:
+    """Extract and decode every recording of one system, and list apart each
+    wl-xeyes piece the reader refused.
 
     Done once and reused by both the rate fit and the per-segment offsets: the
     rate pools every barcode in the session, and the offsets need the same
     barcodes grouped by recording, so extracting twice would double the I/O on
     the largest files in the pipeline to produce identical bytes.
+
+    **A refused piece gets no `RecordingScan`** (the plan's ruling C18). For
+    `xeyes` only, a piece whose extractor raises `PieceRefused` (it
+    contradicts itself) or `XeyesUnreadable` (its recording cannot be read,
+    listed as `<n>/0`) goes to the second list in the reader's words. Every
+    other system's errors are raised, as they always were.
     """
     from wl_xpreproc.timebase.extract import find_recordings
 
     if system == "syncbox":
-        return syncbox_scans(system_dir.parent) if find_recordings(system, system_dir) else []
-    return [scan_recording(system, path) for path in find_recordings(system, system_dir)]
+        return (syncbox_scans(system_dir.parent) if find_recordings(system, system_dir) else []), []
+    if system != XEYES_SYSTEM:
+        return [scan_recording(system, path) for path in find_recordings(system, system_dir)], []
+
+    from wl_xpreproc.eye.xeyes import PieceRefused, XeyesUnreadable
+
+    scans, refused = [], []
+    for path in find_recordings(system, system_dir):
+        try:
+            scans.append(scan_recording(system, path))
+        except (PieceRefused, XeyesUnreadable) as error:
+            refused.append(RefusedPiece(path, str(error)))
+    return scans, refused
+
+
+def scan_system(system: str, system_dir: Path) -> list[RecordingScan]:
+    """Every recording of one system, extracted and decoded:
+    `scan_system_and_refusals`' scans, without the pieces it refused."""
+    return scan_system_and_refusals(system, system_dir)[0]
 
 
 def scan_recording(system: str, path: Path) -> RecordingScan:
