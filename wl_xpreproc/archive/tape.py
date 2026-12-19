@@ -33,9 +33,11 @@ def staging_manifest(entries: list[TapeEntry]) -> str:
     # (LTO-9's 18 TB is 18e12). This is the only decimal byte figure in the
     # codebase; all other byte quantities are binary GiB (doctor.py, report.py,
     # watcher.py).
+    # Archives, not sessions: a kiosk folder's leftovers archive is staged
+    # beside the sessions' and is no session (the kiosk intake review's M7).
     lines = [
-        "Sessions staged for tape",
-        f"{len(entries)} session(s), {total / 1e9:.1f} GB total",
+        "Archives staged for tape",
+        f"{len(entries)} archive(s), {total / 1e9:.1f} GB total",
         "",
         "Verify each write against its manifest digest before shelving the "
         "cartridge -- the digest is over sorted (relative path, blake3) pairs "

@@ -1003,8 +1003,11 @@ def _kiosk_leftovers_stage(nas_root: Path, host: str, share: str, *, prefix: str
 def _auto_reclaim_stage(nas_root: Path | None, *, enabled: bool, prefix: str) -> tuple[int | None, list[str]]:
     """Automatic reclamation (design spec `2026-12-06-auto-reclaim-design.md`):
     off unless asked, and only with the NAS whose proof it frees from. Returns
-    how many were freed (None when off) and its error lines; a failure is an
-    error line, never an exception out of the pass, as every stage here."""
+    how many sessions were freed (None when off) and its error lines; a
+    failure is an error line, never an exception out of the pass, as every
+    stage here. A kiosk folder it frees is no session, so it is not counted:
+    the daily report gives each a line of its own (the kiosk intake's
+    deferred minor A4)."""
     if enabled and nas_root is not None:
         from wl_xpreproc.archive.auto_reclaim import auto_reclaim as free_eligible
 
@@ -1012,7 +1015,7 @@ def _auto_reclaim_stage(nas_root: Path | None, *, enabled: bool, prefix: str) ->
             freed_now, reclaim_errors = free_eligible(nas_root, prefix=prefix)
         except Exception as error:  # noqa: BLE001 -- a failing stage must not stop the others
             return 0, [f"auto-reclaim: {type(error).__name__}: {error}"]
-        return len(freed_now), reclaim_errors
+        return sum(1 for row in freed_now if "kiosk_dir" not in row), reclaim_errors
     return None, []
 
 

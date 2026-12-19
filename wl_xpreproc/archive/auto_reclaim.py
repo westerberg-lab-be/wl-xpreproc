@@ -95,15 +95,23 @@ def waiting(now: datetime.datetime, *, prefix: str = DEFAULT_PREFIX,
 
 
 def report_lines(freed: list[dict], waiting_rows: list[tuple[dict, datetime.datetime]],
-                 due_rows: list[tuple[dict, str | None]] | None = None) -> list[str]:
+                 due_rows: list[tuple[dict, str | None]] | None = None,
+                 kiosk_freed: list[dict] | None = None) -> list[str]:
     """The daily report's sections: the daemon's freeings of the last day
-    (`ScratchReclamation` rows, `freed_by` `daemon`), the sessions waiting on
-    their grace, and, where `due_rows` is given, those past it that a pass
-    left (the final review's M4), each with its latest refusal."""
+    (`ScratchReclamation` rows, `freed_by` `daemon`), where `kiosk_freed` is
+    given the kiosk folders it freed (`KioskReclamation` rows, a line each
+    under a heading of their own: a kiosk folder is no session, the kiosk
+    intake's deferred minor A4), the sessions waiting on their grace, and,
+    where `due_rows` is given, those past it that a pass left (the final
+    review's M4), each with its latest refusal."""
     lines = [f"## Freed automatically (24 h) — {len(freed)}", ""]
     lines += [f"- `{row['subject']}` @ {row['session_datetime']:%Y-%m-%d %H:%M} — "
               f"{row['bytes_freed'] / 1024**3:.1f} GiB, at {row['reclaimed_at']:%Y-%m-%d %H:%M}"
               for row in freed] or ["- none"]
+    if kiosk_freed is not None:
+        lines += ["", f"## Kiosk folders freed automatically (24 h) — {len(kiosk_freed)}", ""]
+        lines += [f"- `{row['kiosk_dir']}` — {row['bytes_freed'] / 1024**3:.1f} GiB, at "
+                  f"{row['freed_at']:%Y-%m-%d %H:%M}" for row in kiosk_freed] or ["- none"]
     lines += ["", f"## Waiting on the grace before automatic freeing — {len(waiting_rows)}", ""]
     lines += [f"- `{key['subject']}` @ {key['session_datetime']:%Y-%m-%d %H:%M} — free from {free_on:%Y-%m-%d}"
               for key, free_on in waiting_rows] or ["- none"]

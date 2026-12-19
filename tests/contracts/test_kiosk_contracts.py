@@ -95,6 +95,19 @@ def test_a_kiosk_day_with_a_bad_date_is_refused(tmp_path):
         read_kiosk_day(tmp_path)
 
 
+@pytest.mark.parametrize("name", ["session_id", "animal_folder", "kiosk_dir"])
+@pytest.mark.parametrize("value", [None, 7])
+def test_a_kiosk_day_whose_name_is_not_text_is_refused(tmp_path, name, value):
+    """A null or a number where a name belongs is refused, as a null
+    `lab_day` is, never read as the text "None" or "7" (the deferred minor
+    C9)."""
+    body = {**dict(session_id="2027-01-04_01", animal_folder="monkA", lab_day="2027-01-05", kiosk_dir="/k"),
+            name: value}
+    (tmp_path / KIOSK_DAY_FILENAME).write_text(json.dumps(body))
+    with pytest.raises(ValueError, match=name):
+        read_kiosk_day(tmp_path)
+
+
 def test_a_kiosk_day_that_is_not_json_is_refused(tmp_path):
     (tmp_path / KIOSK_DAY_FILENAME).write_text("{nope")
     with pytest.raises(ValueError):

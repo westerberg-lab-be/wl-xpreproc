@@ -349,6 +349,35 @@ def _verified_archives(
     return verified
 
 
+def _verified_leftover_archives(prefix: str = DEFAULT_PREFIX, nas_root: Path | None = None) -> list[dict] | None:
+    """Every kiosk folder's leftovers archive (`archive/kiosk.py::
+    archive_leftovers`) verified as `_verified_archives` takes a session's:
+    at least one `KioskLeftoverVerification` row, every one matched, and its
+    completion sentinel confirmed on the share; None, failing closed, without
+    `nas_root`. For `wlxpp tape-manifest` alone: a leftovers archive is on a
+    cartridge as a session's archive is (the kiosk intake's deferred minor
+    A6), but it is no rig's copy, so it is not in the report's rig section."""
+    if nas_root is None:
+        return None
+
+    from wl_xpreproc.archive.stage import SENTINEL_NAME
+    from wl_xpreproc.schema import archive as archive_schema
+
+    archive_schema.activate(prefix=prefix)
+    verified = []
+    for row in archive_schema.KioskLeftoverArtifact.to_dicts(order_by="kiosk_dir"):
+        verifications = archive_schema.KioskLeftoverVerification & {"kiosk_dir": row["kiosk_dir"]}
+        if len(verifications) == 0 or len(verifications & "matched = 1") != len(verifications):
+            continue
+        try:
+            confirmed = (nas_root / row["archive_path"] / SENTINEL_NAME).is_file()
+        except OSError:
+            confirmed = False
+        if confirmed:
+            verified.append(row)
+    return verified
+
+
 def _interrupted_staging_dirs(root: Path) -> list[Path]:
     """`.<session>.reclaiming` and `.<session>.rehydrating` directories left by
     an interrupted `wlxpp reclaim` or `wlxpp rehydrate` (`archive/scratch.py::
@@ -1793,8 +1822,10 @@ def _auto_reclaim_lines(at: datetime.datetime, *, prefix: str = DEFAULT_PREFIX) 
     since = landing.to_naive_utc(at - datetime.timedelta(hours=24))
     freed = (archive.ScratchReclamation & {"freed_by": "daemon"}
              & f"reclaimed_at > '{since:%Y-%m-%d %H:%M:%S}'").to_dicts(order_by="reclaimed_at")
+    kiosk_freed = (archive.KioskReclamation & {"freed_by": "daemon"}
+                   & f"freed_at > '{since:%Y-%m-%d %H:%M:%S}'").to_dicts(order_by="freed_at")
     now = landing.to_naive_utc(at)
-    return report_lines(freed, waiting(now, prefix=prefix), due(now, prefix=prefix))
+    return report_lines(freed, waiting(now, prefix=prefix), due(now, prefix=prefix), kiosk_freed)
 
 
 def _kiosk_folder_lines(root: Path, *, prefix: str = DEFAULT_PREFIX) -> list[str]:

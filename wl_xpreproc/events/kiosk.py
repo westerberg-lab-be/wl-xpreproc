@@ -426,6 +426,25 @@ def word_log(session_dir: Path) -> list[tuple[int, int, int]]:
     return rows
 
 
+def word_log_problem(session_dir: Path) -> str | None:
+    """What a kiosk day's record lacks when its `kiosk/words.jsonl` is
+    missing, or holds no word: under the sync box (or the NI) no end word of
+    the stream then has a place, so none is joined to the session log's row
+    naming its animal, and every end is counted as no one's (`join_places`).
+    None when the log holds a word. Said as a problem of the day's record,
+    beside the other things its record could not be read for (the kiosk
+    intake's deferred minor C11, the review's M4)."""
+    path = Path(session_dir) / KIOSK_DIRNAME / WORD_LOG
+    if not path.is_file():
+        how = "missing"
+    elif not word_log(session_dir):
+        how = "empty"
+    else:
+        return None
+    return (f"{KIOSK_DIRNAME}/{WORD_LOG} is {how}, so no end word of the sync box's stream is joined to the session "
+            "log's row naming its animal: every end is counted as no one's")
+
+
 @dataclass(frozen=True)
 class Joined:
     """The stream joined to the word log (`join_places`): `events[i]`, the

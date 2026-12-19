@@ -59,15 +59,20 @@ def read_kiosk_day(session_dir: Path) -> KioskDay | None:
     ]
     if missing:
         raise ValueError(f"{path} lacks {missing}")
+    # Each name is text, or the day is refused, as a `lab_day` that is not a
+    # date is: never coerced, so a null is not read as the text "None".
+    for key in ("session_id", "animal_folder", "kiosk_dir"):
+        if not isinstance(body[key], str):
+            raise ValueError(f"{path} has a {key} that is not text: {body[key]!r}")
     try:
         lab_day = datetime.date.fromisoformat(body["lab_day"])
     except (TypeError, ValueError) as error:
         raise ValueError(f"{path} has a bad lab_day: {body['lab_day']!r}") from error
     return KioskDay(
-        session_id=str(body["session_id"]),
-        animal_folder=str(body["animal_folder"]),
+        session_id=body["session_id"],
+        animal_folder=body["animal_folder"],
         lab_day=lab_day,
-        kiosk_dir=str(body["kiosk_dir"]),
+        kiosk_dir=body["kiosk_dir"],
     )
 
 

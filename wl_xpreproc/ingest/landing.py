@@ -114,6 +114,16 @@ QUARANTINE_SESSION_DIR_MAX_LEN = 255
 # write-time clamp.
 INGESTION_SESSION_DIR_MAX_LEN = 255
 
+# `ingest.KioskCopy.animal_folder`'s own column (`ingest.py`): the kiosk
+# animal's folder name as wl-xcon's manifest gives it. A REJECT threshold as
+# INGESTION_SESSION_DIR_MAX_LEN is, checked by `ingest/kiosk.py::check_animal`
+# before any day copy is made: `record_kiosk_copy` writes the row only after
+# the copy has landed, so a name the column cannot hold would otherwise land
+# a session with no kiosk record, as an unexpected failure (the review's M6).
+# A rig session has no such column: its folder is its 13-character session id,
+# and its path is held to INGESTION_SESSION_DIR_MAX_LEN.
+KIOSK_COPY_ANIMAL_FOLDER_MAX_LEN = 64
+
 
 def to_naive_utc(value: datetime.datetime) -> datetime.datetime:
     """The one place an aware datetime becomes the naive UTC value DataJoint's

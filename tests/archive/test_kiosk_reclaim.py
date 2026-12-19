@@ -615,3 +615,195 @@ def test_the_cli_refuses_a_kept_kiosk_folder_naming_why(kiosk, prefix, capsys):
     out = capsys.readouterr().out
     assert "refusing:" in out and "monkB" in out
     assert _files(kiosk_dir) == before
+
+
+# -- the kiosk intake's deferred minors ------------------------------------------
+
+
+def test_the_scan_names_a_freed_day_by_its_archive_not_its_vanished_folder(kiosk, prefix, capsys):
+    """A day copy freed while its kiosk folder remains: `wlxpp ingest` finds
+    it landed (ALREADY), and its line names the archive that holds it, not
+    the folder that is no longer on scratch (the deferred minor A1)."""
+    from wl_xpreproc.archive.scratch import free_session
+
+    root, kiosk_dir, nas_root = kiosk()
+    _all_ready(root, nas_root, prefix)
+    freed = _copy(root, "monkB", DAY2)
+    free_session(freed, _key("monkB", DAY2), nas_root, prefix=prefix)
+    capsys.readouterr()
+
+    assert main(["ingest", "--root", str(root), "--prefix", prefix]) == 0
+
+    lines = capsys.readouterr().out.splitlines()
+    assert not [line for line in lines if str(freed) in line]
+    path = (archive.ArchiveArtifact & _key("monkB", DAY2)).fetch1("archive_path")
+    assert [line for line in lines if path in line] == [
+        f"  [already] monkB's lab day {DAY2} of kiosk {SID}: freed from scratch; held in its archive "
+        f"vault:cold/{path}"]
+    on_scratch = _copy(root, "monkA", DAY1)
+    assert f"  [already] {on_scratch}" in lines
+
+
+@pytest.mark.parametrize("archived", [True, False], ids=["archived", "never-archived"])
+def test_the_scan_never_calls_a_day_copy_removed_by_hand_freed(kiosk, prefix, capsys, archived):
+    """A day copy gone from scratch with no reclamation of it recorded was
+    removed by hand, not freed: its line says so and names where it was,
+    and names its archive only when one is recorded (the review's M3)."""
+    import shutil
+
+    root, kiosk_dir, nas_root = kiosk()
+    if archived:
+        _all_ready(root, nas_root, prefix)
+    gone = _copy(root, "monkB", DAY2)
+    shutil.rmtree(gone)
+    capsys.readouterr()
+
+    assert main(["ingest", "--root", str(root), "--prefix", prefix]) == 0
+
+    lines = [line for line in capsys.readouterr().out.splitlines() if f"monkB's lab day {DAY2}" in line]
+    held = "no archive of it is recorded"
+    if archived:
+        path = (archive.ArchiveArtifact & _key("monkB", DAY2)).fetch1("archive_path")
+        held = f"its archive is vault:cold/{path}"
+    assert lines == [f"  [already] monkB's lab day {DAY2} of kiosk {SID}: gone from scratch at {gone}, though no "
+                     f"reclamation of it is recorded; {held}"]
+
+
+def test_a_manifest_any_copy_holds_otherwise_refuses_freeing_naming_that_copy(kiosk, prefix):
+    """An animal's manifest is held by each of its day copies (as wl-xcon's
+    manifest kept beside the day's), and no marker names it: every copy
+    holding it must agree with the kiosk folder's, not the first alone. Here
+    the second day's copy holds another manifest, so the folder is not freed,
+    and the refusal names that copy (the deferred minor A2)."""
+    from wl_xpreproc.contracts.kiosk import XCON_MANIFEST_COPY
+
+    root, kiosk_dir, nas_root = kiosk()
+    kept = _copy(root, "monkA", DAY2) / XCON_MANIFEST_COPY
+    kept.write_bytes(kept.read_bytes() + b"# another manifest than the kiosk folder's\n")
+    _all_ready(root, nas_root, prefix)
+
+    refusal = _refused_and_untouched(kiosk_dir, nas_root, prefix)
+
+    where = f"monkA's lab day {DAY2} ({SUBJECTS['monkA']} @ {DAY_TIMES[DAY2]:%Y-%m-%d %H:%M})"
+    assert refusal == (f"1 file(s) no marker names differ between the archived copies, the kiosk folder's "
+                       f"matching another copy's: monkA/session_manifest.yaml (in {where}). {DISAGREE_NEXT}")
+
+
+def test_a_kiosk_file_the_copies_recorded_apart_blocks_freeing_naming_the_copy(kiosk, prefix):
+    """The kiosk/ mismatch: one day copy's kiosk/ differs from the others'
+    and from the kiosk folder's (its marker written over it, so its own
+    archive verified). The kiosk folder's bytes are those of every other
+    copy, and still it is not freed: the copies disagree, and the blocker
+    names the copy that differs (the deferred minors A2 and A5)."""
+    from wl_xpreproc.archive.kiosk import kiosk_blockers
+    from wl_xpreproc.ingest.sentinel import read_marker_at
+    from wl_xpreproc.synth.session import write_done_marker
+
+    root, kiosk_dir, nas_root = kiosk()
+    shared = _copy(root, "monkB", DAY2) / "kiosk"
+    words = shared / "words.jsonl"
+    words.write_bytes(words.read_bytes() + b"\n")
+    _state, marker = read_marker_at(shared / "DONE")
+    write_done_marker(shared, "kiosk", marker.transfer_finished_at)
+    _all_ready(root, nas_root, prefix)
+
+    blockers = kiosk_blockers(kiosk_dir, prefix=prefix)
+
+    where = f"monkB's lab day {DAY2} ({SUBJECTS['monkB']} @ {DAY_TIMES[DAY2]:%Y-%m-%d %H:%M})"
+    assert blockers == [f"kiosk/words.jsonl differs from what {where} recorded, though the other copies recorded "
+                        f"it as it is: the copies disagree. {DISAGREE_NEXT}"]
+    assert _refused_and_untouched(kiosk_dir, nas_root, prefix) == blockers[0]
+
+
+#: What a disagreement between copies asks of a person (the review's M2):
+#: waiting never clears it.
+DISAGREE_NEXT = ("Waiting will not clear this: the copies were archived from this one folder, so a person must find "
+                 "out why they differ before the folder can be freed")
+
+
+def test_a_file_every_copy_holds_otherwise_is_counted_once_and_would_be_lost(kiosk, prefix):
+    """An animal's manifest changed in the kiosk folder after both its day
+    copies were archived: it differs from every copy's, so freeing would lose
+    it, and it is one file, however many copies hold it (the review's M2)."""
+    root, kiosk_dir, nas_root = kiosk()
+    _all_ready(root, nas_root, prefix)
+    manifest = kiosk_dir / "monkB" / "session_manifest.yaml"
+    manifest.write_bytes(manifest.read_bytes() + b"# edited after landing\n")
+
+    refusal = _refused_and_untouched(kiosk_dir, nas_root, prefix)
+
+    assert refusal == ("1 file(s) no marker names differ from every archived copy of them, so freeing would lose "
+                       "them: monkB/session_manifest.yaml")
+
+
+def test_a_leftovers_archive_that_keeps_failing_verification_is_named_with_why(kiosk, prefix):
+    """Every animal-day is archived and the daemon makes the leftovers
+    archive, but a drinker's doses no longer hash as its marker names, so
+    verification fails on every pass. The blocker says the leftovers archive
+    failed verification, and which file, not that the daemon has yet to make
+    it (the deferred minor A3, the re-review's N5)."""
+    root, kiosk_dir, nas_root = kiosk(spec=KIOSK_SPEC)
+    _all_ready(root, nas_root, prefix)
+    doses = kiosk_dir / "monkC" / "xcon" / "doses.jsonl"
+    doses.write_bytes(doses.read_bytes() + b"\n")
+
+    passes = [_leftovers(nas_root, prefix) for _ in range(2)]
+
+    said = ("the kiosk folder's leftovers archive failed verification, so the drinker's doses (monkC) are in no "
+            "verified archive: 1 of 2 file(s) did not match what their marker names: monkC/xcon/doses.jsonl")
+    assert kiosk_blockers_of(kiosk_dir, prefix) == [said]
+    assert _refused_and_untouched(kiosk_dir, nas_root, prefix) == said
+    for made, errors in passes:
+        assert made == 0 and len(errors) == 1 and errors[0].endswith(
+            "verification failed: 1 of 2 file(s) did not match what their marker names: monkC/xcon/doses.jsonl")
+    assert len(archive.KioskLeftoverArtifact & {"kiosk_dir": str(kiosk_dir)}) == 0
+
+
+def test_a_kiosk_folder_the_daemon_freed_has_its_own_line_in_the_daily_report(kiosk, prefix, monkeypatch):
+    """A kiosk folder freed by `--auto-reclaim` is not counted with the
+    sessions the pass freed, and the daily report gives it a line of its own
+    under its own heading, not under the sessions' (the deferred minor A4)."""
+    import datetime
+
+    from wl_xpreproc import daemon
+    from wl_xpreproc.archive import auto_reclaim
+    from wl_xpreproc.cli.report import _auto_reclaim_lines
+
+    root, kiosk_dir, nas_root = kiosk()
+    _all_ready(root, nas_root, prefix)
+    monkeypatch.setattr(auto_reclaim, "eligible", lambda now, prefix, limit: [])
+
+    sessions, errors = daemon._auto_reclaim_stage(nas_root, enabled=True, prefix=prefix)
+
+    assert (sessions, errors) == (0, [])
+    assert not kiosk_dir.exists()
+    row = (archive.KioskReclamation & {"kiosk_dir": str(kiosk_dir)}).fetch1()
+    lines = _auto_reclaim_lines(datetime.datetime.now(datetime.UTC), prefix=prefix)
+    heading = [n for n, line in enumerate(lines) if line.startswith("## Kiosk folders freed automatically (24 h)")]
+    assert len(heading) == 1
+    mine = [n for n, line in enumerate(lines) if str(kiosk_dir) in line]
+    assert [lines[n] for n in mine] == [
+        f"- `{kiosk_dir}` — {row['bytes_freed'] / 1024**3:.1f} GiB, at {row['freed_at']:%Y-%m-%d %H:%M}"]
+    following = [n for n, line in enumerate(lines) if line.startswith("## ") and n > heading[0]]
+    assert heading[0] < mine[0] < (following[0] if following else len(lines))
+
+
+def test_the_leftovers_archive_is_on_the_tape_manifest_as_a_sessions_archive_is(kiosk, prefix, capsys):
+    """`wlxpp tape-manifest` lists every verified archive whose sentinel is on
+    the share: a kiosk folder's leftovers archive too, by its path, bytes and
+    manifest digest, once every file of it verified (the deferred minor A6,
+    the re-review's N6)."""
+    root, kiosk_dir, nas_root = kiosk(spec=KIOSK_SPEC)
+    _all_ready(root, nas_root, prefix)
+    assert _leftovers(nas_root, prefix) == (1, [])
+    row = (archive.KioskLeftoverArtifact & {"kiosk_dir": str(kiosk_dir)}).fetch1()
+    capsys.readouterr()
+
+    assert main(["tape-manifest", "--nas-root", str(nas_root), "--prefix", prefix]) == 0
+
+    out = capsys.readouterr().out
+    assert (f"kiosk {SID} leftovers ({kiosk_dir})\n    path   _kiosk/{SID}.zarr\n"
+            f"    bytes  {row['compressed_bytes']}\n    digest {row['manifest_digest']}\n") in out
+    for animal in SUBJECTS:
+        for day in (DAY1, DAY2):
+            assert (archive.ArchiveArtifact & _key(animal, day)).fetch1("archive_path") in out

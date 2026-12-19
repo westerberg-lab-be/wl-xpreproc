@@ -212,3 +212,38 @@ def test_words_and_stream_disagreeing_refuse_the_day(events_activated, tmp_path)
     assert len(pipeline.event.Event & key) == 0
     assert len(pipeline.event.BehaviorRecording & key) == 0
     assert len(events.KioskCut & key) == 0
+
+
+@pytest.mark.parametrize("how", ["missing", "empty"])
+def test_a_missing_or_empty_word_log_is_a_named_problem(events_activated, tmp_path, how):
+    """Under a working sync box, a kiosk day with no `kiosk/words.jsonl`, or
+    an empty one, joins no end to its row, so every end is counted as no
+    one's. That is said, as a problem of the day's record where the other
+    kiosk read problems are (`core.RunRecordProblem`), not left silent (the
+    deferred minor C11, the review's M4)."""
+    from wl_xpreproc.schema import core
+
+    key, copy = _day_copy(tmp_path, "monkA", DAY1)
+    path = copy / "kiosk" / "words.jsonl"
+    if how == "missing":
+        path.unlink()
+    else:
+        path.write_bytes(b"")
+
+    events.populate_session(key, copy)
+
+    problems = (core.RunRecordProblem & key).to_arrays("problem").tolist()
+    assert [problem for problem in problems if problem.startswith("kiosk/words.jsonl")] == [
+        f"kiosk/words.jsonl is {how}, so no end word of the sync box's stream is joined to the session log's "
+        "row naming its animal: every end is counted as no one's"]
+    assert (events.KioskCut & key).fetch1("unattributed") > 0
+
+
+def test_a_word_log_present_is_no_problem(events_activated, tmp_path):
+    from wl_xpreproc.schema import core
+
+    key, copy = _day_copy(tmp_path, "monkA", DAY1)
+
+    events.populate_session(key, copy)
+
+    assert not [p for p in (core.RunRecordProblem & key).to_arrays("problem").tolist() if p.startswith("kiosk/")]
