@@ -423,7 +423,7 @@ learnings:
 tools:
   - name: kiosk-lane-whole-lines
     at: wl_xpreproc/events/kiosk.py
-    topics: [kiosk, records, wl-xcon]
+    topics: [kiosk]
     what: >-
       wl-xcon's reader's rule for a kiosk lane's own record file
       (record.whole_lines, with behind, line_of and unwritten): the file's
