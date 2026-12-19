@@ -292,3 +292,21 @@ change below is marked as the requester's decision or a controller ruling, as th
 8. **Freeing by hand** (the final review's minor, fixed before merge). `wlxpp reclaim-kiosk --kiosk <folder>` frees one
    kiosk folder with `wlxpp reclaim`'s guardrail: a dry run unless `--no-dry-run`, `--confirm` repeating the folder,
    and `--nas-root`. The daemon frees one only with `--auto-reclaim`.
+9. **Every copy must agree** (a controller ruling, the deferred kiosk minors' R1; amends §6.11). A kiosk-folder file
+   that more than one archived day copy holds must match every one of those copies, not only the first. This covers
+   the shared `kiosk/` files and an animal's manifest, which each of its day copies holds. Files a marker names are
+   compared by their recorded digests (`kiosk_blockers`). Files no marker names are compared with each copy's
+   archived file, rebuilt (`free_kiosk`).
+   - **It matches no copy:** the folder changed after it was copied, and freeing would lose the change. The folder
+     is not freed, and the reason says so.
+   - **It matches some copies and not others:** the copies disagree. The folder is not freed, and the reason names
+     each copy that differs. It also says that waiting will not clear this: a person must find out why the copies
+     differ.
+   - A file is counted once, however many copies hold it.
+10. **What the tier-C cross-check compares** (a controller ruling, the deferred kiosk minors' B7 and B8 and the
+    review's M1; amends item 5).
+    - **Sets, not counts:** the distinct trial numbers on the day's trial lines are compared with the day's coded
+      trials. A line written twice is one trial. The same count of different numbers is a disagreement, so D.
+    - **No trial, no C:** a kiosk day whose lines hold no numbered trial has nothing to cross-check and earns nothing
+      from it. Its agreement is null, as a rig session's with no task file is. With one recorder and no witness, the
+      day is D.
