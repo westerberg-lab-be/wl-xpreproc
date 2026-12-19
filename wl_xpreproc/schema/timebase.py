@@ -1697,6 +1697,47 @@ def backfill_session_clocks() -> int:
     return len(sessions)
 
 
+@schema
+class XeyesCrossCheck(dj.Computed):
+    definition = """
+    # Each placed wl-xeyes piece's own promised times against where the barcode put its rows (design spec
+    # `2026-12-19-xeyes-reader-design.md` section 7.4). A row outside the bound is a warning, never a refusal and
+    # never a tier input. Key: (subject, session_datetime, system, segment_id).
+    -> core.Segment
+    ---
+    n_rows               : int unsigned
+    max_residual_us=null : double
+    bound_us             : double     # one image period
+    within=null          : bool
+    """
+
+    @property
+    def key_source(self):
+        return core.Segment & {"system": XEYES_SYSTEM}
+
+    def make(self, key: dict) -> None:
+        """Fit the piece's promised `mid_ns` to its placed times (`timebase/cross_check.py`). A piece's rows
+        are read in arrays: it can be 43 million of them."""
+        from wl_xpreproc.eye.xeyes import open_recording
+        from wl_xpreproc.schema import eye as eye_schema
+        from wl_xpreproc.schema import ingest
+        from wl_xpreproc.timebase.cross_check import cross_check
+
+        session_dir = Path((ingest.Ingestion & {k: key[k] for k in pipeline.Session.primary_key}).fetch1("session_dir"))
+        segment = (core.Segment & key).fetch1()
+        recording_number = segment["segment_id"].partition("/")[0]
+        (piece,) = [p for p in open_recording(session_dir / XEYES_SYSTEM / recording_number).pieces()
+                    if p.segment_id == segment["segment_id"]]
+        period_s = 1.0 / piece.fs_hz
+        result = cross_check(eye_schema.row_session_times(segment, piece.offsets()), piece.mid_ns(),
+                             piece.mid_error_ns(), piece.promised(), period_s)
+        self.insert1({
+            **key, "n_rows": result.n_rows,
+            "max_residual_us": None if result.max_residual_s is None else result.max_residual_s * 1e6,
+            "bound_us": period_s * 1e6, "within": result.within,
+        })
+
+
 def activate(prefix: str = DEFAULT_PREFIX) -> None:
     """Bind these tables to `{prefix}timebase`. Idempotent. `ingest` too:
     `SessionClock`'s choice reads which sessions landed and what a person

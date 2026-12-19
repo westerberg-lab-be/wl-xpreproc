@@ -192,6 +192,8 @@ def _computed_tables() -> list:
         timebase.SyncBoxSegment,
         timebase.SystemTimebase,
         core.Segment,
+        # After `Segment`, whose xeyes rows are its key_source: a warning, never a tier input.
+        timebase.XeyesCrossCheck,
         # After `Segment`, whose rows are its key_source and whose `segment_id`
         # names the run it reads (design spec `2026-09-30-nwb-probes-design.md`
         # section 2.1).
