@@ -567,7 +567,7 @@ def _evaluate_session(
             )
             return Outcome.QUARANTINED
 
-    key = landing.land_session(
+    landing.land_session(
         layout,
         manifest,
         discover_topology(layout, manifest, waived),
@@ -578,8 +578,8 @@ def _evaluate_session(
         _blake3.blake3(raw).hexdigest(),
         prefix=prefix,
         now=now,
+        eye_notes=eye_notes,
     )
-    landing.record_eye_notes(key, eye_notes, prefix=prefix)
     return Outcome.INGESTED
 
 

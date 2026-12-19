@@ -243,15 +243,83 @@ def test_has_eye_data_for_openiris_is_find_recordings(tmp_path):
     assert not has_eye_data(tmp_path / "nowhere", XEYES_SYSTEM)
 
 
-def test_has_eye_data_never_raises(tmp_path, monkeypatch):
+def _refusing(monkeypatch, method: str, name: str) -> None:
+    """`Path.<method>` raises PermissionError for a path named `name`, as an unreadable folder or file does."""
+    real = getattr(Path, method)
+
+    def refused(self, *args, **kwargs):
+        if self.name == name:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, method, refused)
+
+
+def test_an_xeyes_folder_that_cannot_be_listed_counts_as_data(tmp_path, monkeypatch):
     session = copy_into_session(GOLDEN["deeper"], tmp_path)
+    _refusing(monkeypatch, "iterdir", XEYES_SYSTEM)
 
-    def refused(*args, **kwargs):
-        raise PermissionError("not allowed")
+    assert has_eye_data(session, XEYES_SYSTEM) is True
 
-    monkeypatch.setattr(Path, "iterdir", refused)
-    assert has_eye_data(session, XEYES_SYSTEM) in (True, False)
-    assert has_eye_data(session, OPENIRIS_SYSTEM) in (True, False)
+
+def test_a_live_bin_that_cannot_be_looked_at_counts_as_data(tmp_path, monkeypatch):
+    session = copy_into_session(GOLDEN["deeper"], tmp_path)
+    (session / XEYES_SYSTEM / "1" / "live.bin").write_bytes(b"")  # no row: only the fault can make it count
+    _refusing(monkeypatch, "stat", "live.bin")
+
+    assert has_eye_data(session, XEYES_SYSTEM) is True
+
+
+def test_an_openiris_folder_that_cannot_be_listed_counts_as_data(tmp_path, monkeypatch):
+    session = tmp_path / EYE_RECIPE.session_id
+    (session / OPENIRIS_SYSTEM).mkdir(parents=True)
+    assert has_eye_data(session, OPENIRIS_SYSTEM) is False
+
+    _refusing(monkeypatch, "iterdir", OPENIRIS_SYSTEM)
+    assert has_eye_data(session, OPENIRIS_SYSTEM) is True
+
+
+def test_a_folder_that_is_not_there_is_no_data(tmp_path):
+    session = tmp_path / DEEPER_SESSION
+    session.mkdir()
+    (session / XEYES_SYSTEM).write_text("a file, not a folder", encoding="utf-8")
+
+    assert has_eye_data(session, XEYES_SYSTEM) is False
+    assert has_eye_data(session, OPENIRIS_SYSTEM) is False
+
+
+def test_a_live_json_that_cannot_be_looked_at_is_unreadable_never_raised(tmp_path, monkeypatch):
+    xeyes = copy_into_session(GOLDEN["deeper"], tmp_path) / XEYES_SYSTEM
+    _refusing(monkeypatch, "is_file", "live.json")
+
+    refusal, notes = check_xeyes(xeyes, DEEPER_SESSION)
+
+    assert refusal is not None and refusal.reason == "xeyes_unreadable" and notes == []
+    assert "Permission denied" in refusal.words
+
+
+def test_a_folder_holding_data_that_recordings_json_calls_empty_is_unreadable(tmp_path):
+    xeyes = copy_into_session(GOLDEN["deeper"], tmp_path) / XEYES_SYSTEM
+    shutil.copytree(xeyes / "1", xeyes / "2")
+    about = json.loads((xeyes / "recordings.json").read_text(encoding="utf-8"))
+    about["recordings"].append({"number": 2, "state": "empty", "why": "its program stopped before it began"})
+    (xeyes / "recordings.json").write_text(json.dumps(about), encoding="utf-8")
+
+    refusal, _ = check_xeyes(xeyes, DEEPER_SESSION)
+
+    assert refusal == Refusal(
+        "xeyes_unreadable", "2/ holds a live.json, and recordings.json calls recording 2 empty")
+
+
+def test_a_folder_holding_data_that_recordings_json_does_not_list_is_unreadable(tmp_path):
+    xeyes = copy_into_session(GOLDEN["deeper"], tmp_path) / XEYES_SYSTEM
+    shutil.copytree(xeyes / "1", xeyes / "2")
+    _edit_live_json(xeyes, 2, session="2027-01-14_02")  # never read: its session goes unchecked unless refused
+
+    refusal, _ = check_xeyes(xeyes, DEEPER_SESSION)
+
+    assert refusal == Refusal(
+        "xeyes_unreadable", "2/ holds a live.json, and recordings.json does not list recording 2")
 
 
 # --- landing ------------------------------------------------------------------------------------------------------
@@ -432,17 +500,35 @@ def test_an_xeyes_session_lands_with_its_notes(landing_root):
     ]
 
 
-def test_notes_are_inserted_once_however_often_the_session_is_scanned(landing_root):
+def test_notes_whose_insert_failed_land_at_the_next_scan(landing_root, monkeypatch):
+    """The notes are written before Ingestion, which marks the session done: a failed insert leaves the session
+    to be landed whole by the next scan, never ALREADY with its notes lost."""
     root, prefix = landing_root
     generate_session(root, CI_RECIPE)
     layout = SessionLayout(root, CI_RECIPE.session_id)
     _use_dedicated_subject(layout, "xeyestwc", CI_RECIPE.subject)
     shutil.copytree(GOLDEN["deeper"], layout.dir / XEYES_SYSTEM)
+    real, failed = landing.record_eye_notes, []
 
-    scan_once(root, prefix=prefix)
+    def fails_once(*args, **kwargs):
+        if not failed:
+            failed.append(True)
+            raise RuntimeError("the database went away")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(landing, "record_eye_notes", fails_once)
+
+    first = scan_once(root, prefix=prefix)
+    assert first.outcomes[str(layout.dir)] is Outcome.QUARANTINED
+    assert _quarantine(layout.dir)[0] == "unexpected_failure"
+    assert len(ingest.Ingestion & {"session_dir": str(layout.dir)}) == 0
+
+    second = scan_once(root, prefix=prefix)
+    assert second.outcomes[str(layout.dir)] is Outcome.INGESTED
     key = _landed_key(layout.dir)
-    # A second landing of the same session, as a re-run after a partial one would be.
-    landing.record_eye_notes(key, check_xeyes(layout.dir / XEYES_SYSTEM, CI_RECIPE.session_id)[1], prefix=prefix)
+    assert [(n["note_code"], n["note_where"]) for n in (core.EyeRecordingNote & key).to_dicts()] == [
+        ("session_null", "recording 1"),
+    ]
 
+    assert scan_once(root, prefix=prefix).outcomes[str(layout.dir)] is Outcome.ALREADY
     assert len(core.EyeRecordingNote & key) == 1
-    assert pipeline.Session & key

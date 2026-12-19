@@ -57,6 +57,7 @@ from __future__ import annotations
 
 import datetime
 import hashlib
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 from wl_xpreproc.contracts.manifest import SessionManifest
@@ -315,8 +316,17 @@ def land_session(
     manifest_hash: str,
     prefix: str = DEFAULT_PREFIX,
     now: datetime.datetime | None = None,
+    eye_notes: Sequence[Note] = (),
 ) -> dict:
-    """Write Subject, Session, AcquisitionSystem and Ingestion. Returns the Session key.
+    """Write Subject, Session, AcquisitionSystem, the session's `eye_notes` and
+    Ingestion. Returns the Session key.
+
+    `eye_notes` (what `ingest.xeyes.check_xeyes` noted, as
+    `core.EyeRecordingNote` rows) are written before Ingestion, never after:
+    Ingestion is what marks the session done (`already_ingested`), so a note
+    insert that failed after it would leave a session every later scan calls
+    ALREADY, its notes lost without a word. Before it, the failure quarantines
+    the session as `unexpected_failure`, and the next scan lands it whole.
 
     Not wrapped in one transaction: each insert is independently idempotent, so
     a partial run followed by a re-run converges on the same rows. A transaction
@@ -371,6 +381,8 @@ def land_session(
         [{**key, "system": system} for system in systems_with_data(topology)],
         skip_duplicates=True,
     )
+    if eye_notes:
+        record_eye_notes(key, list(eye_notes), prefix=prefix)
 
     ingest.Ingestion.insert1(
         {
@@ -392,8 +404,9 @@ EYE_NOTE_TEXT_MAX_LEN = 1024
 
 
 def record_eye_notes(key: dict, notes: list[Note], prefix: str = DEFAULT_PREFIX) -> None:
-    """One `core.EyeRecordingNote` row per note `check_xeyes` gave the landed session `key`, under the `xeyes`
-    system it holds. Idempotent, as landing is: a re-run inserts nothing new. A note's words longer than the
+    """One `core.EyeRecordingNote` row per note `check_xeyes` gave the session `key`, under the `xeyes` system it
+    holds. Called by `land_session` before Ingestion, never after it (see there). Idempotent, as landing is: a
+    re-run inserts nothing new. A note's words longer than the
     column are cut to fit, never refused: the code and the place are what a query reads."""
     core.activate(prefix=prefix)
     core.EyeRecordingNote.insert(

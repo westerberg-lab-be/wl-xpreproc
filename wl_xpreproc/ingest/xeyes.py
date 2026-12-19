@@ -59,13 +59,16 @@ def _session_refusal(where: str, named: object, session_id: str) -> Refusal | No
 
 
 def check_xeyes(xeyes_dir: Path, session_id: str) -> tuple[Refusal | None, list[Note]]:
-    """The four checks of spec section 6, on `<session>/xeyes`. Never raises for what the folder holds.
+    """The checks of spec section 6, on `<session>/xeyes`. Never raises for what the folder holds.
 
     - `recordings.json` is there, in the format `xeyes-recordings` at a version this code reads;
     - each recording's `state` is `whole`, `missing` or `empty`; a `missing` or `empty` one is noted;
     - each `whole` recording's folder has a `live.json` this code reads;
     - `session` in `recordings.json` and each `live.json` is `session_id`, or null, which is noted once per
       recording (`recordings.json`'s null adds none: it is null whenever its recordings name none, X:546).
+    - every numbered folder holding a `live.json` is one `recordings.json` calls `whole`, so each folder a later
+      stage reads (`eye.xeyes.read_xeyes`) has had its version and its session checked here;
+    - a fault of the disk (a file that cannot be looked at) refuses as unreadable, never raises.
 
     The first failure refuses, with no notes: a refused session lands nothing to note against."""
     xeyes_dir = Path(xeyes_dir)
@@ -89,6 +92,7 @@ def check_xeyes(xeyes_dir: Path, session_id: str) -> tuple[Refusal | None, list[
         return _unreadable(f"{RECORDINGS_FILENAME}: no list of recordings")
 
     notes: list[Note] = []
+    listed: dict[int, str] = {}
     for entry in recordings:
         number = entry.get("number") if isinstance(entry, dict) else None
         if not RECORDING_NAME.fullmatch(str(number)):
@@ -98,21 +102,39 @@ def check_xeyes(xeyes_dir: Path, session_id: str) -> tuple[Refusal | None, list[
         if state not in STATES:
             return _unreadable(
                 f"{RECORDINGS_FILENAME}: {where}: state {state!r}, not {', '.join(STATES[:-1])} or {STATES[-1]}")
+        listed[int(str(number))] = state
         if state != WHOLE:
             why = entry.get("why") or "no reason given"
             notes.append(Note(f"recording_{state}", where, f"{RECORDINGS_FILENAME}: {where} is {state}: {why}"))
             continue
-        if not (xeyes_dir / str(number) / "live.json").is_file():
-            return _unreadable(f"{RECORDINGS_FILENAME} calls {where} whole, and its folder has no live.json")
         try:
-            recording = open_recording(xeyes_dir / str(number))
-        except XeyesUnreadable as e:
-            return _unreadable(str(e))
+            has_live_json = (xeyes_dir / str(number) / "live.json").is_file()
+            recording = open_recording(xeyes_dir / str(number)) if has_live_json else None
+        except (XeyesUnreadable, OSError) as e:
+            return _unreadable(f"{number}: {e}" if isinstance(e, OSError) else str(e))
+        if recording is None:
+            return _unreadable(f"{RECORDINGS_FILENAME} calls {where} whole, and its folder has no live.json")
         if refusal := _session_refusal(f"{number}/live.json", recording.session, session_id):
             return refusal, []
         if recording.session is None:
             notes.append(Note("session_null", where,
                               f"{number}/live.json names no session: a recording started by hand, taken as this one"))
+
+    # Every folder a later stage reads (`eye.xeyes.read_xeyes`: each numbered folder with a `live.json`) must be
+    # one checked above, so its version and its session are known.
+    try:
+        unchecked = sorted(
+            (int(folder.name) for folder in xeyes_dir.iterdir()
+             if RECORDING_NAME.fullmatch(folder.name) and (folder / "live.json").is_file()
+             and listed.get(int(folder.name)) != WHOLE),
+        )
+    except OSError as e:
+        return _unreadable(f"the folder cannot be listed: {e}")
+    if unchecked:
+        number = unchecked[0]
+        state = listed.get(number)
+        said = f"calls recording {number} {state}" if state else f"does not list recording {number}"
+        return _unreadable(f"{number}/ holds a live.json, and {RECORDINGS_FILENAME} {said}")
     return None, notes
 
 
@@ -125,6 +147,20 @@ def _whole_row_bytes(folder: Path) -> int:
     return size if isinstance(size, int) and not isinstance(size, bool) and size > 0 else 1
 
 
+# What a path that is not there raises. Any other OSError means the disk could not say.
+_NOT_THERE = (FileNotFoundError, NotADirectoryError)
+
+
+def _listing(folder: Path) -> list[Path] | None:
+    """`folder`'s entries; empty when it is not there; None when it is there and cannot be listed."""
+    try:
+        return list(folder.iterdir())
+    except _NOT_THERE:
+        return []
+    except OSError:
+        return None
+
+
 def has_eye_data(session_dir: Path, system: str) -> bool:
     """Whether `session_dir` holds data from the eye tracker `system` (spec section 5). Never raises.
 
@@ -132,20 +168,28 @@ def has_eye_data(session_dir: Path, system: str) -> bool:
       counts with any byte, so a folder this code cannot read is still a second tracker, and still checked.
     - **OpenIris:** `find_recordings` finds a recording.
 
-    A folder that cannot be listed holds no data that can be read, and is no tracker's. Only a `system` that is
-    no eye tracker raises, a caller's mistake."""
+    **What cannot be told counts as data.** Only a folder or file that is not there is no data. Any other fault (a
+    folder that cannot be listed, a `live.bin` that cannot be looked at, a network share's blip) answers True, so
+    the session is judged: refused as `two_eye_trackers`, or by `check_xeyes` as `xeyes_unreadable`. Answering
+    False would land an xeyes session as OpenIris's or with no eye record, for good, since a landed session is
+    never looked at again (`ingest/discover.py::_has_content` rules the same way). Only a `system` that is no eye
+    tracker raises, a caller's mistake."""
     session_dir = Path(session_dir)
     if system == XEYES_SYSTEM:
-        try:
-            folders = [p for p in (session_dir / XEYES_SYSTEM).iterdir()
-                       if RECORDING_NAME.fullmatch(p.name) and p.is_dir()]
-        except OSError:
-            return False
-        for folder in folders:
-            try:
-                size = (folder / "live.bin").stat().st_size
-            except OSError:
+        entries = _listing(session_dir / XEYES_SYSTEM)
+        if entries is None:
+            return True
+        for folder in entries:
+            if not RECORDING_NAME.fullmatch(folder.name):
                 continue
+            try:
+                if not folder.is_dir():
+                    continue
+                size = (folder / "live.bin").stat().st_size
+            except _NOT_THERE:
+                continue
+            except OSError:
+                return True
             if size and size >= _whole_row_bytes(folder):
                 return True
         return False
@@ -153,8 +197,17 @@ def has_eye_data(session_dir: Path, system: str) -> bool:
         # Imported here: the timebase package imports the eye readers, which nothing landing needs until now.
         from wl_xpreproc.timebase.extract import find_recordings
 
-        try:
-            return bool(find_recordings(OPENIRIS_SYSTEM, session_dir / OPENIRIS_SYSTEM))
-        except OSError:
+        directory = session_dir / OPENIRIS_SYSTEM
+        # Listed first: `find_recordings` globs, and a glob over a folder it cannot list finds nothing, silently.
+        entries = _listing(directory)
+        if entries is None:
+            return True
+        if not entries:
             return False
+        try:
+            return bool(find_recordings(OPENIRIS_SYSTEM, directory))
+        except _NOT_THERE:
+            return False
+        except OSError:
+            return True
     raise ValueError(f"not an eye tracker: {system!r}")
