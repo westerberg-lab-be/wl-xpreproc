@@ -167,6 +167,37 @@ def test_a_quarantined_animal_does_not_stop_the_other(kiosk_root, monkeypatch, h
     assert len(ingest.KioskCopy & {"subject": "monkb"} & KEYS) == 2
 
 
+def test_an_animal_folder_too_long_to_record_is_quarantined_by_name(kiosk_root):
+    """An animal folder name longer than `ingest.KioskCopy.animal_folder`
+    holds (64 characters) is refused before anything lands, by a named
+    reason, never left to the database to reject after the copy has landed
+    (the review's M6). The other animal lands as ever."""
+    import yaml
+
+    from wl_xpreproc.contracts.paths import MANIFEST_FILENAME
+
+    root, kiosk, prefix = kiosk_root
+    name = "monkA" + "x" * 60
+    animal = kiosk / name
+    (kiosk / "monkA").rename(animal)
+    manifest = animal / MANIFEST_FILENAME
+    body = yaml.safe_load(manifest.read_text("utf-8"))
+    body["animal_folder"] = name
+    manifest.write_text(yaml.safe_dump(body, sort_keys=False), encoding="utf-8")
+
+    outcomes = scan_once(root, prefix=prefix).outcomes
+
+    assert outcomes[str(animal)] is Outcome.QUARANTINED
+    row = (ingest.Quarantine & {"session_dir": str(animal)}).fetch1()
+    assert row["reason"] == "manifest_invalid"
+    assert row["detail"] == {"animal_folder": name,
+                             "error": "animal_folder is 65 characters, more than the 64 a kiosk copy's record holds"}
+    assert not (root / KIOSK_ANIMALS_DIRNAME / name).exists()
+    assert len(ingest.Ingestion & {"subject": "monka"} & KEYS) == 0
+    for day in (DAY1, DAY2):
+        assert outcomes[str(_copy(root, "monkB", day))] is Outcome.INGESTED
+
+
 def test_an_animal_still_waiting_is_deferred(kiosk_root):
     root, kiosk, prefix = kiosk_root
     (kiosk / "monkA" / "xcon" / "DONE").unlink()
