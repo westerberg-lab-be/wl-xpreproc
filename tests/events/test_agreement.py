@@ -251,3 +251,21 @@ def test_a_run_agrees_within_two_code_word_slots():
     double end to end, so an honest request agrees exactly; the tolerance is
     two code-word slots, as the retired block check's floor was."""
     assert agreement.RUN_AGREEMENT_TOLERANCE_S == 2 * agreement.MIN_CODE_WORD_SLOT_S == 0.002
+
+
+@pytest.mark.parametrize(
+    ("n_task_trials", "n_coded_trials", "expected"),
+    [(0, 0, None), (0, 2, False), (2, 0, False), (2, 2, True), (3, 2, False)],
+)
+def test_a_task_file_and_codes_with_no_trial_cross_check_nothing(n_task_trials, n_coded_trials, expected):
+    """A rig session's task file listing no trial and codes framing none have
+    checked nothing against each other: no agreement, so one record without a
+    witness is D, as a kiosk day with no trial is (the owner's ruling,
+    2026-12-19). Any trial on either side is compared as before."""
+    assert agreement.task_file_agreement(n_task_trials, n_coded_trials) is expected
+
+
+def test_one_record_whose_empty_task_file_matched_empty_codes_is_d():
+    assert agreement.resolve_tier(_inputs(
+        n_full_code_records=1, n_strobe_witnesses=0,
+        trial_count_agreement=agreement.task_file_agreement(0, 0))) == "D"
