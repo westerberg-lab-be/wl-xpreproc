@@ -151,3 +151,26 @@ layout. Guard test 4 (`tests/schema/test_nwb_frozen_rebuild.py`) compares the ta
   fixes, 2026-12-13).
 - **Rule:** before re-freezing for a notes change, check whether the change reaches the `.nwb` at all. A notes-only
   change reaches the description alone.
+
+## A key-copied enum column has no comment
+
+DataJoint 2.3 keeps a core type's declared type in the column's comment, as `:enum(...):<the attribute's comment>`,
+but only on the table that declares the attribute. A child that takes the column through a foreign key gets an
+empty comment, not its parent's: on a declared schema, `core.AcquisitionSystem.system` carries `:enum(...):` and
+`core.Segment.system` carries nothing.
+
+- **Cost:** the xeyes reader's enum migration was planned to rewrite every copy's comment; the first run of its
+  copy test showed nine of the twelve columns it widens, every key-copied `system`, with empty comments (Task 1,
+  2026-12-19).
+- **Rule:** a migration rewrites `:enum(...):` only where a comment has it and leaves an empty one empty, and is
+  proven by comparing every table's `SHOW CREATE TABLE` with a freshly declared schema
+  (`tests/schema/test_systems_enum.py`).
+
+## `system` is a reserved word in MySQL 8
+
+`SYSTEM` is a reserved word in MySQL 8 (the suite's 8.0 server). A hand-written statement that names the `system`
+column bare fails with error 1064; DataJoint quotes it, so only raw SQL meets this.
+
+- **Cost:** a failed run of the enum migration's copy test, whose raw inserts named the column bare (Task 1,
+  2026-12-19).
+- **Rule:** backquote `system` in every raw SQL statement, as `schema/systems_enum.py` does.

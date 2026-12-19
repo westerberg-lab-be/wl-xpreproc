@@ -107,8 +107,18 @@ def _comment_members(comment: str) -> list[str] | None:
     return _members(own.group(1)) if own else None
 
 
-def _like(prefix: str) -> str:
-    return prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+# The databases this pipeline declares under its prefix, each as
+# `{prefix}{name}`: every schema module's own (its `activate`), and the
+# Elements' (`pipeline.activate`). Named, never matched by `prefix%`: a
+# co-hosted deployment whose prefix extends this one's (`wlxpp_demo_` beside
+# `wlxpp_`) is another pipeline's, and is never judged or altered here.
+# `test_the_databases_are_the_ones_the_pipeline_declares` holds this list to
+# what activating every schema binds.
+DATABASES: tuple[str, ...] = (
+    "archive", "behaviour", "consensus", "core", "coverage", "detect", "ephys", "events", "eye", "ingest",
+    "main_sequence", "nwb", "paramset", "request", "timebase",
+    "lab", "subject", "session", "event", "trial",
+)
 
 
 def _declared(prefix: str, db: str, table: str, column: str) -> str | None:
@@ -122,24 +132,22 @@ def _declared(prefix: str, db: str, table: str, column: str) -> str | None:
 
 
 def behind(prefix: str) -> list[Widening]:
-    """Every enum column under `prefix` this module keeps whose live type, or
-    whose comment's `:enum(...):` where it has one, is not what this code
-    declares: each
-    `system` (`ingest.LandedWithout`'s as `_WAIVABLE_ENUM`, every other as
-    `_SYSTEM_ENUM`) and `ingest.Quarantine.reason`. Raises `ValueError` for a
-    live enum with a member the declared one lacks: this code never narrows."""
+    """Every enum column in `prefix`'s `DATABASES` this module keeps whose
+    live type, or whose comment's `:enum(...):` where it has one, is not what
+    this code declares: each `system` (`ingest.LandedWithout`'s as
+    `_WAIVABLE_ENUM`, every other as `_SYSTEM_ENUM`) and
+    `ingest.Quarantine.reason`. Raises `ValueError` for a live enum with a
+    member the declared one lacks: this code never narrows."""
     rows = dj.conn().query(
         "SELECT c.TABLE_SCHEMA, c.TABLE_NAME, c.COLUMN_NAME, c.COLUMN_TYPE, c.IS_NULLABLE, c.COLUMN_DEFAULT, "
         "c.COLUMN_COMMENT FROM information_schema.COLUMNS AS c JOIN information_schema.TABLES AS t "
         "ON t.TABLE_SCHEMA = c.TABLE_SCHEMA AND t.TABLE_NAME = c.TABLE_NAME "
-        "WHERE c.TABLE_SCHEMA LIKE %s AND t.TABLE_TYPE = 'BASE TABLE' AND c.DATA_TYPE = 'enum' "
-        "AND c.COLUMN_NAME IN ('system', 'reason')",
-        args=(_like(prefix),),
+        f"WHERE c.TABLE_SCHEMA IN ({', '.join(['%s'] * len(DATABASES))}) AND t.TABLE_TYPE = 'BASE TABLE' "
+        "AND c.DATA_TYPE = 'enum' AND c.COLUMN_NAME IN ('system', 'reason')",
+        args=tuple(f"{prefix}{name}" for name in DATABASES),
     ).fetchall()
     widenings = []
     for db, table, column, live, nullable, default, comment in rows:
-        if not db.startswith(prefix):
-            continue
         declared = _declared(prefix, db, table, column)
         if declared is None:
             continue

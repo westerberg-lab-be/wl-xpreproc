@@ -397,7 +397,7 @@ status:
 
 learnings:
   - at: docs/learnings.md
-    topics: [ci, linux, testing, processes, nwb, fixtures, kiosk, timing]
+    topics: [ci, linux, testing, processes, nwb, fixtures, kiosk, timing, datajoint, mysql, migrations]
     what: >-
       What this repository paid to learn: Linux ps cutting command lines to
       $COLUMNS (use ps -ww), and trigonometric floats differing on CI's Linux
@@ -418,7 +418,10 @@ learnings:
       join before its cut sees the decode error, so a test sends it
       malformed into both the card and the log; and the NWB file's notes
       living in its published description, not the .nwb, so a notes change
-      moves no frozen file.
+      moves no frozen file; DataJoint 2.3 giving a key-copied child an empty
+      column comment rather than its parent's :enum(...):, so an enum
+      migration rewrites the comment only where it has one; and system being
+      a reserved word in MySQL 8, so raw SQL backquotes it.
 
 tools:
   - name: kiosk-lane-whole-lines

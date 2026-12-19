@@ -293,3 +293,110 @@ def test_the_cli_prints_and_applies(every_schema, prefix, capsys):
         assert "nothing to widen" in capsys.readouterr().out
     finally:
         _drop_databases(copy)
+
+
+def test_the_databases_are_the_ones_the_pipeline_declares(every_schema, prefix):
+    """`DATABASES`, under the suite's prefix, is every database activating
+    the whole pipeline binds: each schema module's and each Element's."""
+    from wl_xpreproc import daemon
+    from wl_xpreproc.schema import pipeline
+
+    declared = {schema.database for _name, schema in daemon._project_schemas() if schema is not None}
+    declared |= {module.schema.database
+                 for module in (pipeline.lab, pipeline.subject, pipeline.session, pipeline.event, pipeline.trial)}
+
+    assert {f"{prefix}{name}" for name in systems_enum.DATABASES} == declared
+
+
+def test_a_deployment_whose_prefix_extends_this_one_is_left_alone(every_schema, prefix):
+    """A co-hosted deployment under `{prefix}demo_` is another pipeline's:
+    this prefix's `behind` does not judge it, and its `widen` does not alter
+    it."""
+    from wl_xpreproc.schema import core
+
+    other = f"{prefix}demo_"
+    table = _renamed(core.AcquisitionSystem.full_table_name, prefix, other)
+    try:
+        _query(f"CREATE DATABASE `{other}core`")
+        _query(f"CREATE TABLE {table} LIKE {core.AcquisitionSystem.full_table_name}")
+        _narrow_to_main(other)
+        narrowed = create_statement(table, other)
+
+        assert systems_enum.behind(prefix) == []
+        assert systems_enum.widen(prefix) == 0
+        assert create_statement(table, other) == narrowed
+        assert [w.table for w in systems_enum.behind(other)] == [table]
+    finally:
+        _drop_databases(other)
+
+
+def test_land_without_refuses_a_database_behind_and_writes_nothing(every_schema, prefix, tmp_path, capsys):
+    from wl_xpreproc.cli.main import main
+    from wl_xpreproc.schema import ingest
+
+    copy = "w3_"
+    table = _renamed(ingest.LandedWithout.full_table_name, prefix, copy)
+    try:
+        _query(f"CREATE DATABASE `{copy}ingest`")
+        _query(f"CREATE TABLE {table} LIKE {ingest.LandedWithout.full_table_name}")
+        _narrow_to_main(copy)
+
+        code = main(["land-without", "--session", str(tmp_path), "--system", XCON_DIRNAME, "--actor", "someone",
+                     "--reason", "never came", "--prefix", copy])
+
+        printed = capsys.readouterr()
+        assert code == 1
+        assert printed.out.startswith("refusing to run: ")
+        assert f"wlxpp schemas widen-systems --prefix {copy} --apply" in printed.out
+        assert "Traceback" not in printed.out + printed.err
+        assert _query(f"SELECT COUNT(*) FROM {table}") == ((0,),)
+    finally:
+        _drop_databases(copy)
+
+
+def _writing_commands(tmp_path):
+    """Every CLI command that writes to the pipeline's databases, given what
+    it needs to reach its first read or write of them."""
+    from wl_xpreproc.archive.stage import SHARE_MARKER
+
+    session = tmp_path / "2027-03-14_01"
+    session.mkdir()
+    nas = tmp_path / "nas"
+    nas.mkdir()
+    (nas / SHARE_MARKER).write_text("")
+    return {
+        "archive": ["archive", "--session", str(session), "--nas-root", str(nas), "--host", "h", "--share", "s"],
+        "reclaim": ["reclaim", "--session", str(session)],
+        "reclaim-kiosk": ["reclaim-kiosk", "--kiosk", str(session)],
+        "rehydrate": ["rehydrate", "--session", str(session), "--nas-root", str(nas)],
+        "land-without": ["land-without", "--session", str(session), "--system", XCON_DIRNAME, "--actor", "a",
+                         "--reason", "r"],
+        "hold": ["hold", "--session", str(session), "--verdict", "hold", "--actor", "a", "--reason", "r"],
+        "clocks backfill": ["clocks", "backfill"],
+        "nwb build": ["nwb", "build", "--subject", "pico", "--session-datetime", "2027-03-14T09:00:00",
+                      "--montage-id", "0", "--activation-id", "0", "--nwb-root", str(tmp_path / "nwb")],
+        "behaviour rerun": ["behaviour", "rerun", "pico", "2027-03-14T09:00:00", "0", "0"],
+        "daemon": ["daemon"],
+        "ingest": ["ingest", "--root", str(tmp_path)],
+    }
+
+
+_WRITING = ("archive", "reclaim", "reclaim-kiosk", "rehydrate", "land-without", "hold", "clocks backfill",
+            "nwb build", "behaviour rerun", "daemon", "ingest")
+
+
+@pytest.mark.parametrize("command", _WRITING)
+def test_every_writing_command_refuses_a_database_behind(command, monkeypatch, prefix, tmp_path, capsys):
+    from wl_xpreproc.cli.main import main
+    from wl_xpreproc.eye.detect import registry
+
+    _behind_by_one(monkeypatch)
+    monkeypatch.setattr(registry, "unavailable_detectors", lambda: {})
+
+    code = main([*_writing_commands(tmp_path)[command], "--prefix", prefix])
+
+    printed = capsys.readouterr()
+    assert code == 1, printed.out + printed.err
+    assert printed.out.startswith("refusing to run: "), printed.out
+    assert f"wlxpp schemas widen-systems --prefix {prefix} --apply" in printed.out
+    assert "Traceback" not in printed.out + printed.err
