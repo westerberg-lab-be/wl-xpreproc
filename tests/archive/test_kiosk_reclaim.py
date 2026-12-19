@@ -644,6 +644,31 @@ def test_the_scan_names_a_freed_day_by_its_archive_not_its_vanished_folder(kiosk
     assert f"  [already] {on_scratch}" in lines
 
 
+@pytest.mark.parametrize("archived", [True, False], ids=["archived", "never-archived"])
+def test_the_scan_never_calls_a_day_copy_removed_by_hand_freed(kiosk, prefix, capsys, archived):
+    """A day copy gone from scratch with no reclamation of it recorded was
+    removed by hand, not freed: its line says so and names where it was,
+    and names its archive only when one is recorded (the review's M3)."""
+    import shutil
+
+    root, kiosk_dir, nas_root = kiosk()
+    if archived:
+        _all_ready(root, nas_root, prefix)
+    gone = _copy(root, "monkB", DAY2)
+    shutil.rmtree(gone)
+    capsys.readouterr()
+
+    assert main(["ingest", "--root", str(root), "--prefix", prefix]) == 0
+
+    lines = [line for line in capsys.readouterr().out.splitlines() if f"monkB's lab day {DAY2}" in line]
+    held = "no archive of it is recorded"
+    if archived:
+        path = (archive.ArchiveArtifact & _key("monkB", DAY2)).fetch1("archive_path")
+        held = f"its archive is vault:cold/{path}"
+    assert lines == [f"  [already] monkB's lab day {DAY2} of kiosk {SID}: gone from scratch at {gone}, though no "
+                     f"reclamation of it is recorded; {held}"]
+
+
 def test_a_manifest_any_copy_holds_otherwise_refuses_freeing_naming_that_copy(kiosk, prefix):
     """An animal's manifest is held by each of its day copies (as wl-xcon's
     manifest kept beside the day's), and no marker names it: every copy
