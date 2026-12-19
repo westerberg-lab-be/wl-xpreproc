@@ -1,0 +1,289 @@
+# Reading wl-xeyes' eye files — design
+
+**Status:** draft for the requester's approval, 2026-12-19. The approach was chosen in conversation that day (§4).
+
+**Sources.** wl-xeyes is read at its `main` 176af7c (build-1 merged). Citations use these short names:
+- `X:<line>` is `docs/contracts/xeyes-files.md`.
+- `A:<line>` is `docs/asks/wl-xpreproc.md`.
+- `T:<line>` is `docs/contracts/time-messages.md`.
+- `I:<line>` is `docs/contracts/improved.md`.
+- `P:<line>` is `wl_xeyes/files.py`.
+
+Every line number is at that commit. Every claim about this repository is at `main` 321ade0, with paths under
+`wl_xpreproc/`.
+
+## 1. Why
+
+The lab is replacing OpenIris with its own dual-Purkinje tracker, wl-xeyes. Its first build is merged without hardware,
+and its cameras were chosen on 2026-12-19: a Blackfly S pair at 500 images a second. From then on a session's eye data
+arrives as a `<session>/xeyes/` folder, not as OpenIris text in `<session>/ohdpi/`. wl-xeyes and this repository agreed
+on 2026-12-12 that no real session may name `xeyes` in a manifest or a `DONE` until this reader is merged, because it
+would be refused as unknown (A:7-9). So until this reader exists, no session with the new tracker can be processed at
+all.
+
+The requester's two decisions:
+- **Approach** (§4): wl-xeyes is a second tracker behind one eye interface, timed by the barcode like every other
+  system, with wl-xeyes' own rig-clock times used as a cross-check.
+- **OpenIris is kept for old sessions only.** wl-xeyes replaces it on the rig, and the sessions OpenIris already
+  recorded stay readable.
+
+## 2. What wl-xeyes writes
+
+The folder is `<session>/xeyes/`, with one numbered folder per recording, always: `1/`, `2/`, ... (X:42-45). A session
+gets a second recording when somebody closes and reopens it, or when the program is killed and started again. Each
+numbered folder holds:
+
+- **`live.json`** describes the recording: each column of `live.bin` by name, offset and type, `rate_hz`, `session`,
+  `animal`, `marks`, `blink_pad`, `barcode`, `clocks`, and `closed`. `closed` is null for a recording whose program was
+  killed (X:472-477).
+- **`live.bin`** has one row per camera pulse, **440 bytes**, little-endian (X:153). A pulse that brought no image still
+  has a row: its `came` is 0 and its marks are 7 (X:155-157). Pulses rise by 1 from row to row. Only two things break
+  the rise: the pulse count starting over (`restarts` rises), and `absent`, when both cameras were silent for more than
+  10 s, which leaves no rows and one event (X:155-161).
+- **`events.jsonl`** has, among others: `lab_clock`, `restarted`, `absent`, `session_over`, and the loss and drop events
+  (X:422-457).
+- **`settings.jsonl`** and **`exchanges.bin`**. `exchanges.bin` is every exchange of times with the rig (X:281-298).
+
+At the top of `xeyes/` are `recordings.json`, `DONE` (our DoneMarker v1, BLAKE3, written last and once by `xeyes-copy`,
+X:489-537), and seldom `session_over.json`. Video, patches and re-read measurements (`improved/<n>/`) live under a
+storage root **outside** the session folder. `DONE` does not list them (A:26-30).
+
+What a row says, per eye:
+- **The two signals** wl-xeyes sends:
+  - `fine_x/y` is P1 − P4, the dual-Purkinje vector OpenIris's P1 − P4 (`eye/gaze.py`) also is.
+  - `coarse_x/y` is pupil − P1.
+  - Both are in camera pixels, x to the image's right and y down (X:71-73).
+- **Each signal's mark:** 0 good, 1 blink, 2 P1 lost, 3 P4 lost, 4 pupil lost, 5 late, 6 not believable, 7 no image
+  (X:71).
+  - A number is there exactly where its mark is 0 (X:61-62).
+  - `*_mark` is what was sent live. `*_judged_*_mark` is what the image said, also when it came too late to send. A late
+    image that was good has its number in `refused_fine_*` (X:68, A:52-54).
+- **Blinks** are marked without pads. The mark starts when the lid begins to close, which is earlier than OpenIris's
+  loss of the pupil (X:75-77, A:10-14).
+- **`pupil_mm`** is the pupil's long axis.
+- **The barcode line** is read both per eye and combined in the row's header, where 2 means unknown or that the cameras
+  differ (X:182).
+- **Times:**
+  - `mid_ns` is the middle of the exposure on the rig's clock. It is right within `mid_error_ns` only where `promised`
+    holds, by a two-step rule (X:246-254).
+  - `lab_ns` is on the lab's clock. It is an arrival time where `sample_flags` bit 2 is set (X:269-274).
+
+## 3. Goals, non-goals, anti-goals
+
+**Goals**
+- A session holding `xeyes/` is landed, verified, archived, timed, calibrated, detected and published like an OpenIris
+  session, at both 500 and 1000 images a second.
+- wl-xeyes' own marks decide which samples are usable. Its reasons are kept in the published file, so an analyst can
+  see why a sample is missing.
+- A session with several recordings, or with a pulse count that started over, is processed whole, with the gaps
+  between the pieces named. Today one restart is refused (`nwb/gather.py:719-723`).
+- The barcode places every piece. Where wl-xeyes promises a time, the two are compared, and the comparison is published.
+- Version 1 of the format is agreed with wl-xeyes: the folder name `xeyes`, the row read by name from `live.json`, and
+  the version number (A:42).
+
+**Non-goals**
+- Video, patches and `improved/<n>/` are not read. Nothing here needs the storage root, whose place in the lab is
+  undecided (X:51-52). A re-read is a later piece, chosen by number by the analyst, as wl-xeyes suggests (A:122-123).
+- `coarse` (pupil − P1) is carried into the file but not calibrated or detected on (§11, question 1).
+- A lab-time session (no sync box, no NI) is not placed by `lab_ns`. It stays tier D, as a session with any eye tracker
+  is today (`timebase/clock.py:250-259`). Placing by `lab_ns` is a named follow-up (§10).
+- The behaviour cameras (wl-xcamacq) and the eye box's own outputs are out of scope.
+
+**Anti-goals**, which would make this a failure even if it ran:
+- Treating a sample wl-xeyes marked as unusable as usable, or the reverse.
+- Letting a restart or a gap shift samples in time. A sample's time comes only from its own piece's barcode fit.
+- Changing what an OpenIris session produces. Its frozen NWB files and every OpenIris test stay as they are.
+- Reading wl-xeyes' columns by fixed offsets. They are taken by name from `live.json`, so a later row size, or
+  `improved/`'s 448 bytes, reads the same (A:120-121).
+
+## 4. Approaches (decided)
+
+1. **A second tracker behind one eye interface (chosen).** `xeyes` becomes a known system with its own reader, and
+   both trackers feed one interface. The barcode times it, and wl-xeyes' promised times are a cross-check. It is the
+   most work. It keeps the lab's rule that the barcode aligns every system, and it keeps wl-xeyes' per-sample reasons.
+2. **Timed by wl-xeyes' own clock.** The same reader, with `mid_ns` taken as the time and no barcode alignment. Its
+   timing would rest wholly on the rig's clock and the lab clock's synchronization, with nothing independent to check
+   them.
+3. **Converted to OpenIris's shape at intake.** This is fastest, but it throws away the marks, `promised` and the late
+   numbers, and carries OpenIris's "0 means not found" quirks forward.
+
+## 5. The eye interface
+
+The detectors, the consensus and the main sequence already take only gaze in degrees, a mask of usable samples, and the
+rate (`eye/detect/registry.py`, `validity.py:205-345`). The tracker-specific part sits above them. It is read in ~39
+places that name `"ohdpi"`, among them `schema/eye.py`, `schema/detect.py`, `schema/main_sequence.py`, `nwb/gather.py`,
+`timebase/bridges.py` and `schema/timebase.py:64,668`.
+
+- **One module per tracker, one shape out.** `eye/ohdpi.py` stays as OpenIris's reader. A new `eye/xeyes.py` reads
+  wl-xeyes. Each gives an `EyePiece` for each stretch of contiguous pulses:
+  - `segment_id`;
+  - `fs_hz`;
+  - the sample offsets, with any holes;
+  - the barcode bits;
+  - per eye, the raw P1 − P4 vector in pixels;
+  - per eye, a loss record: blink, feature lost, unreadable, the three `TrackerLoss` already has (`eye/ohdpi.py:274-300`);
+  - per eye, the NWB pupil columns.
+
+  xeyes adds four more:
+  - per eye, the marks as wl-xeyes wrote them;
+  - per eye, `coarse` (pupil − P1);
+  - the `promised` mask and `mid_ns`;
+  - `lab_ns` and `lab_error_ns`.
+- **The session's tracker.** A session's eye system is `xeyes` if that folder has data, else `ohdpi`. A session with
+  data in both is refused at landing with a named quarantine reason. The pipeline cannot choose between two eye
+  records, and since wl-xeyes replaces OpenIris on the rig (the requester's ruling), a session with both is a mistake.
+- **The ~39 `"ohdpi"` sites** read the session's eye system instead of the literal. A site that only OpenIris can feed
+  says so by name: the analog copy (§7.3) and the OpenIris file-name stamp.
+
+## 6. Landing, verifying, archiving
+
+- **`xeyes` joins `SYSTEMS`** (`contracts/paths.py:14`). The manifest and DONE validators, the topology scan and the
+  archive's digest map follow from that tuple. Two database enums (`schema/core.py:26`, `schema/ingest.py:140`) need an
+  ALTER on the live tables, done by the migration the repository already uses for an enum.
+- **DONE** is ours, version 1, and is verified like any system's. Its `files` cover `recordings.json`,
+  `session_over.json` and every file of each numbered folder (X:532-534). `live.json`'s CRC-32 sums (X:473) are not
+  ours to verify: BLAKE3 at landing already proves every byte.
+- **Before a session lands, the reader checks four things.** Any failure quarantines the session with the reason in
+  words, never an exception:
+  - wl-xeyes' `format` is `xeyes-files` at a version we read;
+  - `session` in each `live.json` is the manifest's session, or null for a recording started by hand. A null is taken,
+    with a warning on the session.
+  - every numbered folder that `recordings.json` calls `whole` has a `live.json`;
+  - the folders `recordings.json` calls `missing` or `empty` are noted, not refused (X:45).
+- **The archive stops treating every `*.bin` as SpikeGLX.** `archive/layout.py:168` takes `*.bin` only under
+  `spikeglx/`, beside its `.meta`. `xeyes/*/live.bin` and `exchanges.bin` are stored verbatim like any other file, and
+  their bytes are proven against DONE by the existing reconstruction. This fixes wl-xeyes' settled item 4 (A:16-17).
+- **Size.** At 500/s a 12-hour session's `live.bin` is about 9.5 GB (440 B × 500 × 43,200). At 1000/s it is 19 GB.
+  Verbatim storage is accepted for now. A typed, compressed store for `live.bin` is a follow-up (§10).
+
+## 7. Timing
+
+### 7.1 Pieces
+
+A piece is one recording's run of rows with one value of `restarts`: the pulse count rises without a restart inside it
+(X:155-161). `segment_id` is `<n>/<restarts>`, for example `1/0` or `2/0`, and is stored on `core.Segment` as OpenIris's
+file path is today.
+- Within a piece, an `absent` jump in the pulse count is a hole of that many samples.
+- A row with `came` 0 is a dropped image at its own place, carried as `FrameGap` already carries a hole
+  (`eye/ohdpi.py:62-74`).
+- A piece's samples are counted by pulse, so its `n_samples` is the pulse span. That is what `core.Segment.n_samples`
+  means today (`schema/eye.py`, the true frame span).
+
+### 7.2 The barcode
+
+- The barcode bit is the row header's `barcode`. A value of 2 (unknown, or the cameras differ) is a hole in the bit
+  stream, like a dropped frame.
+- `live.json`'s `barcode.inverted` inverts the bits. `line_bit` and `protocol` are recorded and not otherwise used.
+- `barcode.read_at`, the point in the exposure where the line is read, shifts the piece's times by that offset once it
+  is known. Today it is null in every real file (A:101-102). Null means no shift, and the piece's timing precision is
+  stated as one image period, as it is for OpenIris (`schema/timebase.py:31-36`).
+- `extract.py` gains `extract_xeyes`. `EXTRACTORS` and its equality test (`tests/timebase/test_extract.py:254-258`)
+  include it. `SystemTimebase` then fits the rate over the barcodes and the offset per piece, exactly as for OpenIris.
+  The nominal rate is `live.json`'s `rate_hz`, and the fitted rate must agree with it within the existing bound.
+- Under the NI clock, `xeyes` joins `_BY_THE_NIS_BARCODES` (`schema/timebase.py:64`).
+
+### 7.3 Not the analog copy
+
+The analog copy places an OpenIris file by its voltage output on the NI (`timebase/analog_copy.py`). wl-xeyes'
+voltage copy comes later (A:73). A wl-xeyes piece is placed only by barcode. Under the NI clock, a piece with no
+decodable barcode is rejected with the existing reason, never placed by copy.
+
+### 7.4 The cross-check
+
+- Where a piece's rows are promised, their `mid_ns` (the rig's clock) is compared with the barcode-placed session time
+  of the same rows. The comparison fits one offset and rate between the two clocks over the promised rows. It stores
+  the largest residual, how many rows it covered, and whether the residual is within the larger of one image period
+  and the rows' own `mid_error_ns`.
+- It is stored per piece (`core.Segment` gains three nullable columns, or a side table: left to the plan) and
+  published in the NWB notes.
+- **It is a check, not a tier input**, until real recordings show what it catches. A piece outside the bound is a
+  warning on the session, not a refusal. Reason: wl-xeyes says no two PCs have yet been measured (T:10), and its
+  camera delays are unmeasured.
+
+## 8. Usable samples
+
+- **Gaze** is `fine` (P1 − P4), calibrated by the existing map from the dots (`eye/calibration.py`, the eye-maps work),
+  as OpenIris's P1 − P4 is. Its sign and units do not matter to the fit, which is made per session.
+- **Usable where the fine mark is 0.** As each eye's `TrackerLoss`:
+  - **blink** is judged mark 1;
+  - **feature lost** is marks 2, 3, 4 and 6;
+  - **unreadable** is mark 7, plus any non-finite number where the mark is 0 (`check()` already refuses those, P:526-534).
+- **Late images are used** (my call): live mark 5 with judged mark 0. The image is good, and its number is in
+  `refused_fine_*` with its true `mid_ns`. Lateness mattered only live (X:68).
+- **Blink pads.** We apply our own pads, not `blink_padded` (settled, A:10-14). wl-xeyes' blink starts earlier than
+  OpenIris's, so the 50 and 80 ms (`validity.py:136-137`) were measured on the wrong onset. They stay the defaults
+  until the first real recordings are measured, and that measurement is named in §10. Because they are measured from a
+  later onset, they cover more than needed, not less.
+- **Every rule that counts samples** is checked at 1000/s one by one, not only rescaled (settled, A:18). The audit list
+  is in the intake map: U'n'Eye's network trained at 500 Hz, `min_isi_samples`, REMoDNaV's odd windows, the 400 Hz
+  decode floor, and `OVERLAP_SAMPLES`.
+  - A rule stated in samples becomes a rule in ms where its meaning is a duration.
+  - U'n'Eye at 1000/s runs on data resampled to its network's 500 Hz, or is refused at a rate it was not trained on.
+    Which of the two is left to the plan, after a measurement. It is never run silently at a rate it was not trained on.
+
+## 9. What is published
+
+- **The NWB file takes a new layout number**, the next after eye maps' 3. For a wl-xeyes session:
+  - `pupil_{eye}` is `pupil_mm`;
+  - each eye's marks (live and judged) are a column beside its validity table;
+  - `coarse` is a raw series of its own;
+  - the cross-check is in the notes;
+  - the pieces and the gaps between them are an interval table.
+  An OpenIris file changes only in its layout number. Its frozen cases still read.
+- **The listing** names the session's eye system. wl.works is told what changes, by an open amendment
+  (`docs/pending-wl-works-amendments.md`), at the merge.
+- **The several pieces of one session** go into one NWB file, on one timestamps array of session seconds, as the eye
+  series already are (`nwb/eye.py`), with the gaps empty. The single-segment refusals at `nwb/gather.py:719-723`,
+  `schema/detect.py:340,714` and `schema/main_sequence.py:151` are lifted for both trackers. Detection runs per piece,
+  and no event crosses a gap.
+
+## 10. Follow-ups named here, not built
+
+- Placing a lab-time session's eye data by `lab_ns` while the lab clock is synchronized (the clock spec's part 4c, "the
+  eye tracker awaits its host stamps").
+- Measuring the blink pads again on wl-xeyes' earlier onset, from the first real recordings.
+- Reading `improved/<n>/`, chosen by number by whoever starts the analysis.
+- A typed, compressed archive store for `live.bin`.
+- Whether the cross-check becomes a tier input.
+
+## 11. Questions the requester holds
+
+1. **`coarse` (pupil − P1).** wl-xeyes asks that we take it as a second raw definition beside P1 − P4 (A:72). This
+   design publishes it raw and does not calibrate or detect on it. Is that enough for now?
+2. **Replying to wl-xeyes for version 1.** The reply would say:
+   - we read the row by name from `live.json`, so 440 bytes, or any later size, is fine;
+   - the folder name is `xeyes`;
+   - we agree to version 1;
+   - for `improved/`, none by itself: the analyst names the number;
+   - we use late numbers.
+
+   This is sent through Xcon when the design is approved.
+
+## 12. Constraints
+
+- The repository is public: no home paths, people's names or usernames in committed files.
+- Both interpreters (3.11 and 3.13) and the reference recordings: the OpenIris reference recording must still give
+  every result it gives today.
+- The golden wl-xeyes sessions (`tests/golden/files-v1/` at 1000, 500 and `killed`, and `deeper-v1` for `DONE`) are
+  copied as fixtures, with their source commit declared in `wl.yaml`. They are tested as wl-xeyes wrote them, never
+  edited to fit (the requester's rule on fixtures).
+- Memory: a 12-hour session at 1000/s is 43 million rows. The reader maps `live.bin` and takes the columns it needs.
+  It never holds the whole file decoded. The existing budget (48 GB, shared with Kilosort) holds.
+
+## 13. How it is proved
+
+- `killed` proves that two recordings become two pieces with a named gap, and that nothing is shifted.
+- Each golden session's `what.json` names where each blink, loss, dropped and late image is. Tests check that the
+  validity mask has exactly those, and that a late image is used.
+- The 1000 and 500 sessions decode their barcodes (305419896 at 500 ms, 305419897 at 1500 ms) and pass the
+  cross-check. A test that moves `mid_ns` by more than the bound gets the warning.
+- An OpenIris session's results are unchanged, by the existing frozen NWB cases and the reference recording.
+- An end-to-end synthetic session with `xeyes/` replaces `ohdpi/` in a copy of the demo test: landed, timed, detected,
+  published.
+
+## 14. Left to the builder
+
+- Whether the cross-check lives on `core.Segment` or in a side table.
+- How U'n'Eye meets 1000/s (resample, or refuse), after measuring.
+- The order of the work. A suggested order: the archive fix and `SYSTEMS`; the reader and the pieces; timing; validity;
+  multi-piece detection; NWB.
