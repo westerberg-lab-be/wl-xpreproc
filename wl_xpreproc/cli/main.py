@@ -464,7 +464,8 @@ def main(argv: list[str] | None = None) -> int:
         "backfill", help="give the sync box's clock to every session timed before its clock was recorded (once)")
     backfill_p.add_argument("--prefix", default=DEFAULT_PREFIX)
 
-    tape_p = subparsers.add_parser("tape-manifest", help="list sessions staged for tape")
+    tape_p = subparsers.add_parser(
+        "tape-manifest", help="list archives staged for tape, a kiosk folder's leftovers among them")
     # Absent from the brief's own Step 3 snippet, which reads `args.prefix`
     # in the `tape-manifest` dispatch branch with no `add_argument` for it
     # anywhere -- the identical `AttributeError`-on-first-run shape
