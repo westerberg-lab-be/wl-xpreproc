@@ -17,13 +17,13 @@ import pathlib
 
 import datajoint as dj
 
-from wl_xpreproc.contracts.paths import SCHEMA_SYSTEMS
+from wl_xpreproc.contracts.paths import SYSTEMS
 from wl_xpreproc.schema import DEFAULT_PREFIX, pipeline
 
 schema = dj.Schema()
 logger = logging.getLogger(__name__)
 
-_SYSTEM_ENUM = "enum(" + ",".join(f"'{s}'" for s in SCHEMA_SYSTEMS) + ")"
+_SYSTEM_ENUM = "enum(" + ",".join(f"'{s}'" for s in SYSTEMS) + ")"
 
 
 @schema

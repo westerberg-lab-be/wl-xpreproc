@@ -6,7 +6,8 @@ from wl_sync.barcode import BIT_SLOT_US, decode_edges
 
 from wl_xpreproc.synth.recipe import RECIPES
 from wl_xpreproc.synth.session import generate_session
-from wl_xpreproc.contracts.paths import SYSTEMS
+from tests.xeyes_goldens import GOLDEN, WHAT
+from wl_xpreproc.contracts.paths import SYSTEMS, XEYES_SYSTEM
 from wl_xpreproc.timebase.extract import (
     EXTRACTORS,
     BitStream,
@@ -403,6 +404,13 @@ def test_decode_reliability_is_measured_on_every_system(tmp_path: Path, capsys):
             emitted = {value for value, _ in truth.barcodes}
             measured[system] = (len(recovered & emitted), len(emitted))
 
+    # xeyes: its own golden recording, against the two barcodes what.json says it carries.
+    stream = EXTRACTORS[XEYES_SYSTEM](GOLDEN["1000"] / "1" / "0")
+    measured[XEYES_SYSTEM] = (
+        len({b.value for b in decode_edges(list(stream.edges))} & {b["value"] for b in WHAT["barcodes"]}),
+        len(WHAT["barcodes"]),
+    )
+
     assert set(measured) == set(SYSTEMS), f"unmeasured: {set(SYSTEMS) - set(measured)}"
     with capsys.disabled():
         print("\n  decode reliability, clean fixtures:")
@@ -423,10 +431,16 @@ def test_every_system_can_find_its_own_recordings(tmp_path: Path):
     session_dir = next(p for p in tmp_path.iterdir() if p.is_dir())
 
     for system in SYSTEMS:
+        if system == XEYES_SYSTEM:
+            continue  # the drift recipe has no `xeyes/`; asserted apart below
         found = find_recordings(system, session_dir / system)
         assert len(found) == 1, f"{system}: found {[p.name for p in found]}"
         # And what was found is what the extractor can actually open.
         assert EXTRACTORS[system](found[0]).n_samples > 0
+
+    found = find_recordings(XEYES_SYSTEM, GOLDEN["1000"])
+    assert len(found) == 1, f"xeyes: found {[p.name for p in found]}"
+    assert EXTRACTORS[XEYES_SYSTEM](found[0]).n_samples > 0
 
 
 def test_ohdpi_is_discoverable_from_a_generated_session(tmp_path: Path):

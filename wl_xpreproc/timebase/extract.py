@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 from wl_sync.barcode import BIT_SLOT_US, FRAME_US, edges_from_samples
 
+from wl_xpreproc.contracts.paths import OPENIRIS_SYSTEM, XEYES_SYSTEM
 from wl_xpreproc.timebase.channels import bit_edges, column_chunks, n_values
 
 if TYPE_CHECKING:
@@ -61,6 +62,11 @@ class BitStream:
     #: spans, which are rounded microseconds and cannot be inverted exactly at
     #: an arbitrary rate.
     n_frames_missing: int = 0
+    #: `(start_us, end_us)` per stretch of rows that exist where the line's
+    #: level is unknown (xeyes' header barcode 2), bracketed as `gaps` are:
+    #: from the last known sample to the next known one. Not counted in
+    #: `n_frames_missing`: the rows are there, only the level is not.
+    unknown_spans: tuple[tuple[int, int], ...] = ()
 
     def __post_init__(self) -> None:
         floor = min_sample_rate_hz()
@@ -297,6 +303,82 @@ def extract_ohdpi(path: Path) -> BitStream:
     )
 
 
+def read_at_us(barcode: dict) -> int:
+    """How long after an exposure starts the barcode line is read, in microseconds.
+
+    `camera_ns`, and so a row's sample time, is the exposure's start (X:274);
+    the line is read `read_at` later. Null where wl-xeyes does not know: no
+    shift. `line_bit` and `protocol` are not read (spec section 7.2).
+    """
+    read_at = barcode.get("read_at")
+    return 0 if read_at is None else round(read_at["ns"] / 1000)
+
+
+def hold_unknown(bits: np.ndarray, offsets: np.ndarray) -> tuple[np.ndarray, list[tuple[int, int]]]:
+    """Each row's level with unknown (2) rows holding the previous known level, and the sample spans
+    where a row exists but its level is unknown.
+
+    A span runs from the last known row's sample to the next known row's sample, as a gap does. Before
+    the first known row the span starts at the first row; after the last it ends one sample past the
+    last row. Leading unknown rows take the first known level, so no edge is invented at the start.
+    """
+    bits = np.asarray(bits)
+    unknown = bits >= 2
+    if not unknown.any():
+        return bits.astype(np.uint8), []
+    n = bits.size
+    index = np.where(~unknown, np.arange(n), -1)
+    filled = np.maximum.accumulate(index)
+    known = np.flatnonzero(~unknown)
+    first = int(bits[known[0]]) if known.size else 0
+    levels = np.where(filled >= 0, bits[np.maximum(filled, 0)], first).astype(np.uint8)
+    marks = np.diff(np.concatenate(([0], unknown.view(np.uint8), [0])))
+    spans = []
+    for a, b in zip(np.flatnonzero(marks == 1), np.flatnonzero(marks == -1)):  # rows a..b-1
+        start = int(offsets[a - 1]) if a > 0 else int(offsets[a])
+        stop = int(offsets[b]) if b < n else int(offsets[n - 1]) + 1
+        spans.append((start, stop))
+    return levels, spans
+
+
+def extract_xeyes(path: Path) -> BitStream:
+    """The header barcode line out of one piece of a wl-xeyes recording.
+
+    `path` is the piece's virtual path, `<xeyes>/<number>/<restarts>` (`find_recordings`): the
+    recording's folder is `path.parent`, and the piece is the one whose `restarts` is `path.name`.
+    The trace is rebuilt at true length with `np.repeat` over `offsets()`, as `extract_ohdpi` does:
+    holes hold the previous level, go to `gaps`, and are counted in `n_frames_missing`. Rows of
+    value 2 hold the previous level and go to `unknown_spans`. Edges are timed at the sample's time
+    plus `read_at_us`, since the line is read that long after the exposure that dates the row.
+    """
+    from wl_xpreproc.eye.xeyes import open_recording
+
+    recording = open_recording(path.parent)
+    restarts = int(path.name)
+    piece = next((p for p in recording.pieces() if p.restarts == restarts), None)
+    if piece is None:
+        raise ValueError(f"{path}: the recording has no piece with restarts {restarts}")
+    shift = read_at_us(recording.about.get("barcode") or {})
+    fs_hz = piece.fs_hz
+    offsets = piece.offsets()
+    levels, held = hold_unknown(piece.barcode_bits(), offsets)
+    counts = np.diff(np.append(offsets, offsets[-1] + 1))
+    bits = np.repeat(levels, counts)
+
+    def _at(sample: int) -> int:
+        return round(int(sample) / fs_hz * 1_000_000) + shift
+
+    edges = tuple((t + shift, level) for t, level in edges_from_samples(list(bits), fs_hz=fs_hz))
+    return BitStream(
+        edges=edges,
+        fs_hz=fs_hz,
+        n_samples=int(bits.size),
+        gaps=tuple((_at(offsets[i]), _at(offsets[i + 1])) for i in np.flatnonzero(counts[:-1] > 1)),
+        n_frames_missing=int(counts.sum() - counts.size),
+        unknown_spans=tuple((_at(a), _at(b)) for a, b in held),
+    )
+
+
 def extract_bcam(sidecar_path: Path) -> BitStream:
     """The barcode line out of a behaviour-camera sidecar.
 
@@ -367,8 +449,9 @@ EXTRACTORS: dict[str, Callable[[Path], BitStream]] = {
     "syncbox": extract_syncbox,
     "spikeglx": extract_spikeglx,
     "rhs": extract_rhs,
-    "ohdpi": extract_ohdpi,
+    OPENIRIS_SYSTEM: extract_ohdpi,
     "bcam": extract_bcam,
+    XEYES_SYSTEM: extract_xeyes,
 }
 
 
@@ -389,7 +472,7 @@ _RECORDING_GLOBS: dict[str, str] = {
     # OpenIris writes `<session>.txt`. NOT "*.csv", which this shipped with and
     # which matches nothing real -- `find_recordings` returned an empty list on
     # every genuine session.
-    "ohdpi": "*.txt",
+    OPENIRIS_SYSTEM: "*.txt",
     "bcam": "*.yaml",
 }
 
@@ -407,7 +490,7 @@ _RECORDING_GLOBS: dict[str, str] = {
 # the shape of defect this repository keeps finding (Controller ruling,
 # 2026-08-30, task 2).
 _RECORDING_EXCLUDE_SUFFIXES: dict[str, tuple[str, ...]] = {
-    "ohdpi": ("-events.txt",),
+    OPENIRIS_SYSTEM: ("-events.txt",),
 }
 
 
@@ -438,6 +521,16 @@ def find_recordings(system: str, system_dir: Path) -> list[Path]:
             child
             for child in system_dir.iterdir()
             if child.is_dir() and (child / INFO_FILENAME).is_file()
+        )
+
+    if system == XEYES_SYSTEM:
+        # One virtual path per piece: `<system_dir>/<number>/<restarts>`, which no file is named.
+        from wl_xpreproc.eye.xeyes import read_xeyes
+
+        return sorted(
+            (system_dir / str(recording.number) / str(piece.restarts)
+             for recording in read_xeyes(system_dir) for piece in recording.pieces()),
+            key=lambda p: (int(p.parent.name), int(p.name)),
         )
 
     excluded = _RECORDING_EXCLUDE_SUFFIXES.get(system, ())

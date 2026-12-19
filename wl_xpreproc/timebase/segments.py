@@ -846,7 +846,7 @@ def scan_recording(system: str, path: Path) -> RecordingScan:
 
     stream = EXTRACTORS[system](path)
     decoded = decode_edges(list(stream.edges))
-    kept = tuple(b for b in decoded if barcode_clear_of_gaps(b, stream.gaps))
+    kept = tuple(b for b in decoded if barcode_clear_of_gaps(b, stream.gaps + stream.unknown_spans))
     return RecordingScan(path=path, stream=stream, barcodes=kept, n_barcodes_dropped=len(decoded) - len(kept))
 
 

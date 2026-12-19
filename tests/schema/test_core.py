@@ -3,7 +3,7 @@ import datetime
 
 import pytest
 
-from wl_xpreproc.contracts.paths import SCHEMA_SYSTEMS
+from wl_xpreproc.contracts.paths import SYSTEMS
 
 
 @pytest.fixture(scope="module")
@@ -183,10 +183,7 @@ def test_only_known_systems_are_accepted(core, a_session):
 
 def test_system_enum_matches_the_frozen_contract(core, enum_values):
     """SYSTEMS is a frozen interface (section 3.5, directory layout). The schema
-    must not drift from it — in either direction. It declares
-    `SCHEMA_SYSTEMS`, which is `SYSTEMS` and `xeyes` after it: the database
-    takes `xeyes` before any code writes it (`schema/systems_enum.py`).
-
+    must not drift from it — in either direction.
     The enum is parsed and compared as a SET. Until 2026-08-14 this looped
     `assert system in declared` over the raw declaration string, which is a
     substring test wearing an exactness claim: `enum('spikeglxx','rhs')` would
@@ -196,9 +193,9 @@ def test_system_enum_matches_the_frozen_contract(core, enum_values):
     ways this drifts.
     """
     declared = core.AcquisitionSystem.heading["system"].type
-    assert enum_values(declared) == set(SCHEMA_SYSTEMS), (
+    assert enum_values(declared) == set(SYSTEMS), (
         f"the schema's enum {enum_values(declared)} and the frozen SYSTEMS "
-        f"contract {set(SCHEMA_SYSTEMS)} have drifted apart"
+        f"contract {set(SYSTEMS)} have drifted apart"
     )
 
 

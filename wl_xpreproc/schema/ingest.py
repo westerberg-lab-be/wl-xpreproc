@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import datajoint as dj
 
-from wl_xpreproc.contracts.paths import SCHEMA_SYSTEMS, XCON_DIRNAME
+from wl_xpreproc.contracts.paths import SYSTEMS, XCON_DIRNAME
 from wl_xpreproc.schema import DEFAULT_PREFIX, pipeline
 
 schema = dj.Schema()
@@ -155,9 +155,7 @@ class Quarantine(dj.Manual):
     """
 
 
-# `SCHEMA_SYSTEMS`, not `SYSTEMS`: the database takes `xeyes` before any code
-# writes it (`schema/systems_enum.py`).
-_WAIVABLE_ENUM = "enum(" + ",".join(f"'{name}'" for name in (*SCHEMA_SYSTEMS, XCON_DIRNAME)) + ")"
+_WAIVABLE_ENUM = "enum(" + ",".join(f"'{name}'" for name in (*SYSTEMS, XCON_DIRNAME)) + ")"
 
 
 @schema
