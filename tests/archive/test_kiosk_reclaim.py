@@ -659,8 +659,9 @@ def test_a_manifest_any_copy_holds_otherwise_refuses_freeing_naming_that_copy(ki
 
     refusal = _refused_and_untouched(kiosk_dir, nas_root, prefix)
 
-    assert "monkA/session_manifest.yaml" in refusal
-    assert f"monkA's lab day {DAY2}" in refusal and f"monkA's lab day {DAY1}" not in refusal
+    where = f"monkA's lab day {DAY2} ({SUBJECTS['monkA']} @ {DAY_TIMES[DAY2]:%Y-%m-%d %H:%M})"
+    assert refusal == (f"1 file(s) no marker names differ between the archived copies, the kiosk folder's "
+                       f"matching another copy's: monkA/session_manifest.yaml (in {where}). {DISAGREE_NEXT}")
 
 
 def test_a_kiosk_file_the_copies_recorded_apart_blocks_freeing_naming_the_copy(kiosk, prefix):
@@ -685,8 +686,29 @@ def test_a_kiosk_file_the_copies_recorded_apart_blocks_freeing_naming_the_copy(k
 
     where = f"monkB's lab day {DAY2} ({SUBJECTS['monkB']} @ {DAY_TIMES[DAY2]:%Y-%m-%d %H:%M})"
     assert blockers == [f"kiosk/words.jsonl differs from what {where} recorded, though the other copies recorded "
-                        "it as it is: the copies disagree"]
+                        f"it as it is: the copies disagree. {DISAGREE_NEXT}"]
     assert _refused_and_untouched(kiosk_dir, nas_root, prefix) == blockers[0]
+
+
+#: What a disagreement between copies asks of a person (the review's M2):
+#: waiting never clears it.
+DISAGREE_NEXT = ("Waiting will not clear this: the copies were archived from this one folder, so a person must find "
+                 "out why they differ before the folder can be freed")
+
+
+def test_a_file_every_copy_holds_otherwise_is_counted_once_and_would_be_lost(kiosk, prefix):
+    """An animal's manifest changed in the kiosk folder after both its day
+    copies were archived: it differs from every copy's, so freeing would lose
+    it, and it is one file, however many copies hold it (the review's M2)."""
+    root, kiosk_dir, nas_root = kiosk()
+    _all_ready(root, nas_root, prefix)
+    manifest = kiosk_dir / "monkB" / "session_manifest.yaml"
+    manifest.write_bytes(manifest.read_bytes() + b"# edited after landing\n")
+
+    refusal = _refused_and_untouched(kiosk_dir, nas_root, prefix)
+
+    assert refusal == ("1 file(s) no marker names differ from every archived copy of them, so freeing would lose "
+                       "them: monkB/session_manifest.yaml")
 
 
 def test_a_leftovers_archive_that_keeps_failing_verification_is_named_with_why(kiosk, prefix):

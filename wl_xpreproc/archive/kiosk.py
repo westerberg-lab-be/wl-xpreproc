@@ -89,6 +89,12 @@ class _Assessment:
     leftover_files: dict[str, str] = field(default_factory=dict)
 
 
+#: What a disagreement between archived copies asks of a person: nothing a
+#: later scan does clears it (the review's M2).
+DISAGREE_NEXT = ("Waiting will not clear this: the copies were archived from this one folder, so a person must find "
+                 "out why they differ before the folder can be freed")
+
+
 def _shown(names: list[str]) -> str:
     return ", ".join(names[:_SHOWN]) + (", ..." if len(names) > _SHOWN else "")
 
@@ -346,7 +352,7 @@ def _assess(kiosk_dir: Path, prefix: str) -> _Assessment:
             # recorded other bytes means the shared record changed between
             # copies, which a person must look at before the folder goes.
             disagree.append(f"{relative} differs from what {_shown(apart)} recorded, though the other copies "
-                            "recorded it as it is: the copies disagree")
+                            f"recorded it as it is: the copies disagree. {DISAGREE_NEXT}")
     found.blockers += [f"{top}/: {len(names_)} file(s) differ from what their archived copies recorded: "
                        f"{_shown(names_)}" for top, names_ in changed.items()]
     found.blockers += disagree
@@ -402,10 +408,15 @@ def free_kiosk(kiosk_dir: Path, *, nas_root: Path, prefix: str = DEFAULT_PREFIX,
     # copy of each. A rebuild that raises is a disagreement, not a crash.
     # Every copy holding such a file is compared, not the first alone: a copy
     # that differs means the folder and the copies disagree, and the refusal
-    # names that copy (the deferred minor A2).
-    changed = []
+    # names that copy (the deferred minor A2). A file every copy holds
+    # otherwise would be lost; one only some copies hold otherwise is kept as
+    # it is by the rest, so the refusal says the copies disagree instead, and
+    # each counts once however many copies hold it (the review's M2).
+    lost: list[str] = []
+    disagree = []
     for relative, place, holding in found.unrecorded:
         now = blake3_file(kiosk_dir / relative)
+        apart = []
         for copy in holding:
             artifact = artifacts[(copy.key["subject"], copy.key["session_datetime"])]
             try:
@@ -413,10 +424,17 @@ def free_kiosk(kiosk_dir: Path, *, nas_root: Path, prefix: str = DEFAULT_PREFIX,
             except Exception:  # noqa: BLE001 -- nothing is changed yet, and the refusal says so
                 same = False
             if not same:
-                changed.append(f"{relative} (in {copy.where})")
-    if changed:
-        raise Refused(f"{len(changed)} file(s) no marker names differ from the archive's copy of them, so "
-                      f"freeing would lose them: {_shown(changed)}")
+                apart.append(copy.where)
+        if len(apart) == len(holding):
+            lost.append(relative)
+        elif apart:
+            disagree.append(f"{relative} (in {_shown(apart)})")
+    if lost:
+        raise Refused(f"{len(lost)} file(s) no marker names differ from every archived copy of them, so freeing "
+                      f"would lose them: {_shown(lost)}")
+    if disagree:
+        raise Refused(f"{len(disagree)} file(s) no marker names differ between the archived copies, the kiosk "
+                      f"folder's matching another copy's: {_shown(disagree)}. {DISAGREE_NEXT}")
 
     bytes_freed = sum(path.stat().st_size for path in kiosk_dir.rglob("*") if path.is_file())
     remove_through_staging(
