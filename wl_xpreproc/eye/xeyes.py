@@ -107,7 +107,7 @@ _LOST_WHILE_RECORDING = {
     "not_noted": "words on images or samples",
 }
 
-_RECORDING_NAME = re.compile(r"[1-9]\d{0,8}")
+RECORDING_NAME = re.compile(r"[1-9]\d{0,8}")
 _TYPE = re.compile(r"([uif])(8|16|32|64)")
 # Rows read at a time where a rule runs over a whole piece, so its working
 # memory stays small however long the piece is.
@@ -405,7 +405,7 @@ def _numbered(xeyes_dir: Path) -> list[Path]:
     """The numbered folders that hold a `live.json`, in number order."""
     if not xeyes_dir.is_dir():
         return []
-    folders = [p for p in xeyes_dir.iterdir() if p.is_dir() and _RECORDING_NAME.fullmatch(p.name)]
+    folders = [p for p in xeyes_dir.iterdir() if p.is_dir() and RECORDING_NAME.fullmatch(p.name)]
     return [p for p in sorted(folders, key=lambda p: int(p.name)) if (p / "live.json").is_file()]
 
 

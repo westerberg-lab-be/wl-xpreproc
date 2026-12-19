@@ -207,3 +207,23 @@ def test_a_missing_path_is_a_verdict_not_a_crash(tmp_path):
     assert len(verdicts) == 1
     assert not verdicts[0].matched
     assert "error reconstructing file: KeyError" in verdicts[0].actual
+
+
+def test_an_archived_xeyes_session_reconstructs_against_done(tmp_path):
+    """wl-xeyes' files are stored verbatim, `live.bin` and `exchanges.bin` too, and every byte is proven
+    against its `DONE` by the same reconstruction (design spec 2026-12-19-xeyes-reader-design.md section 6)."""
+    import shutil
+
+    from tests.xeyes_goldens import GOLDEN
+
+    generate_session(tmp_path / "in", CI_RECIPE)
+    session = tmp_path / "in" / CI_RECIPE.session_id
+    shutil.copytree(GOLDEN["deeper"], session / "xeyes")
+    result = write_store(session, tmp_path / "out")
+
+    verdicts = verify_store(result.path, session)
+    assert all(v.matched for v in verdicts), [v for v in verdicts if not v.matched]
+    assert {f"xeyes/1/{name}" for name in ("live.bin", "exchanges.bin")} <= {v.relative_path for v in verdicts}
+    for name in ("1/live.bin", "1/exchanges.bin", "1/live.json", "recordings.json"):
+        assert f"xeyes/{name}" in stored_paths(result.path)
+        assert reconstruct(result.path, f"xeyes/{name}") == (session / "xeyes" / name).read_bytes()

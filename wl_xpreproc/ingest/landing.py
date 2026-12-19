@@ -57,12 +57,16 @@ from __future__ import annotations
 
 import datetime
 import hashlib
+from typing import TYPE_CHECKING
 
 from wl_xpreproc.contracts.manifest import SessionManifest
-from wl_xpreproc.contracts.paths import SessionLayout
+from wl_xpreproc.contracts.paths import XEYES_SYSTEM, SessionLayout
 from wl_xpreproc.ingest.discover import SystemState, systems_with_data
 from wl_xpreproc.ingest.verify import Integrity
 from wl_xpreproc.schema import DEFAULT_PREFIX, core, ingest, pipeline
+
+if TYPE_CHECKING:
+    from wl_xpreproc.eye.xeyes import Note
 
 # element-animal requires a birth date and does not allow null. This machine
 # cannot know one -- it is wl.works' authored record (section 11.1) -- so an
@@ -381,6 +385,30 @@ def land_session(
     )
 
     return key
+
+
+#: `core.EyeRecordingNote.note_text : varchar(1024)`.
+EYE_NOTE_TEXT_MAX_LEN = 1024
+
+
+def record_eye_notes(key: dict, notes: list[Note], prefix: str = DEFAULT_PREFIX) -> None:
+    """One `core.EyeRecordingNote` row per note `check_xeyes` gave the landed session `key`, under the `xeyes`
+    system it holds. Idempotent, as landing is: a re-run inserts nothing new. A note's words longer than the
+    column are cut to fit, never refused: the code and the place are what a query reads."""
+    core.activate(prefix=prefix)
+    core.EyeRecordingNote.insert(
+        [
+            {
+                **key,
+                "system": XEYES_SYSTEM,
+                "note_code": note.code,
+                "note_where": note.where,
+                "note_text": note.text[:EYE_NOTE_TEXT_MAX_LEN],
+            }
+            for note in notes
+        ],
+        skip_duplicates=True,
+    )
 
 
 def record_kiosk_copy(

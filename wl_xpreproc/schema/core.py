@@ -971,6 +971,23 @@ class RejectedSegment(dj.Manual):
     """
 
 
+@schema
+class EyeRecordingNote(dj.Manual):
+    definition = """
+    # What landing found in a session's wl-xeyes folder that is noted, never
+    # refused: a recording started by hand (a null session), a recording
+    # `recordings.json` calls missing or empty (design spec
+    # 2026-12-19-xeyes-reader-design.md section 6). Written once, when the
+    # session lands. Key: (subject, session_datetime, system, note_code,
+    # note_where).
+    -> AcquisitionSystem
+    note_code  : varchar(32)    # eye.xeyes.NOTE_CODES
+    note_where : varchar(64)    # "recording 2", or a piece "1/0"
+    ---
+    note_text  : varchar(1024)
+    """
+
+
 def activate(prefix: str = DEFAULT_PREFIX) -> None:
     """Bind these tables to `{prefix}core`. Idempotent."""
     pipeline.activate(prefix=prefix)

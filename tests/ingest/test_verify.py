@@ -8,16 +8,18 @@ makes, and ingest is the last moment where catching that is cheap.
 from __future__ import annotations
 
 import os
+import shutil
 
 import pytest
 import yaml
 from wl_sync.session import SessionId
 
-from wl_xpreproc.contracts.done import blake3_file
+from tests.xeyes_goldens import GOLDEN
+from wl_xpreproc.contracts.done import DoneMarker, blake3_file
 from wl_xpreproc.contracts.manifest import SessionManifest
-from wl_xpreproc.contracts.paths import SessionLayout
+from wl_xpreproc.contracts.paths import XEYES_SYSTEM, SessionLayout
 from wl_xpreproc.ingest.sentinel import MarkerState, read_marker
-from wl_xpreproc.ingest.verify import Integrity, verify_session
+from wl_xpreproc.ingest.verify import Integrity, _check_files, verify_session
 from wl_xpreproc.synth.recipe import CI_RECIPE, STIM_RECIPE
 from wl_xpreproc.synth.session import generate_session
 
@@ -492,3 +494,29 @@ def test_the_rigs_record_landed_without_is_not_judged(session):
     layout.rig_done_marker.unlink()
     assert verify_session(layout, manifest)[0] is Integrity.DECLARED_ONLY
     assert verify_session(layout, manifest, waived={"xcon"}) == (Integrity.VERIFIED, [])
+
+
+def test_deepers_done_verifies(tmp_path):
+    """wl-xeyes' `DONE` is ours, version 1, and verifies like any system's (design spec
+    2026-12-19-xeyes-reader-design.md section 6). It is YAML, never JSON."""
+    session = tmp_path / "2027-01-14_01"
+    shutil.copytree(GOLDEN["deeper"], session / "xeyes")
+    mismatches = []
+    _check_files(XEYES_SYSTEM, session / "xeyes", DoneMarker.from_yaml((session / "xeyes/DONE").read_text()), mismatches)
+    assert mismatches == []
+
+
+def test_a_session_declaring_xeyes_verifies_deepers_folder(session):
+    layout, manifest = session
+    shutil.copytree(GOLDEN["deeper"], layout.dir / XEYES_SYSTEM)
+    declared = manifest.model_copy(update={"expected_systems": [*manifest.expected_systems, XEYES_SYSTEM]})
+
+    assert verify_session(layout, declared) == (Integrity.VERIFIED, [])
+
+    live_bin = layout.dir / XEYES_SYSTEM / "1" / "live.bin"
+    flipped = bytearray(live_bin.read_bytes())
+    flipped[-1] ^= 0xFF
+    live_bin.write_bytes(bytes(flipped))
+    assert [(m.system, m.path, m.problem) for m in verify_session(layout, declared)[1]] == [
+        (XEYES_SYSTEM, "1/live.bin", "blake3"),
+    ]

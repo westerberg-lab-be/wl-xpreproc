@@ -92,3 +92,19 @@ def test_a_non_numeric_channel_count_is_refused(tmp_path):
     meta.write_text("\n".join(lines) + "\n", encoding="utf-8")
     with pytest.raises(LayoutUndetermined):
         bulk_streams(session)
+
+
+def test_live_bin_is_not_a_spikeglx_stream(tmp_path):
+    """Only SpikeGLX's `.bin` files are bulk streams. wl-xeyes' `live.bin` and `exchanges.bin` have no `.meta`
+    and are stored verbatim like any other file (design spec 2026-12-19-xeyes-reader-design.md section 6)."""
+    session_dir = tmp_path / "2027-01-14_01"
+    spikeglx = session_dir / "spikeglx"
+    spikeglx.mkdir(parents=True)
+    (spikeglx / "run_g0_t0.nidq.bin").write_bytes(b"\x00" * 2 * 3 * 4)  # 3 channels, 4 samples
+    (spikeglx / "run_g0_t0.nidq.meta").write_text("nSavedChans=3\n", encoding="utf-8")
+    recording = session_dir / "xeyes" / "1"
+    recording.mkdir(parents=True)
+    (recording / "live.bin").write_bytes(b"\x01" * 440)
+    (recording / "exchanges.bin").write_bytes(b"\x02" * 40)
+
+    assert [s.path.name for s in bulk_streams(session_dir, exclude=frozenset())] == ["run_g0_t0.nidq.bin"]

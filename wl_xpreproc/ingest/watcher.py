@@ -43,7 +43,7 @@ import blake3 as _blake3
 from wl_xpreproc.cli.doctor import scratch_headroom
 from wl_xpreproc.contracts.kiosk import KIOSK_ANIMALS_DIRNAME
 from wl_xpreproc.contracts.manifest import SCHEMA_VERSION, SessionManifest
-from wl_xpreproc.contracts.paths import MANIFEST_FILENAME, SessionLayout
+from wl_xpreproc.contracts.paths import MANIFEST_FILENAME, OPENIRIS_SYSTEM, XEYES_SYSTEM, SessionLayout
 from wl_xpreproc.ingest import landing
 from wl_xpreproc.ingest.discover import discover_topology
 from wl_xpreproc.ingest.kiosk import (
@@ -58,6 +58,7 @@ from wl_xpreproc.ingest.kiosk import (
 from wl_xpreproc.ingest.params import register_session_params
 from wl_xpreproc.ingest.sentinel import is_stalled, session_complete
 from wl_xpreproc.ingest.verify import verify_session
+from wl_xpreproc.ingest.xeyes import TWO_TRACKERS_WORDS, check_xeyes, has_eye_data
 from wl_xpreproc.schema import DEFAULT_PREFIX
 from wl_xpreproc.schema.paramset import ContentionExhausted
 
@@ -534,7 +535,39 @@ def _evaluate_session(
         # deferring a condition that might never clear.
         return Outcome.DEFERRED
 
-    landing.land_session(
+    # wl-xeyes' folder (design spec 2026-12-19-xeyes-reader-design.md
+    # sections 5 and 6). Which tracker a session has is read off the files by
+    # `has_eye_data`, never off `AcquisitionSystem`: an `xeyes/` holding only
+    # `recordings.json` beside OpenIris's data is an OpenIris session, though
+    # discovery gives it an `xeyes` row. A system the session was landed
+    # without is not judged, as it is not verified.
+    eye_notes = []
+    if XEYES_SYSTEM not in waived and has_eye_data(layout.dir, XEYES_SYSTEM):
+        if OPENIRIS_SYSTEM not in waived and has_eye_data(layout.dir, OPENIRIS_SYSTEM):
+            landing.quarantine(
+                str(session_dir),
+                reason="two_eye_trackers",
+                detail={"words": TWO_TRACKERS_WORDS},
+                prefix=prefix,
+                subject=manifest.subject,
+                session_dt=manifest.started_at,
+                now=now,
+            )
+            return Outcome.QUARANTINED
+        refusal, eye_notes = check_xeyes(layout.system_dir(XEYES_SYSTEM), str(manifest.session_id))
+        if refusal is not None:
+            landing.quarantine(
+                str(session_dir),
+                reason=refusal.reason,
+                detail={"words": refusal.words},
+                prefix=prefix,
+                subject=manifest.subject,
+                session_dt=manifest.started_at,
+                now=now,
+            )
+            return Outcome.QUARANTINED
+
+    key = landing.land_session(
         layout,
         manifest,
         discover_topology(layout, manifest, waived),
@@ -546,6 +579,7 @@ def _evaluate_session(
         prefix=prefix,
         now=now,
     )
+    landing.record_eye_notes(key, eye_notes, prefix=prefix)
     return Outcome.INGESTED
 
 
