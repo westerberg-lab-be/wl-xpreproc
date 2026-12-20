@@ -419,7 +419,8 @@ learnings:
       join before its cut sees the decode error, so a test sends it
       malformed into both the card and the log; and the NWB file's notes
       living in its published description, not the .nwb, so a notes change
-      moves no frozen file.
+      moves no frozen file; and a kiosk opening with an empty roster, which
+      the synthetic kiosk hid by writing it equal to the enrolled animals.
 
 tools:
   - name: kiosk-lane-whole-lines

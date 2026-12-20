@@ -514,11 +514,14 @@ _DRINKER_FILES = frozenset({f"{_XCON}/doses.jsonl", f"{_XCON}/{_DONE}"})
 
 def drinker_folders(kiosk_dir: Path) -> set[str]:
     """The folders of `kiosk_dir` that are a drinker's by wl-xcon's own
-    record: named on the session log's `opened` row's `roster`, named by no
-    `lane_opened` row's `animal` (an animal with no lane), holding no
-    manifest, and holding its doses alone (`_DRINKER_FILES`). wl-xcon
-    (3cbac978, `kiosk.py`) writes both rows, and so does the synthetic
-    kiosk. Any other folder outside the kiosk's shared folders and its
+    record: one of the kiosk's group, named by no `lane_opened` row's
+    `animal` (an animal with no lane), holding no manifest, and holding its
+    doses alone (`_DRINKER_FILES`). The group is the `opened` row's
+    `enrolled`, with its `roster`: wl-xcon opens a kiosk with an empty roster
+    unless the console names animals, any enrolled face may work, and a
+    roster names only enrolled animals (`identity.Group.may_work` and
+    `link.py`'s open check, b4aae09e; its XC-790). wl-xcon (3cbac978,
+    `kiosk.py`) writes both rows, and so does the synthetic kiosk. Any other folder outside the kiosk's shared folders and its
     animals' is no drinker, whatever it holds (the controller's ruling on
     the re-review's N1)."""
     from wl_xpreproc.contracts.animals import same_animal
@@ -529,14 +532,15 @@ def drinker_folders(kiosk_dir: Path) -> set[str]:
     kiosk_dir = Path(kiosk_dir)
     rows = [row for row in session_log_rows(kiosk_dir) if isinstance(row, dict)]
     opened = next((row for row in rows if row.get("kind") == "opened"), None)
-    roster = [name for name in (opened or {}).get("roster") or [] if isinstance(name, str)]
+    group = [name for key in ("enrolled", "roster") for name in (opened or {}).get(key) or []
+             if isinstance(name, str)]
     lanes = [row["animal"] for row in rows if row.get("kind") == "lane_opened" and isinstance(row.get("animal"), str)]
     found = set()
     for folder in sorted(kiosk_dir.iterdir()) if kiosk_dir.is_dir() else []:
         name = folder.name
         if not folder.is_dir() or name in {KIOSK_DIRNAME, *SYSTEMS} or (folder / MANIFEST_FILENAME).exists():
             continue
-        if not any(same_animal(name, member) for member in roster):
+        if not any(same_animal(name, member) for member in group):
             continue
         if any(same_animal(name, animal) for animal in lanes):
             continue
