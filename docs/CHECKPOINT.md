@@ -1,7 +1,27 @@
 # Where this build actually is
 
-**Last updated 2026-12-19**, describing `main` at `321ade0`: the merges of `fix/kiosk-minors` and
-`docs/wl-works-kiosk`.
+**Last updated 2026-12-20**, describing `main` at `7e0f6f7`: the merges of `fix/empty-rig-no-c`,
+`fix/torch-legacy-weights` and `fix/kiosk-drinker-enrolled`.
+- **A rig session with no trial on either side earns no C** (`94265e6`, the owner's ruling of 2026-12-19): its task
+  file and its codes both showing no trial is held at tier D, as a kiosk day with no trial is.
+- **U'n'Eye's networks read under torch 2.16** (`b745412`). CI installs torch unpinned, and 2.16 refuses checkpoints
+  saved before its zipfile format under the default `weights_only=True`; every stage running U'n'Eye failed on CI.
+  The package's own networks, held to upstream's sha256, are read with `weights_only=False`; tests that call upstream's
+  `DNN.predict` load through `tests/eye/detect/_upstream_load.py`. Lesson in `docs/learnings.md`.
+- **A kiosk's drinker is one of its enrolled animals** (`7e0f6f7`, wl-xcon's XC-790). wl-xcon opens a kiosk with an
+  empty roster unless the console names animals; `archive/kiosk.py::drinker_folders` reads the `opened` row's
+  `enrolled` with its `roster`, and the synthetic kiosk writes the roster empty. Lesson in `docs/learnings.md`.
+- Full suite on each branch: 4473 passed on 3.11 and on 3.13; the torch fix's failing tests also passed under torch
+  2.16. The crossing tests on the kiosk merge passed (64 on 3.11, 65 on 3.13). CI is green on `b745412`
+  (`gh run view 50619146155`) and `7e0f6f7` (`gh run view 50622390485`).
+- Next:
+  - wl-xeyes' reader: approved 2026-12-19, building subagent-driven on `feat/xeyes-reader` (Tasks 1-12 done); merge
+    waits on wl-xeyes' version-1 goldens and the owner's OK.
+  - Then the recording NI's landing checks (the owner's ruling of 2026-12-20), then the raw-data storage design.
+  - Eye maps (layout 3), which waits on code 101 and wl-xcon's real calibration demo.
+  - The kiosk end-to-end test, on wl-xcon's sample once its session-manifest branch merges.
+
+**Before that, `321ade0`**: the merges of `fix/kiosk-minors` and `docs/wl-works-kiosk`.
 - **The kiosk intake's deferred minors and their review's.**
   - Freeing names the archive that holds a freed day. It compares every copy of a file, says why a leftovers archive
     failed verification, and says what to do when copies disagree.
