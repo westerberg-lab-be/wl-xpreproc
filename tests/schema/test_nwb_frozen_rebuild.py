@@ -142,59 +142,119 @@ def test_the_published_eye_data_is_what_was_frozen(rebuilt, case):
         assert any(name.startswith("detections/") for name in eye)
 
 
-def _every_dataset(path: Path) -> dict:
-    """Every dataset in the file by its path, but what changes from one build to the next of the same inputs:
-    the moment it was written, each object's own id (an attribute, so never here), and the namespace cache
-    under specifications/, which is the installed pynwb's and not this layout's (3.13's newer pynwb caches
-    core 2.10.0 where the frozen files hold an older one)."""
+#: Attributes that change from one build to the next of the same inputs: each object's own id, and where the
+#: namespace cache is.
+_UNSTABLE_ATTRIBUTES = frozenset({"object_id", ".specloc"})
+
+
+def _every_value(path: Path) -> dict:
+    """Every dataset in the file by its path, and every attribute of every object as `path@name` (the root's as
+    `@name`), but what changes from one build to the next of the same inputs: the moment it was written, each
+    object's own id, references (they name places in one file, not meanings), and the namespace cache under
+    specifications/, which pynwb writes from what it has installed: the frozen files and today's both hold
+    core 2.10.0 and hdmf-common 1.9.0, but 3.13's newer pynwb caches other content under those same
+    versions."""
     import h5py
+    import numpy as np
+
+    def reference(value) -> bool:
+        if isinstance(value, (h5py.Reference, h5py.RegionReference)):
+            return True
+        return isinstance(value, np.ndarray) and (h5py.check_dtype(ref=value.dtype) is not None
+                                                  or any(isinstance(each, h5py.Reference) for each in value.flat))
 
     out = {}
-    with h5py.File(path, "r") as handle:
-        def keep(name, item):
-            if (
-                isinstance(item, h5py.Dataset)
-                and h5py.check_dtype(ref=item.dtype) is None
-                and name != "file_create_date"
-                and not name.startswith("specifications/")
-            ):
-                out[name] = item[()]
 
+    def keep(name, item):
+        if name == "specifications" or name.startswith("specifications/"):
+            return
+        if isinstance(item, h5py.Dataset) and h5py.check_dtype(ref=item.dtype) is None and name != "file_create_date":
+            out[name] = item[()]
+        for key, value in item.attrs.items():
+            if key not in _UNSTABLE_ATTRIBUTES and not reference(value):
+                out[f"{name}@{key}"] = value
+
+    with h5py.File(path, "r") as handle:
+        keep("", handle)
         handle.visititems(keep)
     return out
+
+
+#: The descriptions layout 2 reworded in every file (`intervals/trials/rig_outcome` for a kiosk's left and
+#: animal_changed, `conditions/n_trials` for a kiosk trial of no condition).
+LAYOUT_2_REWORDED = frozenset({"intervals/trials/rig_outcome@description",
+                               "processing/behavior/conditions/n_trials@description"})
+
+
+def _same(value, now) -> bool:
+    import numpy as np
+
+    value, now = np.asarray(value), np.asarray(now)
+    if value.dtype.kind == "f" and now.dtype.kind == "f":
+        return value.shape == now.shape and np.allclose(value, now, rtol=EYE_RTOL, atol=EYE_ATOL, equal_nan=True)
+    return value.shape == now.shape and np.array_equal(value, now)
+
+
+def _moved(old: dict, new: dict, skip: frozenset = frozenset()) -> list:
+    """The names both hold whose values differ, floats to a tolerance (Linux rounds a fit otherwise in its last
+    digits)."""
+    return sorted(name for name in set(old) & set(new) if name not in skip and not _same(old[name], new[name]))
+
+
+def test_the_stable_comparison_sees_a_changed_description(tmp_path):
+    """The review of task 14 (I1): a description, a unit, colnames and neurodata_type are attributes, so a
+    comparison of datasets alone would let an OpenIris file's meaning move unseen."""
+    import shutil
+
+    import h5py
+
+    (frozen,) = FOLDERS["eye"].glob("*.nwb")
+    copy = tmp_path / frozen.name
+    shutil.copyfile(frozen, copy)
+    pupil = "processing/behavior/PupilTracking/pupil_left"
+    with h5py.File(copy, "r+") as handle:
+        handle[pupil].attrs["description"] = "changed"
+        handle[f"{pupil}/data"].attrs["unit"] = "mm"
+
+    assert _moved(_every_value(frozen), _every_value(copy)) == [f"{pupil}/data@unit", f"{pupil}@description"]
 
 
 @pytest.mark.parametrize("case", [case for case in CASES if FOLDERS[case].parent.name != "v3"])
 def test_an_openiris_file_is_byte_stable_but_for_layout(rebuilt, case):
     """Design spec `2026-12-19-xeyes-reader-design.md` section 9: a file of a session with no wl-xeyes recording
-    -- OpenIris's, or none -- changes in nothing but its layout number. Every dataset of the rebuild is the frozen
-    file's, floats to a tolerance (Linux rounds a fit otherwise in its last digits), and only the identity's
-    layout has moved. A layout 1 file gains only what layout 2 added to every file: the identity's two kiosk
-    columns ('' for a rig's session)."""
-    import numpy as np
-
+    -- OpenIris's, or none -- changes in nothing but its layout number. Every dataset and every attribute of
+    the rebuild is the frozen file's, floats to a tolerance (Linux rounds a fit otherwise in its last digits),
+    and only the identity's layout has moved. A layout 1 file gains only what layout 2 added to every file: the
+    identity's two kiosk columns ('' for a rig's session), their attributes, and their two names at the end of
+    the identity's colnames."""
     from wl_xpreproc.nwb.layout import IDENTITY_PATH, LAYOUT
 
     result, _activation = rebuilt[case]
     assert result.status == "written", (result.reason, result.findings)
     (frozen,) = FOLDERS[case].glob("*.nwb")
-    old, new = _every_dataset(frozen), _every_dataset(result.path)
+    old, new = _every_value(frozen), _every_value(result.path)
     identity = IDENTITY_PATH.lstrip("/")
     layout = f"{identity}/layout"
-    since_layout_1 = {f"{identity}/kiosk_session", f"{identity}/lab_day"} if FOLDERS[case].parent.name == "v1" else set()
+    kiosk = ("kiosk_session", "lab_day")
+    from_layout_1 = FOLDERS[case].parent.name == "v1"
 
     assert set(old) - set(new) == set()
-    assert set(new) - set(old) == since_layout_1
+    gained = set(new) - set(old)
+    if from_layout_1:
+        assert {f"{identity}/{column}" for column in kiosk} <= gained
+        assert all(name.split("@", 1)[0] in {f"{identity}/{column}" for column in kiosk} for name in gained), gained
+        assert new[f"{identity}@colnames"].tolist() == [*old[f"{identity}@colnames"].tolist(), *kiosk]
+    else:
+        assert gained == set()
     assert new[layout].tolist() == [LAYOUT] and old[layout].tolist() != [LAYOUT]
-    moved = []
-    for name, value in old.items():
-        now = new[name]
-        if name == layout:
-            continue
-        if isinstance(value, np.ndarray) and value.dtype.kind == "f":
-            same = value.shape == now.shape and np.allclose(value, now, rtol=EYE_RTOL, atol=EYE_ATOL, equal_nan=True)
-        else:
-            same = np.array_equal(value, now) if isinstance(value, np.ndarray) else value == now
-        if not same:
-            moved.append(name)
-    assert moved == []
+    skip = {layout, f"{identity}@colnames"} if from_layout_1 else {layout}
+    if from_layout_1:
+        # Layout 2 reworded these two in every file, for the kiosk's two outcomes and its trials of no
+        # condition: each must now read as the layout 2 frozen file does, so nothing since has moved them.
+        (layout_2,) = FOLDERS["kiosk-day"].glob("*.nwb")
+        reworded = _every_value(layout_2)
+        for name in LAYOUT_2_REWORDED:
+            assert new[name] == reworded[name], name
+        skip |= LAYOUT_2_REWORDED
+    assert _moved(old, new, skip=frozenset(skip)) == []
+    assert sum("@" in name for name in old) > 100, "the attributes are compared"
