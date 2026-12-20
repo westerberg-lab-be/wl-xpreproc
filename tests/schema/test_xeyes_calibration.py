@@ -77,7 +77,11 @@ def sessions(dj_conn, prefix, tmp_path_factory):
     - `carry_source`: an OpenIris session, fitted, that day; `carry_dest`: an xeyes session of the same animal,
       later that day, with one dot (its own fit refused), landed and populated after the first pass;
     - `empty_xeyes`: OpenIris's session beside an `xeyes/` folder whose recordings are missing or empty, landed by
-      the watcher.
+      the watcher;
+    - `vanishing`: an OpenIris session, fitted, whose folder a test then moves away;
+    - `reclaimed_source`: an OpenIris session, fitted, whose folder is moved away after the first pass, as a
+      reclaim leaves it; `reclaimed_dest`: an OpenIris session of the same animal, later that day, with one dot,
+      landed and populated after the first pass. The folder is put back after the second.
 
     Deleted afterwards."""
     from wl_xpreproc import daemon
@@ -143,12 +147,24 @@ def sessions(dj_conn, prefix, tmp_path_factory):
     row = (ingest.Ingestion & {"session_dir": str(session_dir)}).fetch1()
     landed["empty_xeyes"] = ({name: row[name] for name in pipeline.Session.primary_key}, session_dir)
 
+    land("vanishing", *_with_dots(RECIPES["eye"], targets, HOLDS_PX))
+    reclaimed = new_animal()
+    reclaimed_first = reclaimed.session()
+    land("reclaimed_source", *_with_dots(RECIPES["eye"], targets, HOLDS_PX), session=reclaimed_first)
+
     landed.report = daemon.run_once(prefix=prefix)
 
     hold = (10.0, -5.0)
     land("carry_dest", *_with_dots(RECIPES["xeyes"], [_true(hold)], [hold]),
          session=animal.session(on=first.date))
-    landed.second_report = daemon.run_once(prefix=prefix)
+    land("reclaimed_dest", *_with_dots(RECIPES["eye"], [_true(hold)], [hold]),
+         session=reclaimed.session(on=reclaimed_first.date))
+    source_dir = landed.session_dir("reclaimed_source")
+    source_dir.rename(source_dir.with_name(source_dir.name + ".gone"))
+    try:
+        landed.second_report = daemon.run_once(prefix=prefix)
+    finally:
+        source_dir.with_name(source_dir.name + ".gone").rename(source_dir)
     yield landed
     for key, _session_dir in landed.values():
         (pipeline.Session & key).delete(prompt=False)
@@ -221,6 +237,38 @@ def test_a_map_is_never_carried_across_trackers(sessions):
     hold = (10.0, -5.0)
     chosen = resolve_calibration(np.array([hold]), np.array([_true(hold)]), None, (borrowed, when.isoformat()))
     assert chosen.source is CalibrationSource.CARRIED_FORWARD
+
+
+def test_a_fitted_map_is_carried_from_a_session_whose_folder_is_gone(sessions):
+    """The carry-forward decides a candidate's tracker from its `core.Segment` pieces, never its folder: an
+    OpenIris session whose scratch copy is gone (as a reclaim leaves it) still lends its fitted map to a later
+    OpenIris session of that day that needs one, as it always did."""
+    source, dest = sessions.key("reclaimed_source"), sessions.key("reclaimed_dest")
+    assert not _eye_errors(sessions.second_report)
+    assert _calibration(source)["left"]["calibration_source"] == "fitted"
+    row = _calibration(dest)["left"]
+    assert row["calibration_source"] == "carried_forward", row["reason"]
+    assert row["carried_from_session_datetime"] == source["session_datetime"]
+
+
+def test_a_gone_folder_with_segments_raises_and_writes_no_calibration(sessions):
+    """With its folder moved away (an unmounted share, a moved scratch root), a session whose `core.Segment` has
+    its pieces is never refused as having no recording: that would be false, and kept for good. `make()` raises,
+    as `EyeQuality.make()` does, and writes nothing."""
+    from wl_xpreproc.schema import core, eye
+
+    key, session_dir = sessions.key("vanishing"), sessions.session_dir("vanishing")
+    assert len(core.Segment & key & {"system": OPENIRIS_SYSTEM}) == 1
+    (eye.EyeCalibration & key).delete(prompt=False)
+    gone = session_dir.with_name(session_dir.name + ".gone")
+    session_dir.rename(gone)
+    try:
+        assert eye.eye_system(key) is None
+        with pytest.raises(ValueError, match="core.Segment has its pieces"):
+            eye.EyeCalibration.populate(key)
+        assert len(eye.EyeCalibration & key) == 0
+    finally:
+        gone.rename(session_dir)
 
 
 def test_an_empty_xeyes_folder_beside_openiris_data_is_openiris(sessions):

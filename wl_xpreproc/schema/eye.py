@@ -273,7 +273,9 @@ def eye_system(session_key: dict) -> str | None:
     landed one that answers both here has changed on disk, or the disk could
     not say (`has_eye_data` answers True for a fault it cannot see past).
     Every row written from the answer is kept for good, so a guess would be
-    too; raising leaves the session to the next pass.
+    too. A raise from `make()` is recorded once by the daemon, which parks
+    the job in the jobs table until a person clears it: it is not retried on
+    the next pass, and nothing is written meanwhile.
 
     `None` for a session that never landed (no `ingest.Ingestion` row)."""
     from wl_xpreproc.ingest.xeyes import has_eye_data
@@ -576,6 +578,18 @@ class EyeCalibration(dj.Computed):
             # first: they choose the words alone, never the tracker, and an
             # OpenIris session keeps the reason it always got.
             if system is None:
+                # No folder holds data, yet `core.Segment` has pieces of an
+                # eye tracker: the folder is gone or moved since they were
+                # made (an unmounted share, a moved scratch root), not
+                # empty. A refusal here would say no recording survived
+                # alignment, which is false, and would be kept for good;
+                # raised instead, as `EyeQuality.make()` does, so nothing is
+                # written (`archive/scratch.py`: a folder missing without a
+                # reclaim is treated as it always was).
+                if core.Segment & session_key & [{"system": s} for s in EYE_SYSTEMS]:
+                    raise ValueError(
+                        f"{session_dir}: no eye tracker's folder holds data, though core.Segment has its pieces"
+                    )
                 recorded = core.AcquisitionSystem & session_key & {"system": OPENIRIS_SYSTEM}
                 system = OPENIRIS_SYSTEM if recorded else XEYES_SYSTEM
             reason = _NO_SEGMENT_REASONS[system]
@@ -1225,14 +1239,14 @@ def _best_carry_forward_candidate(
 
     **The same eye tracker** (design spec `2026-12-19-xeyes-reader-design.md`
     section 8): a map is fitted to one tracker's raw signal, and is never
-    carried to a session of the other. A candidate is kept only where its own
-    `eye_system` is `system`, this session's tracker; `None` asks
-    `eye_system` for this session's. A candidate whose folder no longer holds
-    data (reclaimed from scratch) answers `None`, and is not carried: the
-    safe direction, a refusal rather than a map of unknown tracker.
+    carried to a session of the other. A candidate is kept only where it has
+    `core.Segment` pieces of `system`, this session's tracker. Decided from
+    the database, never the candidate's folder: a fitted map was fitted from
+    those pieces, and a candidate whose scratch copy was reclaimed since still
+    has them, so it is carried as it always was, and nothing about another
+    session's disk can make this one's `make()` raise. `None` restricts
+    nothing, for a caller that names no tracker.
     """
-    if system is None:
-        system = eye_system(session_key)
     candidates = (
         EyeCalibration
         & {
@@ -1249,7 +1263,12 @@ def _best_carry_forward_candidate(
         if row["session_datetime"] != this_datetime
         and row["session_datetime"].date() == this_datetime.date()
     ]
-    same_day = [row for row in same_day if eye_system(row) == system]
+    if system is not None:
+        same_day = [
+            row for row in same_day
+            if core.Segment
+            & {"subject": row["subject"], "session_datetime": row["session_datetime"], "system": system}
+        ]
     if not same_day:
         return None
 
