@@ -472,6 +472,19 @@ third_party:
       (numba below): numba 0.67 declares numpy<2.6,>=1.22, so a numpy
       release past 2.5 waits on a numba release that admits it. The ceiling
       is numba's, and this constraint does not restate it.
+  - name: blake3
+    constraint: ">=1.0,<2"
+    why: >-
+      Every checksum the package writes or verifies: ingest's DoneMarker v1
+      sums (contracts/done.py, ingest/watcher.py), the archive's copies and
+      their verification and rehydration (archive/store.py, verify.py,
+      rehydrate.py), wl-xcon's closed-session xcon/DONE (which wl-xcon declares with the
+      same package), and the behaviour-camera sidecar, whose frozen interface
+      (spec section 4.6) already specified `checksum: <blake3>` before ingest
+      existed. Measured 2026-08-15 at 1.83 GB/s against hashlib.blake2b's
+      1.15 GB/s, so a 360 GB session verifies in about 3.3 minutes. Wheels exist
+      for cp311 and cp313, which CI runs. The bound is the one pyproject.toml
+      carries; nothing above 1.x has been checked.
   - name: scipy
     constraint: ">=1.17"
     why: >-
