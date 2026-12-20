@@ -167,3 +167,14 @@ and with them the NWB builds that wait on detection: 133 tests across 15 files o
   it in `tests/eye/detect/_upstream_load.py::upstream_loads`, because the copied classifier stays upstream's
   byte for byte. When CI fails in U'n'Eye or torch alone, compare CI's torch (the install step's log) with the
   local one before anything else, and reproduce in a scratch venv holding CI's version.
+
+## A kiosk opens with an empty roster
+
+wl-xcon opens a kiosk with an empty `roster` unless the console names animals; an empty roster means any face the
+group enrolls may work (`identity.Group.may_work`, wl-xcon b4aae09e). The synthetic kiosk wrote the roster equal to
+`enrolled`, so `archive/kiosk.py::drinker_folders`, which read the roster alone, passed every test while recognising
+no drinker at a real kiosk: each drinker's folder would have kept its kiosk folder from ever being freed.
+
+- **Cost:** wl-xcon's XC-790, found by its session reading our code (2026-12-20); no test of ours could see it.
+- **Rule:** the synthetic kiosk writes the roster empty, as wl-xcon's console does. A kiosk's group is its `opened`
+  row's `enrolled` together with its `roster`; never read the roster alone.
