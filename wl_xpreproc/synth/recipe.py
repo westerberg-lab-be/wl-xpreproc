@@ -536,6 +536,14 @@ class SessionRecipe(BaseModel):
     # drop cannot express either case on purpose.
     ohdpi_dropped_frames: tuple[int, ...] = ()
 
+    # Where OpenIris's recording is split in two files, in session seconds: the
+    # first ends at the split, and the second starts one second after it, as a
+    # recording stopped and started again does (`synth/ohdpi.py::write_ohdpi`;
+    # xeyes reader design spec section 9, a session's eye data in several
+    # pieces). None writes one file, so every existing profile is
+    # byte-identical.
+    eye_split_at_s: float | None = None
+
     # The eye tracker's analog copy on the NI (`EyeCopy`). None writes the NI
     # file as before, byte for byte.
     eye_copy: EyeCopy | None = None
@@ -629,6 +637,14 @@ class SessionRecipe(BaseModel):
             )
         if self.eye_copy is not None and not {"spikeglx", OPENIRIS_SYSTEM} <= set(self.systems):
             raise ValueError("eye_copy needs spikeglx (the NI it is written on) and ohdpi (the eye it copies)")
+        if self.eye_split_at_s is not None:
+            if OPENIRIS_SYSTEM not in self.systems:
+                raise ValueError("eye_split_at_s splits OpenIris's recording, and this session records none")
+            # Both files hold samples: the first from the pre-roll to the split,
+            # the second from a second after it to the session's end.
+            if not 0.0 < self.eye_split_at_s < self.duration_s - 1.0:
+                raise ValueError(f"eye_split_at_s must leave both files inside the session: {self.eye_split_at_s} s "
+                                 f"is not between 0 s and {self.duration_s - 1.0} s")
         if self.xeyes_edits and XEYES_SYSTEM not in self.systems:
             raise ValueError("xeyes_edits edit wl-xeyes' rows, and this session records no xeyes")
         if self.rig_record is not None and not self.runs:

@@ -204,3 +204,14 @@ list is an OR of conditions, which a universal set does not take. A table restri
   2026-12-20).
 - **Rule:** restrict a `dj.U` by one query; build the OR into that query (`schema/consensus.py::
   DetectionQuality.key_source`).
+
+## Two OpenIris files of one session are not at one rate, to the last digit
+
+An OpenIris file's `fs_hz` is measured off its own `Seconds` column, so the two files of one session, one setting,
+differ in their last digits (both print as 500 Hz). A session's pieces compared for one rate by equality were refused
+"at different rates" with each named at 500 Hz.
+
+- **Cost:** a GREEN run of the multi-piece tests that refused every stage (xeyes reader Task 13, 2026-12-20).
+- **Rule:** pieces share a rate when each lies within the rig clock's 1000 ppm of the first
+  (`schema/eye.py::PIECE_RATE_TOLERANCE`), as U'n'Eye reads a stated rate. A refusal that names two equal-looking
+  rates is this.

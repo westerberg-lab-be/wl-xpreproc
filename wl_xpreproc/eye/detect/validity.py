@@ -202,6 +202,35 @@ class ValidityMask:
     region_deg: tuple[float, float]
     region_from_setup: bool
 
+    @classmethod
+    def concatenate(cls, masks: Sequence[ValidityMask]) -> ValidityMask:
+        """The masks of a session's pieces, each made alone, as one over their
+        rows end to end (xeyes reader design spec section 9): the labels
+        joined, and each fraction weighted by the samples its piece's fraction
+        was taken over, so it is still that criterion's raw count over every
+        sample. One mask is returned as it is, so a one-piece session's
+        fractions are the very numbers it always stored.
+
+        Raised where the pieces applied different screen regions: one
+        session's paramset and field give one region."""
+        if not masks:
+            raise ValueError("no mask to concatenate")
+        if len(masks) == 1:
+            return masks[0]
+        regions = {(mask.region_deg, mask.region_from_setup) for mask in masks}
+        if len(regions) > 1:
+            raise ValueError(f"the pieces' masks applied different screen regions: {sorted(regions)}")
+        counts = [len(mask.labels) for mask in masks]
+        total = sum(counts)
+        return cls(
+            labels=np.concatenate([mask.labels for mask in masks]),
+            fractions={criterion: (sum(mask.fractions[criterion] * count for mask, count in zip(masks, counts))
+                                   / total if total else 0.0)
+                       for criterion in masks[0].fractions},
+            region_deg=masks[0].region_deg,
+            region_from_setup=masks[0].region_from_setup,
+        )
+
 
 def validity_labels(
     gaze_deg: np.ndarray,

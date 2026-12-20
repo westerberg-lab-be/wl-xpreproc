@@ -106,6 +106,12 @@ OHDPI_PRE_ROLL_S = 0.6
 # matches exactly that -- NOT `ohdpi_frames.csv`, which this module wrote
 # before this task and which matched nothing real.
 FILENAME = "OpenIris-synthetic.txt"
+# The second file of a recording split in two (`SessionRecipe.eye_split_at_s`),
+# matched by the same glob.
+SECOND_FILENAME = "OpenIris-synthetic-2.txt"
+# How long after the split the second file starts: the recording stopped and
+# started again, and nothing was recorded between.
+SPLIT_GAP_S = 1.0
 
 # One eye's columns, in OpenIris's own order. Built once and reused for both
 # `Left` and `Right` below rather than written out twice, so the two halves of
@@ -420,6 +426,12 @@ def write_ohdpi(
     camera kept running through the frames that never reached disk, so the
     surviving rows' timestamps do NOT close up, and `extract_ohdpi`'s rate
     measurement depends on exactly that.
+
+    `recipe.eye_split_at_s` writes the recording as two files, `FILENAME` up
+    to the split and `SECOND_FILENAME` from `SPLIT_GAP_S` after it: one
+    session's eye data in two pieces (xeyes reader design spec section 9).
+    None, the default, writes one file as before. The first file's path is
+    returned either way.
     """
     line = _digital_line(recipe, truth, drift_ppm)
     n = len(line)
@@ -428,12 +440,6 @@ def write_ohdpi(
     # CONTIGUOUS rather than starting at any particular position.
     frame0 = 308788
     traces = eye_traces(recipe, drift_ppm)
-    t = traces.t
-    common_x, common_y = traces.common_x, traces.common_y
-    p1x_jitter_left, p1y_jitter_left = traces.p1x_jitter_left, traces.p1y_jitter_left
-    p1x_jitter_right, p1y_jitter_right = traces.p1x_jitter_right, traces.p1y_jitter_right
-    rot_x_left, rot_y_left = traces.rot_x_left, traces.rot_y_left
-    rot_x_right, rot_y_right = traces.rot_x_right, traces.rot_y_right
 
     # Skip the ROW, keep the numbering: the frame counter is the camera's own
     # and a dropped frame leaves a hole in it. Renumbering contiguously would
@@ -447,10 +453,34 @@ def write_ohdpi(
     # does not ask for gaps, so those files are byte-identical to before.
     dropped = set(recipe.ohdpi_dropped_frames)
 
-    path = dir_path / FILENAME
+    # The frames each file holds: one file, or, split (`recipe.eye_split_at_s`),
+    # the frames before the split and those from `SPLIT_GAP_S` after it, each
+    # placed as a barcode for that session time is (`_digital_line`). The
+    # camera's own counter and `Seconds` run on through the gap, as through a
+    # dropped frame.
+    if recipe.eye_split_at_s is None:
+        files = [(dir_path / FILENAME, range(n))]
+    else:
+        stop, resume = (int((apply_drift(at_s, drift_ppm) + OHDPI_PRE_ROLL_S) * OHDPI_FPS)
+                        for at_s in (recipe.eye_split_at_s, recipe.eye_split_at_s + SPLIT_GAP_S))
+        files = [(dir_path / FILENAME, range(stop)), (dir_path / SECOND_FILENAME, range(resume, n))]
+    for path, frames in files:
+        _write_rows(path, frames, dropped, line, frame0, traces)
+    return files[0][0]
+
+
+def _write_rows(path: Path, frames: range, dropped: set[int], line: list[int], frame0: int,
+                traces: EyeTraces) -> None:
+    """The header and the rows of `frames`, but those `dropped`, into `path`: `write_ohdpi`'s rows."""
+    t = traces.t
+    common_x, common_y = traces.common_x, traces.common_y
+    p1x_jitter_left, p1y_jitter_left = traces.p1x_jitter_left, traces.p1y_jitter_left
+    p1x_jitter_right, p1y_jitter_right = traces.p1x_jitter_right, traces.p1y_jitter_right
+    rot_x_left, rot_y_left = traces.rot_x_left, traces.rot_y_left
+    rot_x_right, rot_y_right = traces.rot_x_right, traces.rot_y_right
     with path.open("w", encoding="utf-8") as handle:
         handle.write(" ".join(HEADER) + "\n")
-        for i in range(n):
+        for i in frames:
             if i in dropped:
                 continue
             row: list[str] = []
@@ -475,4 +505,3 @@ def write_ohdpi(
             row += [_fmt(0.0)] * 8
             row += [_fmt(t[i]), _fmt(t[i]), _fmt(t[i])]
             handle.write(" ".join(row) + "\n")
-    return path

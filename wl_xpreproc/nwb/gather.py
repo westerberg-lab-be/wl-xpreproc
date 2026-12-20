@@ -686,25 +686,63 @@ def _rig(session_dir: Path) -> str | None:
         return None
 
 
-def _edges(times: np.ndarray, segment: dict) -> np.ndarray:
-    """Session time of every row, plus the time one sample past the last:
-    `edges[stop]` is an exclusive run's stop time."""
-    step = (segment["end_s"] - segment["start_s"]) / segment["n_samples"]
-    return np.append(times, times[-1] + step)
+@dataclasses.dataclass(frozen=True)
+class Edges:
+    """Session time where each row starts (`start[row]`), and where an
+    exclusive run stopping at `stop` ends (`stop[stop]`): the next row's
+    time within a piece, and one sample past a piece's last row at its end,
+    never the next piece's first (design spec
+    `2026-12-19-xeyes-reader-design.md` section 9). One piece's `stop` is the
+    rows' times and one sample past the last, as it always was."""
+
+    start: np.ndarray
+    stop: np.ndarray
 
 
-def _runs_to_intervals(runs, edges: np.ndarray, blocks: BlockSet, placed: slice | None = None) -> list[tuple]:
+def _edges(times: np.ndarray, pieces: list) -> Edges:
+    """`Edges` of the session's rows, `times` end to end over `pieces`
+    (`eye.PlacedPiece`): each piece ends one of its own samples past its last
+    row."""
+    stop = np.append(times, 0.0)
+    for one in pieces:
+        segment = one.segment
+        step = (segment["end_s"] - segment["start_s"]) / segment["n_samples"]
+        stop[one.rows.stop] = times[one.rows.stop - 1] + step
+    return Edges(start=times, stop=stop)
+
+
+def _pupil(pieces: list, eye: str) -> np.ndarray:
+    """One eye's pupil columns (`EyePiece.pupil`), one row per sample, the
+    pieces' end to end."""
+    found = []
+    for one in pieces:
+        columns = one.piece.pupil(eye)
+        found.append(np.column_stack([columns[name] for name in one.piece.pupil_columns(eye)]))
+    return found[0] if len(found) == 1 else np.concatenate(found)
+
+
+def _cut_to(start: int, stop: int, parts: list) -> tuple[int, int]:
+    """`[start, stop)`, which lies in one piece, cut to that piece's rows
+    inside the covered span (`detect.Covered`)."""
+    for part in parts:
+        if part.rows.start <= start < part.rows.stop:
+            return max(start, part.inside.start), min(stop, part.inside.stop)
+    return start, start
+
+
+def _runs_to_intervals(runs, edges: Edges, blocks: BlockSet, parts: list | None = None) -> list[tuple]:
     """`(start_row, stop_row, *rest)` runs, as clipped `(start_s, stop_s, *rest)`.
-    With `placed`, the rows inside the covered span (`eye.placed_rows`), each
-    run is first cut to those rows, so no stretch reaches a sample outside it
-    (amendment 58): its stop is at most one sample past the span's last."""
+    With `parts`, each piece's rows and those inside the covered span
+    (`detect.Covered`), each run is first cut to the rows inside of its own
+    piece, so no stretch reaches a sample outside it (amendment 58): its stop
+    is at most one sample past the span's last."""
     out = []
     for start, stop, *rest in runs:
-        if placed is not None:
-            start, stop = max(start, placed.start), min(stop, placed.stop)
+        if parts is not None:
+            start, stop = _cut_to(start, stop, parts)
             if stop <= start:
                 continue
-        out.extend((a, b, *rest) for a, b in blocks.clip(float(edges[start]), float(edges[stop])))
+        out.extend((a, b, *rest) for a, b in blocks.clip(float(edges.start[start]), float(edges.stop[stop])))
     return out
 
 
@@ -722,17 +760,21 @@ def _eye(session_key: dict, session_dir: Path, blocks: BlockSet, validity_idx: i
     from wl_xpreproc.schema import consensus, detect, paramset
     from wl_xpreproc.schema import eye as eye_schema
 
+    # Every piece, on one timestamps array of session seconds, the pieces'
+    # times end to end and the gaps between them empty (design spec
+    # `2026-12-19-xeyes-reader-design.md` section 9). At two rates every eye
+    # stage refused, in these words.
     try:
-        found = eye_schema.single_piece(session_key, session_dir)
-    except eye_schema.SeveralPieces as several:
-        raise Refused(str(several)) from None
-    if found is None:
+        pieces = eye_schema.session_pieces(session_key, session_dir)
+    except eye_schema.PiecesAtDifferentRates as unequal:
+        raise Refused(str(unequal)) from None
+    if not pieces:
         return None
-    segment, piece = found
-    offsets = piece.offsets()
-    times = eye_schema.row_session_times(segment, offsets)
-    edges = _edges(times, segment)
-    placed = eye_schema.placed_rows(span, segment, offsets)
+    piece = pieces[0].piece
+    times = eye_schema.session_row_times(pieces)
+    edges = _edges(times, pieces)
+    placed = detect.covered(pieces, span)
+    bounds = [one.rows for one in pieces]
     keep = blocks.contains(times)
     if not keep.any():
         # The tracker started after, or stopped before, these blocks (the
@@ -745,13 +787,12 @@ def _eye(session_key: dict, session_dir: Path, blocks: BlockSet, validity_idx: i
         # description says nothing of it (amendment 63).
         return {"no_samples": True, "outside_span": True}
     # Each duration counted in samples at the piece's rate, as the mask counted it.
-    validity_params = ValidityParams(**detect._at_piece_rate((paramset.ParamSet & {
+    validity_params = ValidityParams(**detect.at_piece_rate((paramset.ParamSet & {
         "paramset_type": "eye_validity", "paramset_idx": validity_idx}).fetch1("params"), piece))
 
     gaze, pupil, calibration, validity, repairs, calibrated = {}, {}, [], {}, {}, []
     for eye in EYES:
-        columns = piece.pupil(eye)
-        pupil[eye] = np.column_stack([columns[name] for name in piece.pupil_columns(eye)])[keep]
+        pupil[eye] = _pupil(pieces, eye)[keep]
         rows = (eye_schema.EyeCalibration & {**session_key, "eye": eye}).to_dicts()
         map_ = eye_schema._map_from_row(rows[0]) if rows else None
         if map_ is None:
@@ -760,10 +801,12 @@ def _eye(session_key: dict, session_dir: Path, blocks: BlockSet, validity_idx: i
         calibrated.append(eye)
         calibration.append({"eye": eye, **{k: v for k, v in rows[0].items() if k not in ("subject", "session_datetime", "eye")}})
         # The gaze the mask and every detector read: repaired over the span's
-        # rows alone (`detect._repaired_gaze`).
-        repaired_gaze, repaired = detect._repaired_gaze(piece, eye, map_, piece.fs_hz, validity_params, placed)
+        # rows alone, piece by piece (`detect.session_gaze`).
+        repaired_gaze, repaired = detect.session_gaze(pieces, placed, eye, map_, piece.fs_hz, validity_params)
         gaze[eye] = repaired_gaze[keep]
-        repairs[eye] = _runs_to_intervals(true_runs(repaired), edges, blocks, placed)
+        # Each piece's repairs alone, so none reaches across a gap.
+        repairs[eye] = _runs_to_intervals([(bound.start + start, bound.start + stop) for bound in bounds
+                                           for start, stop in true_runs(repaired[bound])], edges, blocks, placed)
         mask_runs = (detect.EyeValidity.Run & {**session_key, "eye": eye, "paramset_type": "eye_validity",
                                                "validity_paramset_idx": validity_idx}).to_dicts()
         # The mask withholds every row outside the span as `invalid`; cut to
@@ -786,14 +829,14 @@ def _eye(session_key: dict, session_dir: Path, blocks: BlockSet, validity_idx: i
             # Every run's start tested against the blocks at once, not one call
             # per row (design spec `2026-11-14-scaling-long-sessions-design.md`
             # section 4.9).
-            inside = blocks.contains([float(edges[row["run_start"]]) for row in rows])
-            # Each detector read the span's rows alone (amendment 58), so its
-            # events lie inside them; one that did not would be left out, not
-            # cut, since a cut event is not the one the detector measured.
-            if placed is not None:
-                inside &= np.array([placed.start <= row["run_start"] and row["run_stop"] <= placed.stop
-                                    for row in rows], dtype=bool)
-            runs = [{"start_s": float(edges[row["run_start"]]), "stop_s": float(edges[row["run_stop"]]),
+            inside = blocks.contains([float(edges.start[row["run_start"]]) for row in rows])
+            # Each detector read each piece's rows inside the span alone
+            # (amendment 58), so its events lie inside them; one that did not
+            # would be left out, not cut, since a cut event is not the one the
+            # detector measured.
+            inside &= np.array([_cut_to(row["run_start"], row["run_stop"], placed)
+                                == (row["run_start"], row["run_stop"]) for row in rows], dtype=bool)
+            runs = [{"start_s": float(edges.start[row["run_start"]]), "stop_s": float(edges.stop[row["run_stop"]]),
                      "label": row["label"], **{field: row.get(field) for field in MEASUREMENTS}}
                     for row, kept in zip(rows, inside, strict=True) if kept and row["label"] not in MASK_LABELS]
             detections.append({"name": f"{name}_{trace}",

@@ -53,11 +53,6 @@ class EyePiece(Protocol):
         """The names `pupil(eye)` is keyed by, unprefixed."""
 
 
-# How a stored reason counts a tracker's pieces. OpenIris's is the wording every
-# reason has always used.
-SEGMENT_WORDS = {OPENIRIS_SYSTEM: "ohDPI segments", XEYES_SYSTEM: "wl-xeyes pieces"}
-
-
 _FILE_EYE = {"left": "Left", "right": "Right"}
 
 

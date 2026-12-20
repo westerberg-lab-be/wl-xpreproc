@@ -37,6 +37,7 @@ by which eye folder holds data, and `eye.piece.eye_piece` opens each of its
 from __future__ import annotations
 
 import datetime
+from dataclasses import dataclass
 from pathlib import Path
 
 import datajoint as dj
@@ -62,7 +63,7 @@ from wl_xpreproc.eye.calibration import (
     validate_map,
 )
 from wl_xpreproc.eye.gaze import Signal, hold_inputs, hold_point
-from wl_xpreproc.eye.piece import SEGMENT_WORDS, EyePiece, eye_piece
+from wl_xpreproc.eye.piece import EyePiece, eye_piece
 from wl_xpreproc.eye.span import Span, clip_to_span, eye_span, inside_span, rows_inside
 from wl_xpreproc.contracts.paths import (
     EYE_SYSTEMS,
@@ -297,38 +298,76 @@ def eye_system(session_key: dict) -> str | None:
     return found[0] if found else None
 
 
-class SeveralPieces(ValueError):
-    """A session with more than one piece of its eye tracker, which the eye
-    tables after calibration do not yet read (design spec section 4.3)."""
+@dataclass(frozen=True)
+class PlacedPiece:
+    """One eye piece of a session: its `core.Segment` row, the piece
+    `eye_piece` opens from it, and `rows`, its rows within the session's
+    concatenation, the pieces' rows end to end in `start_s` order (design spec
+    `2026-12-19-xeyes-reader-design.md` section 9). Every row number the eye
+    tables after calibration store indexes that concatenation."""
+
+    segment: dict
+    piece: EyePiece
+    rows: slice
 
 
-def single_piece(session_key: dict, session_dir: Path) -> tuple[dict, EyePiece] | None:
-    """The session's one eye piece: its `core.Segment` row, and the piece
-    `eye_piece` opens from it, of the tracker `eye_system` names. `None` where
-    `core.Segment` has no piece of any eye tracker, read before the disk is.
+class PiecesAtDifferentRates(ValueError):
+    """A session whose eye pieces were taken at different rates: every stage
+    after calibration counts its durations at one rate, so each refuses it in
+    these words, which name each piece's rate."""
 
-    - **Raises `SeveralPieces`** with more than one piece, in the tracker's
-      words (`eye.piece.SEGMENT_WORDS`): the stages after calibration index
-      one piece's rows.
+
+#: How far a piece's rate may lie from its session's first piece's and still be
+#: read at that one: the rig clock's own limit, 1000 ppm (`events/rigtiming.py`),
+#: as U'n'Eye reads a stated rate (`eye/detect/uneye.py`). An OpenIris file's
+#: rate is measured off its own `Seconds` column, so two files of one tracker
+#: setting differ in their last digits.
+PIECE_RATE_TOLERANCE = 1e-3
+
+
+def session_pieces(session_key: dict, session_dir: Path) -> list[PlacedPiece]:
+    """The session's eye pieces in `start_s` order, of the tracker
+    `eye_system` names, each with its rows in their concatenation. Empty
+    where `core.Segment` has no piece of any eye tracker, read before the
+    disk is.
+
+    - **Raises `PiecesAtDifferentRates`** where a piece's rate lies further
+      than `PIECE_RATE_TOLERANCE` from the first's, in words each stage
+      stores as its refusal. Within it, every stage reads the first piece's
+      rate as every piece's.
     - **Raises `ValueError`** where no folder holds data, or another tracker's
-      folder does, though `core.Segment` has pieces: the folder has changed
-      since they were made (an unmounted share, a moved scratch root), as
-      `EyeCalibration.make()` rules. Nothing is written from it, and nothing
-      is refused for good."""
+      folder does, though `core.Segment` has pieces, or a piece it names
+      cannot be opened: the folder has changed since they were made (an
+      unmounted share, a moved scratch root), as `EyeCalibration.make()`
+      rules. Nothing is written from it, and nothing is refused for good."""
     eye_segments = core.Segment & session_key & [{"system": system} for system in EYE_SYSTEMS]
     if not eye_segments:
-        return None
+        return []
     system = eye_system(session_key)
     if system is None:
         raise ValueError(f"{session_dir}: no eye tracker's folder holds data, though core.Segment has its pieces")
-    segments = (eye_segments & {"system": system}).to_dicts()
+    segments = (eye_segments & {"system": system}).to_dicts(order_by=("start_s", "segment_id"))
     if not segments:
         raise ValueError(f"{session_dir}: core.Segment's eye pieces are not of {system}, the tracker whose folder "
                          "holds data")
-    if len(segments) > 1:
-        raise SeveralPieces(f"{len(segments)} {SEGMENT_WORDS[system]}: the eye tables assume one (section 4.3)")
-    (segment,) = segments
-    return segment, eye_piece(session_dir, system, segment["segment_id"])
+    placed, start = [], 0
+    for segment in segments:
+        piece = eye_piece(session_dir, system, segment["segment_id"])
+        placed.append(PlacedPiece(segment, piece, slice(start, start + piece.n_rows)))
+        start += piece.n_rows
+    first = placed[0].piece.fs_hz
+    if any(abs(one.piece.fs_hz - first) > PIECE_RATE_TOLERANCE * first for one in placed):
+        raise PiecesAtDifferentRates("eye pieces at different rates: " + ", ".join(
+            f"{one.piece.segment_id} at {one.piece.fs_hz:g} Hz" for one in placed))
+    return placed
+
+
+def session_row_times(pieces: list[PlacedPiece]) -> np.ndarray:
+    """Every row's session time, the pieces' end to end (`row_session_times`
+    of each, so a piece's times are its own `core.Segment`'s, never shifted
+    by the rows before it). One piece's are returned as they are."""
+    times = [row_session_times(one.segment, one.piece.offsets()) for one in pieces]
+    return times[0] if len(times) == 1 else np.concatenate(times)
 
 
 # What `EyeCalibration.make()` says where its tracker has no `core.Segment`.
@@ -689,14 +728,19 @@ def _calibrate(key: dict, signal: Signal) -> tuple[list[dict], list[dict]]:
     if signal == "coarse" and system is not None and system != XEYES_SYSTEM:
         # `CoarseCalibration.key_source` found wl-xeyes pieces in `core.Segment`,
         # and another tracker's folder holds data: the folder has changed since
-        # they were made. Raised, as `single_piece` rules, so nothing is written.
+        # they were made. Raised, as `session_pieces` rules, so nothing is written.
         raise ValueError(f"{session_dir}: core.Segment's eye pieces are not of {system}, the tracker whose folder "
                          "holds data")
-    segments = (
-        (core.Segment & {**session_key, "system": system}).to_dicts(order_by="start_s")
-        if system is not None
-        else []
-    )
+    # The dots' holds are read from the pieces the later stages read
+    # (`session_pieces`, design spec `2026-12-19-xeyes-reader-design.md`
+    # section 9). Pieces at two rates are refused in its words, as every
+    # stage after this refuses them; a folder changed since `core.Segment`
+    # was made is raised there, so nothing is written.
+    try:
+        placed = session_pieces(session_key, session_dir)
+    except PiecesAtDifferentRates as unequal:
+        return _refused_rows(session_key, str(unequal)), []
+    segments = [one.segment for one in placed]
 
     if not segments:
         # `key_source` only proves `core.AcquisitionSystem` saw SOME file
@@ -715,18 +759,13 @@ def _calibrate(key: dict, signal: Signal) -> tuple[list[dict], list[dict]]:
         # first: they choose the words alone, never the tracker, and an
         # OpenIris session keeps the reason it always got.
         if system is None:
-            # No folder holds data, yet `core.Segment` has pieces of an
-            # eye tracker: the folder is gone or moved since they were
-            # made (an unmounted share, a moved scratch root), not
-            # empty. A refusal here would say no recording survived
-            # alignment, which is false, and would be kept for good;
-            # raised instead, as `EyeQuality.make()` does, so nothing is
-            # written (`archive/scratch.py`: a folder missing without a
-            # reclaim is treated as it always was).
-            if core.Segment & session_key & [{"system": s} for s in EYE_SYSTEMS]:
-                raise ValueError(
-                    f"{session_dir}: no eye tracker's folder holds data, though core.Segment has its pieces"
-                )
+            # No folder holds data, and `core.Segment` has no eye piece:
+            # a folder gone or moved since pieces were made (an unmounted
+            # share, a moved scratch root) was raised by `session_pieces`
+            # above, never refused here, since a refusal would say no
+            # recording survived alignment, which is false, and would be
+            # kept for good (`archive/scratch.py`: a folder missing without
+            # a reclaim is treated as it always was).
             recorded = core.AcquisitionSystem & session_key & {"system": OPENIRIS_SYSTEM}
             system = OPENIRIS_SYSTEM if recorded else XEYES_SYSTEM
         reason = _NO_SEGMENT_REASONS[system]
@@ -860,7 +899,7 @@ def _calibrate(key: dict, signal: Signal) -> tuple[list[dict], list[dict]]:
     # whole loop does: which rows a window resolves to is a property of
     # the piece and the segment's timing, and only the values sampled
     # from those rows differ per eye.
-    pieces = _Pieces(session_dir, system)
+    pieces = {one.segment["segment_id"]: one.piece for one in placed}
     frame_offsets: dict[str, np.ndarray] = {}
     for t_start, t_end, target_xy, block_id, is_calibration in windows:
         segment = _containing_segment(segments, t_start, t_end)

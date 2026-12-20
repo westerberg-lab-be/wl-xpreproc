@@ -875,3 +875,22 @@ def test_a_paramset_stored_before_the_region_came_from_the_session_keeps_its_own
 
 def test_the_default_takes_the_region_from_the_session_with_a_2_degree_margin():
     assert (DEFAULT_VALIDITY_PARAMS.region_from_setup, DEFAULT_VALIDITY_PARAMS.region_margin_deg) == (True, 2.0)
+
+
+def test_masks_of_pieces_concatenate_with_each_fraction_weighted_by_its_samples():
+    """`ValidityMask.concatenate` (xeyes reader design section 9): the labels end to end, each fraction its
+    criterion's count over every sample, and one mask returned as it is."""
+    from wl_xpreproc.eye.detect.validity import ValidityMask
+
+    def mask(n, blink, region=(10.0, 8.0)):
+        return ValidityMask(labels=np.array([None] * n, dtype=object), fractions={"blink": blink, "too_fast": 0.0},
+                            region_deg=region, region_from_setup=True)
+
+    one = mask(3, 1 / 3)
+    assert ValidityMask.concatenate([one]) is one
+    joined = ValidityMask.concatenate([mask(4, 0.25), mask(6, 0.5)])
+    assert len(joined.labels) == 10
+    assert joined.fractions == {"blink": pytest.approx(0.4), "too_fast": 0.0}
+    assert (joined.region_deg, joined.region_from_setup) == ((10.0, 8.0), True)
+    with pytest.raises(ValueError, match="different screen regions"):
+        ValidityMask.concatenate([mask(4, 0.25), mask(6, 0.5, region=(9.0, 8.0))])

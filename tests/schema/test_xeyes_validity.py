@@ -152,9 +152,9 @@ def test_main_sequence_runs_on_an_xeyes_session(sessions):
         assert row["fs_hz"] == pytest.approx(500.0)
 
 
-def test_two_xeyes_pieces_are_refused_in_wl_xeyes_words(sessions):
-    """The stages after calibration read one piece until several are read (section 4.3), and say so in the
-    tracker's own words: OpenIris's are the ones every reason has used."""
+def test_session_pieces_open_each_piece_and_raise_for_one_not_on_disk(sessions):
+    """A session's pieces are read, several or one (section 9): here its one piece, its rows from the first. A
+    piece `core.Segment` names that the folder does not hold is raised, never refused, so nothing false is kept."""
     from pathlib import Path
 
     from wl_xpreproc.schema import core, eye, ingest
@@ -162,12 +162,14 @@ def test_two_xeyes_pieces_are_refused_in_wl_xeyes_words(sessions):
     key = sessions["xeyes"]
     session_dir = Path((ingest.Ingestion & key).fetch1("session_dir"))
     segment = (core.Segment & key & {"system": XEYES_SYSTEM}).fetch1()
-    assert eye.single_piece(key, session_dir)[0] == segment
-    extra = {**segment, "segment_id": "1/1"}
+    (placed,) = eye.session_pieces(key, session_dir)
+    assert (placed.segment, placed.piece.segment_id) == (segment, "1/0")
+    assert placed.rows == slice(0, placed.piece.n_rows)
+    extra = {**segment, "segment_id": "1/1", "start_s": segment["end_s"] + 1.0, "end_s": segment["end_s"] + 2.0}
     core.Segment.insert1(extra, allow_direct_insert=True)
     try:
-        with pytest.raises(eye.SeveralPieces, match=r"^2 wl-xeyes pieces: the eye tables assume one"):
-            eye.single_piece(key, session_dir)
+        with pytest.raises(ValueError, match="recording 1 has no piece 1/1"):
+            eye.session_pieces(key, session_dir)
     finally:
         (core.Segment & {name: extra[name] for name in core.Segment.primary_key}).delete(prompt=False)
 

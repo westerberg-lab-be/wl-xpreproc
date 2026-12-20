@@ -147,10 +147,10 @@ class SaccadeMainSequence(dj.Computed):
 
         session_key = {name: key[name] for name in pipeline.Session.primary_key}
         session_dir = Path((ingest.Ingestion & session_key).fetch1("session_dir"))
-        # The piece the detection read (`detect._session_piece`): its rate,
-        # and its rows' session times below.
-        segment, piece = detect._session_piece(session_key, session_dir)
-        fs_hz = piece.fs_hz
+        # The pieces the detection read (`detect.eye_pieces`): their one rate,
+        # and below their rows' session times, end to end as the runs index them.
+        pieces = detect.eye_pieces(session_key, session_dir)
+        fs_hz = pieces[0].piece.fs_hz
         runs = selected_runs((detect.EyeDetection.Run & detection_key & 'label in ("saccade", "microsaccade")')
                              .to_dicts(order_by="run_index"), fs_hz, params)
         fit = fit_session([run["amplitude_deg"] for run in runs], [run["peak_velocity_deg_s"] for run in runs],
@@ -168,8 +168,9 @@ class SaccadeMainSequence(dj.Computed):
         if curve is None:
             return
 
-        # Each saccade is placed by where it starts, in session time.
-        times = eye_schema.row_session_times(segment, piece.offsets())
+        # Each saccade is placed by where it starts, in session time: its own
+        # piece's (`eye.session_row_times`).
+        times = eye_schema.session_row_times(pieces)
         start_s = times[[run["run_start"] for run in runs]]
         amplitude = np.array([run["amplitude_deg"] for run in runs], dtype=float)
         peak = np.array([run["peak_velocity_deg_s"] for run in runs], dtype=float)
