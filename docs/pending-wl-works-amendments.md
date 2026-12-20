@@ -7,30 +7,32 @@ batches are closed; their records are kept below, because
 
 ---
 
-# OPEN — the listing names each session's eye tracker, and warns of two eye faults
+# OPEN — the listing names each session's eye tracker, and warns of eye faults
 
 **Added by the wl-xeyes reader (2026-12-20).** Opened with
 [`specs/2026-12-19-xeyes-reader-design.md`](superpowers/specs/2026-12-19-xeyes-reader-design.md), which takes the
 wl-xeyes eye tracker into the pipeline beside OpenIris. **Shipped at that merge**, not before.
 
 - **`SessionEntry` gains `eye_system`:** `"ohdpi"` (OpenIris) or `"xeyes"` (wl-xeyes), present only for a session
-  with an eye tracker and **absent**, not null, otherwise. It is decided by which eye folder holds data, never by
-  what the session declared. A session whose folders cannot say (both hold data, which landing refuses, so only a
-  folder changed since) has no `eye_system` and one `eye_recording_warning` saying so; it is listed, not left out.
-  `session_listing.json` is re-exported (the field, and the two flag codes below).
-- **Two flag codes, neither blocking anything:**
-  - `eye_recording_warning`: one for each note the eye recording carries (a recording not closed, rows cut or lost
-    while recording, a recording `recordings.json` calls missing or empty, a piece refused, and the like). Its
-    `segment_id` is the piece (`"1/0"`, recording then piece) when the note is about one piece, and null when it is
-    about the recording.
+  with an eye tracker and **absent**, not null, otherwise. It is named from the stored rows of the session's eye
+  stream (its placed pieces, else its refused ones), never from the disk and never from what the session declared,
+  so reclaiming a session's files, or an unmounted share, never changes it. A session whose stored rows name both
+  trackers (landing refuses that) has no `eye_system` and one `eye_system_unknown` flag naming them; it is listed,
+  not left out. `session_listing.json` is re-exported (the field, and the three flag codes below).
+- **Three flag codes, none blocking anything:**
+  - `eye_recording_warning`: one for each note the eye recording carries (for example a recording not closed, rows
+    cut or lost while recording, a recording `recordings.json` calls missing or empty). Its `segment_id` is the
+    piece (`"1/0"`, recording then piece) when the note is about one piece, and null when it is about the recording.
   - `eye_cross_check_outside`: one for each wl-xeyes piece whose rows, placed by the barcodes, lie farther from the
-    piece's own promised times than one image period. Its `segment_id` is that piece. It is a warning about the
-    recording's timing, never a refusal and never an input to the tier.
-- **Every OpenIris session's entry changes once, at deploy,** when it gains `eye_system: "ohdpi"`, so each of their
-  digests moves once, and each such session reappears in `GET /sessions` after the deploy. A session with no eye
-  tracker keeps its entry and its digest.
-- **A wl-xeyes session's NWB file is at layout 3**, as every file this build writes. A second branch, the one eye map per dot rerun, also claims layout 3:
-  whichever merges second renumbers, and this paragraph is corrected then.
+    piece's own promised times than the larger of one image period and the piece's own timestamp error. Its
+    `segment_id` is that piece. It is a warning about the recording's timing, never a refusal and never an input to
+    the tier.
+  - `eye_system_unknown`: the fault above.
+- **Each OpenIris session's entry gains `eye_system: "ohdpi"` once:** at deploy for a session whose eye stream is
+  already placed or refused, otherwise when it first is. Its digest moves then, and the session reappears in
+  `GET /sessions`. Nothing moves it again. A session with no eye tracker keeps its entry and its digest.
+- **A wl-xeyes session's NWB file is at layout 3**, as every file this build writes. A second branch, the one eye
+  map per dot rerun, also claims layout 3: whichever merges second renumbers, and this paragraph is corrected then.
 
 ---
 

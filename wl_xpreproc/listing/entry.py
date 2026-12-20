@@ -33,6 +33,7 @@ from wl_xpreproc.events.rigrecords import acts, change_fields
 from wl_xpreproc.events.runs import starts_inside
 from wl_xpreproc.listing import order
 
+from wl_xpreproc.contracts.paths import EYE_SYSTEMS
 from wl_xpreproc.contracts.protocol import SessionEntry
 from wl_xpreproc.montage.stored import StoredMontages, read_stored
 
@@ -103,10 +104,12 @@ class SessionFacts:
     demo: dict | None = None
     # A kiosk animal's lab day: {session_id, lab_day, others, counts, behind}; None for a rig session (kiosk intake).
     kiosk: dict | None = None
-    # The session's eye tracker (`schema/eye.py::eye_system`: `OPENIRIS_SYSTEM`, `XEYES_SYSTEM`, or None for none).
+    # The session's eye tracker, named from stored rows only, never the disk (a reclaimed scratch folder must not
+    # move the entry): the eye systems of `core.Segment` and `core.RejectedSegment` together. None until its eye stream is
+    # first placed or refused.
     eye_system: str | None = None
-    # What `eye_system` raised for it (both folders hold data, or the folder is gone but its rows are not), as
-    # words: the listing flags it and names no tracker, as it flags `rig_problems`, never crashes for every session.
+    # The eye systems, as words, when the stored rows name more than one (landing refuses that): the listing flags
+    # it as `eye_system_unknown` and names no tracker. Never a path.
     eye_fault: str | None = None
     # Its `core.EyeRecordingNote` rows as {code, where, text}, and the `timebase.XeyesCrossCheck` rows with
     # `within = 0` as {segment_id, n_rows, max_residual_us, bound_us}.
@@ -288,14 +291,15 @@ def build_entry(facts: SessionFacts) -> dict:
 def _eye_flags(facts: SessionFacts) -> list[dict]:
     """One `eye_recording_warning` per stored note, naming its piece (`segment_id`) when its place is one, `"1/0"`
     and not `"recording 2"`; one `eye_cross_check_outside` per piece whose placed times lie outside its bound."""
-    flags = [_flag("eye_recording_warning", f"the eye recording, {note['where']}: {note['text']}",
+    flags = [_flag("eye_recording_warning", f"the eye recording{', ' + note['where'] if note['where'] else ''}: {note['text']}",
                    segment_id=note["where"] if _PIECE_ID.fullmatch(note["where"]) else None)
              for note in sorted(facts.eye_notes, key=lambda note: (note["where"], note["code"]))]
     if facts.eye_fault is not None:
-        flags.append(_flag("eye_recording_warning", f"the eye tracker could not be told: {facts.eye_fault}"))
+        flags.append(_flag("eye_system_unknown", f"the session's stored eye rows name more than one eye tracker: "
+                                                 f"{facts.eye_fault}"))
     flags += [_flag("eye_cross_check_outside",
                     f"the eye piece {check['segment_id']}: its rows lie up to {check['max_residual_us']:.0f} us from "
-                    f"where its own times put them, beyond the {check['bound_us']:.0f} us of one image",
+                    f"where its own times put them, beyond its bound of {check['bound_us']:.0f} us",
                     segment_id=check["segment_id"])
               for check in sorted(facts.eye_cross_checks, key=lambda check: check["segment_id"])]
     return flags
@@ -401,7 +405,7 @@ def gather_all(keys: list[dict]) -> dict[tuple[str, datetime.datetime], SessionF
     M9)."""
     import datajoint as dj
 
-    from wl_xpreproc.schema import core, ephys, eye, ingest, pipeline, request, timebase
+    from wl_xpreproc.schema import core, ephys, ingest, pipeline, request, timebase
 
     keys = [{name: key[name] for name in ("subject", "session_datetime")} for key in keys]
     if not keys:
@@ -470,17 +474,17 @@ def gather_all(keys: list[dict]) -> dict[tuple[str, datetime.datetime], SessionF
     clocks = {_session(row): row["source"] for row in (timebase.SessionClock & keys).proj("source").to_dicts()}
     references = {_session(row): row for row in (timebase.ClockReference & keys).proj(
         "reference_time", "reference_source").to_dicts()}
-    waived = collections.defaultdict(set)
-    for row in (ingest.LandedWithout & keys).proj("system").to_dicts():
-        waived[_session(row)].add(row["system"])
+    stored_eyes = collections.defaultdict(set)
+    for table in (core.Segment, core.RejectedSegment):
+        for row in (table & keys & [{"system": system} for system in EYE_SYSTEMS]).proj().to_dicts():
+            stored_eyes[(table.__name__, _session(row))].add(row["system"])
     facts = {}
     for ingestion in (ingest.Ingestion & keys).proj("session_dir").to_dicts():
         session = _session(ingestion)
         mine = census.get(session, [])
-        try:
-            eye_kind, eye_fault = eye.eye_system_in(Path(ingestion["session_dir"]), waived[session]), None
-        except ValueError as exc:  # a faulted session is flagged; it must not stop every other's listing
-            eye_kind, eye_fault = None, str(exc)
+        named = stored_eyes[("Segment", session)] | stored_eyes[("RejectedSegment", session)]
+        eye_kind = next(iter(named)) if len(named) == 1 else None
+        eye_fault = ", ".join(sorted(named)) if len(named) > 1 else None
         facts[session] = SessionFacts(
             subject=session[0],
             session_datetime=session[1],

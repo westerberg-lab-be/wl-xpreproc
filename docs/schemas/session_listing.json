@@ -229,7 +229,8 @@
             "position_edge_inside_run",
             "probe_without_position",
             "eye_recording_warning",
-            "eye_cross_check_outside"
+            "eye_cross_check_outside",
+            "eye_system_unknown"
           ],
           "title": "Code",
           "type": "string"

@@ -59,13 +59,23 @@ def test_a_session_without_an_eye_tracker_has_no_eye_system_key():
 
 
 def test_an_eye_fault_is_one_flag_and_no_eye_system():
-    """A session whose folders cannot say which tracker it has is listed, with a flag, not left out."""
+    """A session whose stored rows name both trackers is listed, with a flag of its own that names the systems and
+    no path."""
     from wl_xpreproc.listing.entry import build_entry
 
-    entry = build_entry(_facts(eye_fault="both eye trackers' folders hold data"))
+    entry = build_entry(_facts(eye_fault=f"{OPENIRIS_SYSTEM}, {XEYES_SYSTEM}"))
     assert "eye_system" not in entry
     (flag,) = _eye_flags(entry)
-    assert flag["code"] == "eye_recording_warning" and "both eye trackers" in flag["message"]
+    assert flag["code"] == "eye_system_unknown" and XEYES_SYSTEM in flag["message"] and "/" not in flag["message"]
+
+
+def test_a_note_without_a_place_renders_cleanly():
+    from wl_xpreproc.listing.entry import build_entry
+
+    entry = build_entry(_facts(eye_system=XEYES_SYSTEM, eye_notes=[
+        {"code": "rate_off", "where": "", "text": "the fitted rate is off"}]))
+    (flag,) = _eye_flags(entry)
+    assert flag["message"] == "the eye recording: the fitted rate is off" and flag["segment_id"] is None
 
 
 def test_the_kiosk_and_eye_system_fields_are_each_dropped_when_absent():
@@ -90,28 +100,58 @@ def test_an_xeyes_session_is_listed_with_its_tracker_and_a_recordings_note(lande
     assert _dumped(noted) == noted
 
 
-def test_an_openiris_and_an_eyeless_session_are_listed_from_their_folders(dj_conn, prefix, tmp_path_factory):
+def test_the_tracker_is_named_from_stored_rows_never_the_disk(dj_conn, prefix, tmp_path_factory):
+    """Reclamation deletes the scratch folder: the entry, and its digest, must not move. A session whose eye stream
+    was only refused names its tracker from `RejectedSegment`; one whose rows name both is flagged, not left out;
+    one with neither has no `eye_system`."""
+    import shutil
+
     from tests.identities import new_animal
     from tests.schema.test_eye_populate import _land
+    from wl_xpreproc import daemon
     from wl_xpreproc.listing.entry import session_entry
-    from wl_xpreproc.schema import pipeline
+    from wl_xpreproc.listing.stage import digest
+    from wl_xpreproc.schema import core, pipeline
     from wl_xpreproc.synth.recipe import RECIPES
     from wl_xpreproc.synth.session import generate_session
-    from wl_xpreproc import daemon
 
     daemon.activate_all(prefix=prefix)
-    keys = {}
-    for name, systems in (("eye", RECIPES["eye"].systems),
-                          ("none", tuple(s for s in RECIPES["eye"].systems if s != OPENIRIS_SYSTEM))):
+    keys, dirs = {}, {}
+    no_eye = tuple(s for s in RECIPES["eye"].systems if s != OPENIRIS_SYSTEM)
+    for name, systems in (("eye", RECIPES["eye"].systems), ("refused", RECIPES["eye"].systems),
+                          ("both", RECIPES["eye"].systems), ("none", no_eye)):
         session = new_animal().session()
         recipe = RECIPES["eye"].model_copy(update={
             "subject": session.subject, "session_id": session.session_id, "systems": systems})
         root = tmp_path_factory.mktemp(name)
         generate_session(root, recipe)
+        dirs[name] = root
         keys[name] = _land(root, recipe, session.session_datetime, acquisition_systems=recipe.systems)
+    daemon.run_once(prefix=prefix)
     try:
-        assert session_entry(keys["eye"])["eye_system"] == OPENIRIS_SYSTEM
+        before = session_entry(keys["eye"])
+        assert before["eye_system"] == OPENIRIS_SYSTEM
         assert "eye_system" not in session_entry(keys["none"])
+
+        shutil.rmtree(dirs["eye"])
+        after = session_entry(keys["eye"])
+        assert after["eye_system"] == OPENIRIS_SYSTEM and digest(after) == digest(before)
+
+        # Refused only: the pieces gone, a rejection stored in their place.
+        (core.Segment & keys["refused"] & {"system": OPENIRIS_SYSTEM}).delete(prompt=False)
+        core.RejectedSegment.insert1({**keys["refused"], "system": OPENIRIS_SYSTEM, "file_path": "x.bin",
+                                      "reason": "refused"})
+        assert session_entry(keys["refused"])["eye_system"] == OPENIRIS_SYSTEM
+
+        # Both: stored rows name two trackers, which landing refuses.
+        core.AcquisitionSystem.insert1({**keys["both"], "system": XEYES_SYSTEM}, skip_duplicates=True)
+        core.RejectedSegment.insert1({**keys["both"], "system": XEYES_SYSTEM, "file_path": "y.bin",
+                                      "reason": "refused"})
+        both = session_entry(keys["both"])
+        assert "eye_system" not in both
+        (flag,) = [f for f in both["flags"] if f["code"] == "eye_system_unknown"]
+        assert OPENIRIS_SYSTEM in flag["message"] and XEYES_SYSTEM in flag["message"]
+        assert str(dirs["both"]) not in flag["message"]
     finally:
         for key in keys.values():
             (pipeline.Session & key).delete(prompt=False)

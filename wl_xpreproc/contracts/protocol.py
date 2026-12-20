@@ -746,6 +746,7 @@ ListedFlagCode = Literal[
     "probe_without_position",
     "eye_recording_warning",
     "eye_cross_check_outside",
+    "eye_system_unknown",
 ]
 
 
@@ -1150,7 +1151,7 @@ class SessionEntry(BaseModel):
     # rig session, so a rig session's entry, and its digest, are what they were
     # before the field existed (`_without_absent`).
     kiosk: ListedKiosk | None = None
-    # The session's eye tracker, decided by which eye folder holds data (`schema/eye.py::eye_system`): the two
+    # The session's eye tracker, named from the stored rows of its eye stream (placed or refused), never the disk: the two
     # names `contracts/paths.py` gives. ABSENT (not null) for a session with none, so a session without a tracker
     # keeps the entry, and the digest, it had before the field existed.
     eye_system: Literal[OPENIRIS_SYSTEM, XEYES_SYSTEM] | None = None  # type: ignore[valid-type]
