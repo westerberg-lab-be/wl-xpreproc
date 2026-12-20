@@ -144,13 +144,20 @@ def test_the_published_eye_data_is_what_was_frozen(rebuilt, case):
 
 def _every_dataset(path: Path) -> dict:
     """Every dataset in the file by its path, but what changes from one build to the next of the same inputs:
-    the moment it was written, and each object's own id (an attribute, so never here)."""
+    the moment it was written, each object's own id (an attribute, so never here), and the namespace cache
+    under specifications/, which is the installed pynwb's and not this layout's (3.13's newer pynwb caches
+    core 2.10.0 where the frozen files hold an older one)."""
     import h5py
 
     out = {}
     with h5py.File(path, "r") as handle:
         def keep(name, item):
-            if isinstance(item, h5py.Dataset) and h5py.check_dtype(ref=item.dtype) is None and name != "file_create_date":
+            if (
+                isinstance(item, h5py.Dataset)
+                and h5py.check_dtype(ref=item.dtype) is None
+                and name != "file_create_date"
+                and not name.startswith("specifications/")
+            ):
                 out[name] = item[()]
 
         handle.visititems(keep)
