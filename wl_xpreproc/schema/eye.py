@@ -71,7 +71,7 @@ from wl_xpreproc.contracts.paths import (
     XCON_MAP_FILENAME,
     XEYES_SYSTEM,
 )
-from wl_xpreproc.schema import DEFAULT_PREFIX, core, pipeline
+from wl_xpreproc.schema import DEFAULT_PREFIX, core, pipeline, with_comment
 
 schema = dj.Schema()
 
@@ -593,8 +593,14 @@ class CoarseCalibration(dj.Computed):
     # in `EyeCalibration` (design spec `2026-12-19-xeyes-reader-design.md`
     # section 8, the requester's decision of 2026-12-19). The same columns,
     # declared by the same text, so the two maps are read by one reader
-    # (`_map_from_row`) and compared column for column.
-    definition = EyeCalibration.definition
+    # (`_map_from_row`) and compared column for column, but for its first
+    # line: that is the MySQL table comment, fixed when the table is first
+    # declared, and fine's says Purkinje geometry, which pupil - P1 is not.
+    definition = with_comment(
+        EyeCalibration.definition,
+        "# Raw Purkinje geometry to degrees, per eye. Design spec section 6.",
+        "# wl-xeyes' coarse (pupil - P1) to degrees, per eye. xeyes reader spec section 8.",
+    )
 
     class BlockResidual(dj.Part):
         definition = EyeCalibration.BlockResidual.definition

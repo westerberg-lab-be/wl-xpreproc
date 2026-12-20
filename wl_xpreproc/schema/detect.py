@@ -112,7 +112,7 @@ from wl_xpreproc.eye.detect.labels import (
     runs_from_labels,
     true_runs,
 )
-from wl_xpreproc.schema import DEFAULT_PREFIX, core, paramset, pipeline
+from wl_xpreproc.schema import DEFAULT_PREFIX, core, paramset, pipeline, with_comment
 
 schema = dj.Schema()
 
@@ -468,8 +468,13 @@ class CoarseValidity(dj.Computed):
     # runs, declared by the same text, built by the same function (`_mask`)
     # from `eye.CoarseCalibration`'s map and the judged coarse mark. Nothing
     # downstream reads it: detection, the consensus and the main sequence stay
-    # on `fine`.
-    definition = EyeValidity.definition
+    # on `fine`. All but its first line, the MySQL table comment, fixed when
+    # the table is first declared: fine's would not say which signal.
+    definition = with_comment(
+        EyeValidity.definition,
+        "# Which samples are usable, per eye. Design spec section 2.",
+        "# Which wl-xeyes coarse (pupil - P1) samples are usable, per eye. xeyes reader spec section 8.",
+    )
 
     class Run(dj.Part):
         definition = EyeValidity.Run.definition

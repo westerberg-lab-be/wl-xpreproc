@@ -30,12 +30,12 @@ CARRY_HOLD = (10.0, -5.0)
 
 
 def _coarse_marked_edits(x: float, y: float) -> tuple:
-    """`xeyes_edits` for `JUDGED_BAD_ROW`'s coarse judged a lost P1 (mark 3) though sent as good, and `LATE_ROW`'s
-    coarse sent late (live mark 5, its number refused) and judged good: the row's own coarse, `(x, y)`, moved into
-    `refused_coarse`. The fine marks are left as written."""
+    """`xeyes_edits` for `JUDGED_BAD_ROW`'s coarse judged a lost P1 (mark 2, `Mark.P1_LOST`) though sent as good,
+    and `LATE_ROW`'s coarse sent late (live mark 5, its number refused) and judged good: the row's own coarse,
+    `(x, y)`, moved into `refused_coarse`. The fine marks are left as written."""
     k, m = JUDGED_BAD_ROW, LATE_ROW
     return (
-        ("left_judged_coarse_mark", k, k + 1, 3),
+        ("left_judged_coarse_mark", k, k + 1, 2),
         ("left_coarse_mark", m, m + 1, 5),
         ("left_coarse_x", m, m + 1, np.nan), ("left_coarse_y", m, m + 1, np.nan),
         ("left_refused_coarse_x", m, m + 1, x), ("left_refused_coarse_y", m, m + 1, y),
@@ -262,3 +262,16 @@ def test_coarse_carries_forward_only_a_coarse_map(sessions):
         assert (row["gx_const"], row["gx_dx"], row["gy_dy"]) == (carried["gx_const"], carried["gx_dx"],
                                                                 carried["gy_dy"])
         assert _rows(eye.EyeCalibration, dest)[eye_value]["calibration_source"] == "carried_forward"
+
+
+@pytest.mark.parametrize(("module", "table"), [("eye", "CoarseCalibration"), ("detect", "CoarseValidity")])
+def test_each_coarse_tables_comment_names_coarse(dj_conn, prefix, module, table):
+    """A table's first definition line is its MySQL comment, fixed when it is first declared, and what `describe()`
+    and `information_schema` show: each coarse table's names coarse, never fine's Purkinje geometry."""
+    import importlib
+
+    from wl_xpreproc import daemon
+
+    daemon.activate_all(prefix=prefix)
+    comment = getattr(importlib.import_module(f"wl_xpreproc.schema.{module}"), table).heading.table_status["comment"]
+    assert "coarse (pupil - P1)" in comment and "Purkinje" not in comment, comment
