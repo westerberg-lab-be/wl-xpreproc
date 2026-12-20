@@ -210,6 +210,10 @@ def _computed_tables() -> list:
         # Real as of Task 10 -- see this function's own docstring above for
         # why their position here still is not what makes them correct.
         eye.EyeCalibration,
+        # After `EyeCalibration`, as its twin for wl-xeyes' `coarse`: it
+        # carries forward only its own maps, so the order between the two
+        # changes nothing it writes.
+        eye.CoarseCalibration,
         eye.EyeQuality,
         # Real as of `314d82b`, and BELOW `eye.EyeCalibration` on purpose:
         # `EyeValidity.key_source` requires that table to have run, and
@@ -218,6 +222,9 @@ def _computed_tables() -> list:
         # two up actually costs -- it is not the same before and after the
         # M5 restriction, and both answers are recorded there.
         detect.EyeValidity,
+        # BELOW `eye.CoarseCalibration`, for `EyeValidity`'s reason: its
+        # `key_source` requires that table to have run. Nothing reads it.
+        detect.CoarseValidity,
         detect.EyeDetection,
         # BELOW `detect.EyeDetection`, and that position IS load-bearing:
         # `DetectorAgreement.key_source` is a self-join of that table's own

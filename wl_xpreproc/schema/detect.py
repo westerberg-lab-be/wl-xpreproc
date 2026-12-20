@@ -320,132 +320,185 @@ class EyeValidity(dj.Computed):
         span's rows are stored (`span_row_start`, `span_row_stop`) where they
         are not every row, so a reader can leave the rest out. Under the sync
         box the span is the whole session and nothing changes."""
-        from wl_xpreproc.eye.detect.validity import ValidityParams, validity_labels
-        from wl_xpreproc.eye.detect.velocity import velocity
-        from wl_xpreproc.schema import eye as eye_schema, ingest
-        from wl_xpreproc.eye.span import eye_span
+        _mask(self, key, "fine")
 
-        session_key = {k: key[k] for k in pipeline.Session.primary_key}
-        # `ParamSet`'s own primary key is `(paramset_type, paramset_idx)`,
-        # not `paramset_idx` alone (`paramset.py`'s own `# Key:` comment) --
-        # `register()` allocates indices independently PER `paramset_type`,
-        # so an `eye_validity` paramset and an `eye_detection` paramset
-        # routinely share the same raw index (both start at 0). Restricting
-        # by `validity_paramset_idx` alone would match BOTH once an
-        # `eye_detection` paramset exists, and `.fetch1()` would raise on
-        # the ambiguity. `key["paramset_type"]` is already `'eye_validity'`,
-        # straight from this table's own `key_source`.
-        params = ValidityParams(**(paramset.ParamSet & {
-            "paramset_type": key["paramset_type"],
-            "paramset_idx": key["validity_paramset_idx"],
-        }).fetch1("params"))
-        session_dir = Path((ingest.Ingestion & session_key).fetch1("session_dir"))
-        segment, piece = _session_piece(session_key, session_dir)
-        # `fs_hz`/`frame_gaps` describe the PIECE's own pulses, not either
-        # eye's gaze -- read once per session rather than once per eye.
-        fs_hz, frame_gaps = piece.fs_hz, piece.frame_gaps()
-        # The session's own visible field, where its config recorded one
-        # (design spec `2026-11-06-eye-lost-data-and-region-design.md` section 7).
-        setup = (core.SessionSetup & session_key).to_dicts()
-        field_deg = (setup[0]["half_field_h_deg"], setup[0]["half_field_v_deg"]) if setup else None
-        placed = eye_schema.placed_rows(eye_span(session_key, session_dir), segment, piece.offsets())
 
-        for eye_value in ("left", "right"):
-            calibration = (eye_schema.EyeCalibration & {**session_key, "eye": eye_value})
-            row = {**key, "eye": eye_value}
-            map_ = eye_schema._map_from_row(calibration.fetch1()) if calibration else None
-            if map_ is None:
-                # Three of the five criteria need degrees, so without a
-                # calibration there is no mask -- refused with a reason,
-                # never a mask built from raw pixels pretending to be one.
-                self.insert1({**row, "status": "refused", "reason":
-                              "no usable calibration, so gaze is undefined"})
-                continue
-            if placed is not None and placed.stop == placed.start:
-                self.insert1({**row, "status": "refused", "reason":
-                              "no sample of the eye tracker's recording lies inside the span its barcodes cover"})
-                continue
+def _mask(table, key: dict, signal: str) -> None:
+    """Both eyes' mask of `signal` for one session and one paramset, inserted
+    into `table`: the body of `EyeValidity.make()` (`fine`) and
+    `CoarseValidity.make()` (`coarse`), whose docstrings say what it does.
+    Each reads its own calibration table's map, and `signal`'s own loss
+    (`eye.gaze.loss_of`)."""
+    from wl_xpreproc.eye.detect.validity import ValidityParams, validity_labels
+    from wl_xpreproc.eye.detect.velocity import velocity
+    from wl_xpreproc.eye.gaze import loss_of
+    from wl_xpreproc.schema import eye as eye_schema, ingest
+    from wl_xpreproc.eye.span import eye_span
 
-            gaze, repaired = _repaired_gaze(piece, eye_value, map_, fs_hz, params, placed)
-            # Where the tracker lost the eye: OpenIris's columns by
-            # `ohdpi.TrackerLoss`'s rule, wl-xeyes' judged marks (design spec
-            # `2026-12-19-xeyes-reader-design.md` section 8).
-            loss = piece.loss(eye_value)
-            # NULL where the span holds every row (always under the sync box),
-            # so a whole span stores what no span does.
-            span_rows = ({"span_row_start": int(placed.start), "span_row_stop": int(placed.stop)}
-                         if placed is not None and (placed.start, placed.stop) != (0, len(gaze)) else {})
-            if placed is None:
-                mask = validity_labels(
-                    gaze, velocity(gaze, fs_hz), loss,
-                    frame_gaps, params, fs_hz=fs_hz, repaired=repaired, field_deg=field_deg,
-                )
-                labels = mask.labels
-                fractions = mask.fractions
-            else:
-                inside = gaze[placed]
-                mask = validity_labels(
-                    inside, velocity(inside, fs_hz), _loss_inside(loss, placed),
-                    _gaps_inside(frame_gaps, placed), params, fs_hz=fs_hz,
-                    repaired=repaired[placed], field_deg=field_deg,
-                )
-                labels = np.full(len(gaze), Label.INVALID, dtype=object)
-                labels[placed] = mask.labels
-                share = len(inside) / len(gaze)
-                fractions = {criterion: value * share for criterion, value in mask.fractions.items()}
-            # `validity_labels` returns `None` for a usable sample; encoded
-            # here as `FIXATION` ONLY for storage, because the mask's own
-            # runs must still tile `[0, n_samples)` -- `runs_from_labels`
-            # cannot encode a `None`. Unambiguous on read only because
-            # `validity_labels` never emits a REAL `fixation` verdict of its
-            # own (asserted directly, not relied on silently:
-            # `tests/schema/test_detect_populate.py::
-            # test_the_validity_mask_never_emits_a_real_fixation_label`).
-            # `runs_from_labels` normalises every element through `Label(...)`
-            # on read, so this is correct regardless of whether `np.where`'s
-            # scalar fill happens to preserve the enum wrapper or not.
-            runs = runs_from_labels(np.where(labels == None, Label.FIXATION, labels))  # noqa: E711
-            self.insert1({
-                **row, "status": "computed", "n_samples": len(labels), **span_rows,
-                "frac_glitch_repaired": float(repaired.mean()),
-                # Every one of design spec section 7's "per-criterion
-                # rejected fractions" (five, six since `non_finite`
-                # joined on 2026-09-27, and seven since `feature_lost`
-                # did on 2026-10-11). Four were `None` here, under
-                # a comment claiming `validity_labels` folded them into one
-                # combined mask before returning and so made them "not
-                # separately recoverable" -- true of the RETURN SHAPE, never
-                # of the data: all five there were then were already named
-                # locals in that function. It now returns a `ValidityMask`
-                # carrying them.
-                #
-                # ONE spread, not seven hand-written lines. `ValidityMask.
-                # fractions` is keyed by criterion name and this table's
-                # columns are `frac_` + that name, so the pairing happens
-                # once, in the function that owns the criteria. Seven columns
-                # written out by hand from a single source is the shape a
-                # copy-paste error survives in: every column still looks
-                # populated. A key naming no column raises on insert here
-                # rather than disappearing.
-                #
-                # These are RAW per-criterion counts. They overlap, and they
-                # are taken at two different stages of the mask's own
-                # construction, so they do not sum to the rejected fraction
-                # from either side -- `ValidityMask`'s docstring states both,
-                # and this table's own column comment above carries the
-                # short version for a reader looking only at the schema.
-                **{f"frac_{criterion}": value
-                   for criterion, value in fractions.items()},
-                "region_half_width_deg": mask.region_deg[0], "region_half_height_deg": mask.region_deg[1],
-                "region_from_setup": int(mask.region_from_setup),
-                "reason": "",
-            })
-            self.Run.insert(
-                ({**row, "run_index": index, "run_start": run.start,
-                  "run_stop": run.stop, "label": run.label.value}
-                 for index, run in enumerate(runs)),
-                chunk_size=INSERT_CHUNK_ROWS,
+    session_key = {k: key[k] for k in pipeline.Session.primary_key}
+    # `ParamSet`'s own primary key is `(paramset_type, paramset_idx)`,
+    # not `paramset_idx` alone (`paramset.py`'s own `# Key:` comment) --
+    # `register()` allocates indices independently PER `paramset_type`,
+    # so an `eye_validity` paramset and an `eye_detection` paramset
+    # routinely share the same raw index (both start at 0). Restricting
+    # by `validity_paramset_idx` alone would match BOTH once an
+    # `eye_detection` paramset exists, and `.fetch1()` would raise on
+    # the ambiguity. `key["paramset_type"]` is already `'eye_validity'`,
+    # straight from this table's own `key_source`.
+    params = ValidityParams(**(paramset.ParamSet & {
+        "paramset_type": key["paramset_type"],
+        "paramset_idx": key["validity_paramset_idx"],
+    }).fetch1("params"))
+    session_dir = Path((ingest.Ingestion & session_key).fetch1("session_dir"))
+    segment, piece = _session_piece(session_key, session_dir)
+    # `fs_hz`/`frame_gaps` describe the PIECE's own pulses, not either
+    # eye's gaze -- read once per session rather than once per eye.
+    fs_hz, frame_gaps = piece.fs_hz, piece.frame_gaps()
+    # The session's own visible field, where its config recorded one
+    # (design spec `2026-11-06-eye-lost-data-and-region-design.md` section 7).
+    setup = (core.SessionSetup & session_key).to_dicts()
+    field_deg = (setup[0]["half_field_h_deg"], setup[0]["half_field_v_deg"]) if setup else None
+    placed = eye_schema.placed_rows(eye_span(session_key, session_dir), segment, piece.offsets())
+    calibrations = eye_schema.CoarseCalibration if signal == "coarse" else eye_schema.EyeCalibration
+
+    for eye_value in ("left", "right"):
+        calibration = (calibrations & {**session_key, "eye": eye_value})
+        row = {**key, "eye": eye_value}
+        map_ = eye_schema._map_from_row(calibration.fetch1()) if calibration else None
+        if map_ is None:
+            # Three of the five criteria need degrees, so without a
+            # calibration there is no mask -- refused with a reason,
+            # never a mask built from raw pixels pretending to be one.
+            table.insert1({**row, "status": "refused", "reason":
+                          "no usable calibration, so gaze is undefined"})
+            continue
+        if placed is not None and placed.stop == placed.start:
+            table.insert1({**row, "status": "refused", "reason":
+                          "no sample of the eye tracker's recording lies inside the span its barcodes cover"})
+            continue
+
+        gaze, repaired = _repaired_gaze(piece, eye_value, map_, fs_hz, params, placed, signal)
+        # Where the tracker lost the eye: OpenIris's columns by
+        # `ohdpi.TrackerLoss`'s rule, wl-xeyes' judged marks (design spec
+        # `2026-12-19-xeyes-reader-design.md` section 8): the judged mark of
+        # `signal`, by the same table for `coarse` as for `fine`.
+        loss = loss_of(piece, eye_value, signal)
+        # NULL where the span holds every row (always under the sync box),
+        # so a whole span stores what no span does.
+        span_rows = ({"span_row_start": int(placed.start), "span_row_stop": int(placed.stop)}
+                     if placed is not None and (placed.start, placed.stop) != (0, len(gaze)) else {})
+        if placed is None:
+            mask = validity_labels(
+                gaze, velocity(gaze, fs_hz), loss,
+                frame_gaps, params, fs_hz=fs_hz, repaired=repaired, field_deg=field_deg,
             )
+            labels = mask.labels
+            fractions = mask.fractions
+        else:
+            inside = gaze[placed]
+            mask = validity_labels(
+                inside, velocity(inside, fs_hz), _loss_inside(loss, placed),
+                _gaps_inside(frame_gaps, placed), params, fs_hz=fs_hz,
+                repaired=repaired[placed], field_deg=field_deg,
+            )
+            labels = np.full(len(gaze), Label.INVALID, dtype=object)
+            labels[placed] = mask.labels
+            share = len(inside) / len(gaze)
+            fractions = {criterion: value * share for criterion, value in mask.fractions.items()}
+        # `validity_labels` returns `None` for a usable sample; encoded
+        # here as `FIXATION` ONLY for storage, because the mask's own
+        # runs must still tile `[0, n_samples)` -- `runs_from_labels`
+        # cannot encode a `None`. Unambiguous on read only because
+        # `validity_labels` never emits a REAL `fixation` verdict of its
+        # own (asserted directly, not relied on silently:
+        # `tests/schema/test_detect_populate.py::
+        # test_the_validity_mask_never_emits_a_real_fixation_label`).
+        # `runs_from_labels` normalises every element through `Label(...)`
+        # on read, so this is correct regardless of whether `np.where`'s
+        # scalar fill happens to preserve the enum wrapper or not.
+        runs = runs_from_labels(np.where(labels == None, Label.FIXATION, labels))  # noqa: E711
+        table.insert1({
+            **row, "status": "computed", "n_samples": len(labels), **span_rows,
+            "frac_glitch_repaired": float(repaired.mean()),
+            # Every one of design spec section 7's "per-criterion
+            # rejected fractions" (five, six since `non_finite`
+            # joined on 2026-09-27, and seven since `feature_lost`
+            # did on 2026-10-11). Four were `None` here, under
+            # a comment claiming `validity_labels` folded them into one
+            # combined mask before returning and so made them "not
+            # separately recoverable" -- true of the RETURN SHAPE, never
+            # of the data: all five there were then were already named
+            # locals in that function. It now returns a `ValidityMask`
+            # carrying them.
+            #
+            # ONE spread, not seven hand-written lines. `ValidityMask.
+            # fractions` is keyed by criterion name and this table's
+            # columns are `frac_` + that name, so the pairing happens
+            # once, in the function that owns the criteria. Seven columns
+            # written out by hand from a single source is the shape a
+            # copy-paste error survives in: every column still looks
+            # populated. A key naming no column raises on insert here
+            # rather than disappearing.
+            #
+            # These are RAW per-criterion counts. They overlap, and they
+            # are taken at two different stages of the mask's own
+            # construction, so they do not sum to the rejected fraction
+            # from either side -- `ValidityMask`'s docstring states both,
+            # and this table's own column comment above carries the
+            # short version for a reader looking only at the schema.
+            **{f"frac_{criterion}": value
+               for criterion, value in fractions.items()},
+            "region_half_width_deg": mask.region_deg[0], "region_half_height_deg": mask.region_deg[1],
+            "region_from_setup": int(mask.region_from_setup),
+            "reason": "",
+        })
+        table.Run.insert(
+            ({**row, "run_index": index, "run_start": run.start,
+              "run_stop": run.stop, "label": run.label.value}
+             for index, run in enumerate(runs)),
+            chunk_size=INSERT_CHUNK_ROWS,
+        )
+
+
+@schema
+class CoarseValidity(dj.Computed):
+    # Which samples of wl-xeyes' `coarse` (pupil - P1) are usable, per eye,
+    # beside `EyeValidity`'s mask of `fine` (design spec
+    # `2026-12-19-xeyes-reader-design.md` section 8). The same columns and
+    # runs, declared by the same text, built by the same function (`_mask`)
+    # from `eye.CoarseCalibration`'s map and the judged coarse mark. Nothing
+    # downstream reads it: detection, the consensus and the main sequence stay
+    # on `fine`.
+    definition = EyeValidity.definition
+
+    class Run(dj.Part):
+        definition = EyeValidity.Run.definition
+
+    @property
+    def key_source(self):
+        """Landed wl-xeyes sessions whose `eye.CoarseCalibration` has run, times
+        the registered `eye_validity` paramsets: `EyeValidity.key_source`,
+        keyed on the coarse map in place of `fine`'s, for its reason (a
+        refused map still reaches `make()` and gets a refused mask). Only
+        wl-xeyes sessions have a coarse map, so only they are here."""
+        from wl_xpreproc.contracts.paths import XEYES_SYSTEM
+        from wl_xpreproc.schema import eye as eye_schema, ingest
+
+        return (
+            pipeline.Session
+            & ingest.Ingestion
+            & (core.Segment & {"system": XEYES_SYSTEM})
+            & eye_schema.CoarseCalibration
+        ) * (paramset.ParamSet & {"paramset_type": "eye_validity"}).proj(
+            validity_paramset_idx="paramset_idx"
+        )
+
+    def make(self, key: dict) -> None:
+        """Both eyes' coarse mask for one session and one paramset, by
+        `EyeValidity.make()`'s rules: inside the covered span only, refused
+        with a reason where the coarse map is, and the judged coarse mark
+        read by `fine`'s table (`eye.gaze.loss_of`)."""
+        _mask(self, key, "coarse")
 
 
 def _lacks_feature_lost() -> bool:
@@ -2016,7 +2069,8 @@ def _geometry_of(params: dict) -> str:
     return geometry
 
 
-def _repaired_gaze(piece, eye: str, map_, fs_hz: float, validity_params, placed: slice | None = None):
+def _repaired_gaze(piece, eye: str, map_, fs_hz: float, validity_params, placed: slice | None = None,
+                   signal="fine"):
     """One eye's gaze in degrees, from `piece` (an `eye.piece.EyePiece`), with tracker glitches repaired, and which
     samples were: the one place `EyeValidity` and `EyeDetection` both get
     their gaze from, so the mask and every detector read the same gaze
@@ -2025,11 +2079,14 @@ def _repaired_gaze(piece, eye: str, map_, fs_hz: float, validity_params, placed:
     With `placed`, the rows inside the covered span (`eye.placed_rows`), the
     repair reads those rows alone, so no row outside the span shapes a repair
     inside it (amendment 58). The rows outside are returned as read, never
-    marked repaired; the mask withholds them all."""
+    marked repaired; the mask withholds them all.
+
+    `signal` is `fine` unless named: `CoarseValidity` masks wl-xeyes'
+    `coarse` through its own map, and every detector reads `fine`."""
     from wl_xpreproc.eye.detect.glitch import repair_glitches
     from wl_xpreproc.eye.gaze import gaze_trace
 
-    gaze = gaze_trace(piece, eye, map_)
+    gaze = gaze_trace(piece, eye, map_, signal)
     if placed is None:
         return repair_glitches(gaze, fs_hz, validity_params.max_speed_deg_s, validity_params.max_glitch_ms)
     inside, repaired_inside = repair_glitches(gaze[placed], fs_hz, validity_params.max_speed_deg_s,

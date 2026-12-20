@@ -18,7 +18,7 @@ points is milliseconds.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 
@@ -70,10 +70,38 @@ def purkinje_vector(path: Path, eye: str) -> np.ndarray:
     ])
 
 
-def gaze_trace(piece: EyePiece, eye: str, map_: CalibrationMap) -> np.ndarray:
+# The two signals a wl-xeyes piece calibrates (design spec
+# `2026-12-19-xeyes-reader-design.md` section 8): `fine`, P1 - P4, the one
+# every tracker has and the one detection reads; and `coarse`, pupil - P1,
+# wl-xeyes' alone, with its own map and mask.
+Signal = Literal["fine", "coarse"]
+SIGNALS: tuple[Signal, ...] = ("fine", "coarse")
+
+
+def signal_of(piece: EyePiece, eye: str, signal: Signal = "fine") -> np.ndarray:
+    """One eye's `signal` from `piece`, in its pixels, shape (n_rows, 2).
+    `coarse` is a wl-xeyes piece's alone."""
+    if signal == "fine":
+        return piece.fine(eye)
+    if signal == "coarse":
+        return piece.coarse(eye)
+    raise ValueError(f"no signal {signal!r}: one of {SIGNALS}")
+
+
+def loss_of(piece: EyePiece, eye: str, signal: Signal = "fine") -> TrackerLoss:
+    """Where `signal` is unusable, by the piece's own table: `loss` for
+    `fine`, `coarse_loss` for `coarse` (wl-xeyes' judged coarse mark)."""
+    if signal == "fine":
+        return piece.loss(eye)
+    if signal == "coarse":
+        return piece.coarse_loss(eye)
+    raise ValueError(f"no signal {signal!r}: one of {SIGNALS}")
+
+
+def gaze_trace(piece: EyePiece, eye: str, map_: CalibrationMap, signal: Signal = "fine") -> np.ndarray:
     """Degrees of visual angle for one eye: `map_` applied to the piece's
-    `fine` (P1 - P4)."""
-    return apply_map(map_, piece.fine(eye))
+    `signal`, `fine` (P1 - P4) unless named."""
+    return apply_map(map_, signal_of(piece, eye, signal))
 
 
 def tracking_loss_fraction(piece: EyePiece, eye: str) -> float:
@@ -104,14 +132,23 @@ def measured_rows(loss: TrackerLoss, pad_before: int, pad_after: int) -> np.ndar
 
 
 def hold_inputs(
-    piece: EyePiece, eye: str, pad_before: int, pad_after: int
+    piece: EyePiece, eye: str, pad_before: int, pad_after: int, signal: Signal = "fine"
 ) -> tuple[np.ndarray, np.ndarray]:
-    """One eye's `fine` and its measured rows (`measured_rows`). For OpenIris,
-    from one parse of the file: the loss rule's columns are read first, and
-    hold the four the vector needs, which `ohdpi.read_columns` then serves
-    without parsing again."""
-    measured = measured_rows(piece.loss(eye), pad_before, pad_after)
-    return piece.fine(eye), measured
+    """One eye's `signal` and its measured rows (`measured_rows`). For
+    OpenIris, from one parse of the file: the loss rule's columns are read
+    first, and hold the four the vector needs, which `ohdpi.read_columns`
+    then serves without parsing again.
+
+    **`coarse` is measured only where both of its marks, live and judged, are
+    0** (design spec `2026-12-19-xeyes-reader-design.md` section 8): its dots
+    take no late image, which its mask, by `fine`'s table, does use."""
+    measured = measured_rows(loss_of(piece, eye, signal), pad_before, pad_after)
+    if signal == "coarse":
+        from wl_xpreproc.eye.xeyes import Mark
+
+        marks = piece.marks(eye)  # live fine, judged fine, live coarse, judged coarse
+        measured &= (marks[:, 2] == Mark.GOOD) & (marks[:, 3] == Mark.GOOD)
+    return signal_of(piece, eye, signal), measured
 
 
 def hold_point(trace: np.ndarray, measured: np.ndarray, lo: int, hi: int) -> np.ndarray | None:
