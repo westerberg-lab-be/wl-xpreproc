@@ -43,7 +43,11 @@ def sessions(dj_conn, prefix, tmp_path_factory):
 
     - `xeyes`: the 500 a second recipe with its dots;
     - `marked`: the same, with `_marked_edits`, written by the writer before `DONE`;
-    - `openiris`: OpenIris's recipe with the same seed, gaze and dots, the twin `xeyes` is read against."""
+    - `openiris`: OpenIris's recipe with the same seed, gaze and dots, the twin `xeyes` is read against.
+
+    **The wl-xeyes sessions are drawn at OpenIris's pixel** (`synth/xeyes.py::PIXEL_SCALE` 1.0 here), so the
+    twins' pixels are the same numbers and any difference between them is the readers'. At wl-xeyes' own pixel
+    its noise and motion are a fiftieth of OpenIris's, and no mask or detector would read the two alike."""
     from tests.identities import new_animal
     from tests.schema.test_eye_populate import _land
     from wl_xpreproc import daemon
@@ -64,7 +68,9 @@ def sessions(dj_conn, prefix, tmp_path_factory):
             # The late row's own number, as the writer wrote it in the unedited session of the same seed.
             recipe = recipe.model_copy(update={"xeyes_edits": _marked_edits(*late_px)})
         root = tmp_path_factory.mktemp(name)
-        generate_session(root, recipe, code_words=code_words)
+        with pytest.MonkeyPatch.context() as at_openiris_pixel:
+            at_openiris_pixel.setattr("wl_xpreproc.synth.xeyes.PIXEL_SCALE", 1.0)
+            generate_session(root, recipe, code_words=code_words)
         if name == "xeyes":
             late_px = tuple(float(v) for v in eye_piece(root / recipe.session_id, XEYES_SYSTEM, "1/0")
                             .fine("left")[LATE_ROW])

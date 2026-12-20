@@ -198,9 +198,12 @@ def test_an_xeyes_session_calibrates_from_its_dots(sessions, profile):
     left = rows["left"]
     assert (left["gx_const"], left["gx_dx"], left["gx_dy"]) == pytest.approx(TRUE_X, abs=0.02)
     assert (left["gy_const"], left["gy_dx"], left["gy_dy"]) == pytest.approx(TRUE_Y, abs=0.02)
-    # The same gaze truth (the recipes share a seed) and the same dots, through OpenIris: as good a fit.
+    # The same gaze truth (the recipes share a seed) and the same dots, through OpenIris: a fit at least as good.
+    # wl-xeyes' noise is drawn at its own pixel (`synth/xeyes.py::PIXEL_SCALE`), a fiftieth of OpenIris's under
+    # this map, so its error is a few thousandths of a degree.
     openiris = _calibration(sessions.key("empty_xeyes"))["left"]
-    assert left["validation_error_deg"] == pytest.approx(openiris["validation_error_deg"], abs=0.01)
+    assert left["validation_error_deg"] <= openiris["validation_error_deg"]
+    assert left["validation_error_deg"] < 0.01
 
 
 def test_an_xeyes_session_never_takes_wl_xcons_online_map(sessions):

@@ -295,9 +295,18 @@ class EyeTraces:
         return p1x - p4x, p1y - p4y
 
 
-def eye_traces(recipe: SessionRecipe, drift_ppm: float = 0.0) -> EyeTraces:
+def eye_traces(recipe: SessionRecipe, drift_ppm: float = 0.0, pixel_scale: float = 1.0) -> EyeTraces:
     """Draw one session's eye traces. Every random draw `write_ohdpi` made
-    inline is made here in the same order, so the file is byte-identical."""
+    inline is made here in the same order, so the file is byte-identical.
+
+    `pixel_scale` is OpenIris's synthetic pixel in another tracker's pixels
+    (`synth/xeyes.py::PIXEL_SCALE`): every motion and noise below drawn in
+    OpenIris's pixels (each eye's P1 jitter, P4's rotation and its noise, a
+    hold's noise, the saccades and the drift) is multiplied by it, so the
+    same eye moves the same degrees under the other tracker's map. A hold's
+    place is the recipe's, in the tracker's own pixels, and the common
+    motion cancels in P1 - P4. The draws are the same draws in the same
+    order, so 1.0 is OpenIris's file to the byte."""
     n = frame_count(recipe)
     rng = np.random.default_rng(recipe.seed)
 
@@ -312,10 +321,10 @@ def eye_traces(recipe: SessionRecipe, drift_ppm: float = 0.0) -> EyeTraces:
     # coordinate (see `P1_JITTER_STD_PX`). Independent draws per eye AND per
     # axis, so Left and Right (and X and Y) cannot be collapsed back to
     # identical by any single shared term.
-    p1x_jitter_left = rng.normal(0, P1_JITTER_STD_PX, n)
-    p1y_jitter_left = rng.normal(0, P1_JITTER_STD_PX, n)
-    p1x_jitter_right = rng.normal(0, P1_JITTER_STD_PX, n)
-    p1y_jitter_right = rng.normal(0, P1_JITTER_STD_PX, n)
+    p1x_jitter_left = rng.normal(0, P1_JITTER_STD_PX * pixel_scale, n)
+    p1y_jitter_left = rng.normal(0, P1_JITTER_STD_PX * pixel_scale, n)
+    p1x_jitter_right = rng.normal(0, P1_JITTER_STD_PX * pixel_scale, n)
+    p1y_jitter_right = rng.normal(0, P1_JITTER_STD_PX * pixel_scale, n)
 
     # The rotation term only P4 sees -- one version per eye, on BOTH axes, so
     # the two eyes' P4 (and their own P1 - P4) are never equal on either axis
@@ -323,8 +332,8 @@ def eye_traces(recipe: SessionRecipe, drift_ppm: float = 0.0) -> EyeTraces:
     # shape keeps both eyes' P4 responding to the same underlying signal, the
     # way two eyes actually would; the offset is what makes them numerically
     # distinguishable (see `RIGHT_EYE_ROTATION_OFFSET_PX`).
-    rot_x_left = 40.0 * np.sin(2 * np.pi * 0.20 * t) + rng.normal(0, 0.5, n)
-    rot_y_left = 30.0 * np.cos(2 * np.pi * 0.17 * t) + rng.normal(0, 0.5, n)
+    rot_x_left = pixel_scale * (40.0 * np.sin(2 * np.pi * 0.20 * t) + rng.normal(0, 0.5, n))
+    rot_y_left = pixel_scale * (30.0 * np.cos(2 * np.pi * 0.17 * t) + rng.normal(0, 0.5, n))
 
     # **Saccades, for a session with an analog copy** (`SessionRecipe.eye_copy`):
     # the sinusoids above are periodic, and a periodic trace matches its copy a
@@ -335,8 +344,8 @@ def eye_traces(recipe: SessionRecipe, drift_ppm: float = 0.0) -> EyeTraces:
     # byte-identical and one with a copy keeps every other draw.
     if recipe.eye_copy is not None:
         gaze = saccadic_gaze_px(n, np.random.default_rng([recipe.seed, _SACCADE_SEED_KEY]))
-        rot_x_left += gaze[0]
-        rot_y_left += gaze[1]
+        rot_x_left += pixel_scale * gaze[0]
+        rot_y_left += pixel_scale * gaze[1]
 
     # Held fixations OVERWRITE the drift for their own frames, rather than
     # adding to it: a calibration hold is the eye stopping, not the eye
@@ -363,8 +372,8 @@ def eye_traces(recipe: SessionRecipe, drift_ppm: float = 0.0) -> EyeTraces:
         # window is not noiselessly perfect in a way no real fixation is --
         # over a 0.6 s window at 500 Hz that averages down to ~0.03 px,
         # negligible against the tens of pixels a target constellation spans.
-        rot_x_left[start_frame:stop_frame] = fixation.x_px + rng.normal(0, 0.5, held)
-        rot_y_left[start_frame:stop_frame] = fixation.y_px + rng.normal(0, 0.5, held)
+        rot_x_left[start_frame:stop_frame] = fixation.x_px + pixel_scale * rng.normal(0, 0.5, held)
+        rot_y_left[start_frame:stop_frame] = fixation.y_px + pixel_scale * rng.normal(0, 0.5, held)
 
     # **Fixational drift** (`SessionRecipe.fixational_drift_px_per_sqrt_frame`):
     # one random walk over the whole session, added after the holds are
@@ -375,8 +384,8 @@ def eye_traces(recipe: SessionRecipe, drift_ppm: float = 0.0) -> EyeTraces:
     if recipe.fixational_drift_px_per_sqrt_frame > 0.0:
         drift_rng = np.random.default_rng([recipe.seed, 0xD21F7])
         walk = np.cumsum(drift_rng.normal(0, recipe.fixational_drift_px_per_sqrt_frame, (2, n)), axis=1)
-        rot_x_left += walk[0]
-        rot_y_left += walk[1]
+        rot_x_left += pixel_scale * walk[0]
+        rot_y_left += pixel_scale * walk[1]
 
     rot_x_right = rot_x_left + RIGHT_EYE_ROTATION_OFFSET_PX
     rot_y_right = rot_y_left + RIGHT_EYE_ROTATION_OFFSET_PX

@@ -30,7 +30,7 @@ writer must still rebuild it.
 
 | case | what it is |
 |---|---|
-| `xeyes` | a synthetic wl-xeyes session at 500 images a second under the sync box, its gaze held on four dots its record names, so fine and coarse are both calibrated: the pupil in mm, each eye's marks, coarse raw and calibrated, and its one piece |
+| `xeyes` | a synthetic wl-xeyes session at 500 images a second under the sync box, its gaze held on four dots its record names, so fine and coarse are both calibrated, its noise a dual-Purkinje tracker's few hundredths of a degree (`synth/xeyes.py::PIXEL_SCALE`): the pupil in mm, each eye's marks, coarse raw and calibrated, and its one piece |
 
 ## v2's case
 

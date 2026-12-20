@@ -20,7 +20,7 @@ row `i`, `t_i` the true time in session seconds of its exposure's middle and `pc
   offset by 1 s, with the drift; this PC's (`mid_pc_ns`, `sent_pc_ns`, `arrived_ns`) and the lab's (`lab_ns`)
   are its true time, offset, and every image arrives after its middle (P46);
 - `fine` is the gaze truth OpenIris's writer draws (`synth/ohdpi.py::eye_traces`), each eye's P1 - P4, on this
-  rate's grid; `coarse` is the same gaze through a second fixed linear map (`COARSE_SCALE`,
+  rate's grid, its motion and noise drawn in wl-xeyes' pixels (`PIXEL_SCALE`); `coarse` is the same gaze through a second fixed linear map (`COARSE_SCALE`,
   `COARSE_OFFSET_PX`), so the two calibrate to the same degrees.
 
 `recipe.xeyes_edits` are written into the rows after they are built, and before `closed`'s sums and
@@ -66,6 +66,14 @@ LAB_CLOCK_MOST_NS = LAB_ERROR_NS - MID_ERROR_NS
 BOTH_EYES_IN_STEP = 1
 SAMPLE_FLAGS = BOTH_EYES_IN_STEP | CLOCK_TRUSTED
 RUN = 1
+
+# OpenIris's synthetic pixel in wl-xeyes' (`eye_traces`' `pixel_scale`). OpenIris's synthetic eye is calibrated at
+# 0.005 deg a pixel (`tests/schema/test_detect_populate.py`'s `CAL_SCALE`), where its 6 px of P1 jitter is 0.03 deg,
+# a dual-Purkinje tracker's few hundredths, and its free motion a fraction of a degree. wl-xeyes' sessions are
+# calibrated at about 0.25 deg a pixel (`tests/schema/test_xeyes_calibration.py`'s `TRUE_X`), 50 times coarser:
+# drawn unscaled, the same 6 px was 1.5 deg, every image a saccade, and the free motion a 10 deg sweep. At 0.02 the
+# same eye moves the same degrees under either map.
+PIXEL_SCALE = 0.02
 
 # Coarse (pupil - P1) is fine (P1 - P4) through this map, per axis: x, then y, in pixels.
 COARSE_SCALE = 0.5
@@ -127,8 +135,8 @@ def _barcode_line(recipe: SessionRecipe, truth: GroundTruth, drift_ppm: float, n
 
 def _fine(recipe: SessionRecipe, drift_ppm: float, camera_s: np.ndarray) -> dict[str, tuple[np.ndarray, np.ndarray]]:
     """Each eye's P1 - P4, x and y in pixels, at each pulse's camera time: the gaze truth OpenIris's writer draws,
-    interpolated onto this rate's grid (at 500 a second, its own samples exactly)."""
-    traces = eye_traces(recipe, drift_ppm)
+    in wl-xeyes' pixels (`PIXEL_SCALE`), interpolated onto this rate's grid (at 500 a second, its own samples exactly)."""
+    traces = eye_traces(recipe, drift_ppm, pixel_scale=PIXEL_SCALE)
     left = traces.left_p1_minus_p4()
     right = (traces.p1x_jitter_right + traces.rot_x_right, traces.p1y_jitter_right + traces.rot_y_right)
     return {eye: tuple(np.interp(camera_s, traces.t, axis) for axis in xy) for eye, xy in zip(EYES, (left, right))}

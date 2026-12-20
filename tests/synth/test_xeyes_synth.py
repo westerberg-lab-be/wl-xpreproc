@@ -23,7 +23,7 @@ from wl_xpreproc.ingest.xeyes import check_xeyes
 from wl_xpreproc.synth.ohdpi import eye_traces
 from wl_xpreproc.synth.recipe import RECIPES, SessionRecipe
 from wl_xpreproc.synth.session import generate_session
-from wl_xpreproc.synth.xeyes import COARSE_OFFSET_PX, COARSE_SCALE, dtype_of_template
+from wl_xpreproc.synth.xeyes import COARSE_OFFSET_PX, COARSE_SCALE, PIXEL_SCALE, PRE_ROLL_S, dtype_of_template
 from wl_xpreproc.timebase.extract import extract_xeyes
 
 
@@ -113,12 +113,40 @@ def test_fine_is_the_truths_p1_minus_p4(tmp_path):
     recipe = RECIPES["xeyes"]
     generate_session(tmp_path, recipe)
     rows = open_recording(_xeyes_dir(tmp_path, recipe) / "1").rows
-    x, y = eye_traces(recipe, recipe.drift_ppm).left_p1_minus_p4()
+    x, y = eye_traces(recipe, recipe.drift_ppm, pixel_scale=PIXEL_SCALE).left_p1_minus_p4()
 
     assert len(rows) == len(x)
     np.testing.assert_allclose(rows["left_fine_x"], x, rtol=0, atol=1e-4)
     np.testing.assert_allclose(rows["left_fine_y"], y, rtol=0, atol=1e-4)
     assert not np.allclose(rows["left_fine_x"], rows["right_fine_x"]), "the two eyes are two eyes"
+
+
+@pytest.mark.parametrize("profile", ["xeyes", "xeyes-1000"])
+def test_a_held_fixation_is_as_quiet_as_a_dual_purkinje_trackers(tmp_path, profile):
+    """The review of task 14 (I2): a still eye's P1 - P4, per axis, moves about 0.1 px from one image to the next,
+    a few hundredths of a degree at the 0.25 deg a pixel wl-xeyes' sessions are calibrated at
+    (`tests/schema/test_xeyes_calibration.py`'s `TRUE_X`), as OpenIris's synthetic eye does at its own scale.
+    OpenIris's 6 px of P1 jitter there was 1.5 deg, every image a saccade: noise, not an eye. And the free eye
+    sweeps no more than a degree or so, as OpenIris's does in degrees, not 10."""
+    from wl_xpreproc.synth.recipe import EyeFixationSpec
+
+    start_s, end_s = 2.0, 3.0
+    recipe = RECIPES[profile].model_copy(update={"eye_fixations": (
+        EyeFixationSpec(start_s=start_s, end_s=end_s, x_px=10.0, y_px=-5.0),)})
+    generate_session(tmp_path, recipe)
+    rows = open_recording(_xeyes_dir(tmp_path, recipe) / "1").rows
+    rate = recipe.xeyes_rate_hz
+    held = slice(int((start_s + 0.1 + PRE_ROLL_S) * rate), int((end_s - 0.1 + PRE_ROLL_S) * rate))
+
+    for eye in EYES:
+        for axis in "xy":
+            step = np.diff(rows[f"{eye}_fine_{axis}"][held].astype(float))
+            noise_px = float(np.std(step) / np.sqrt(2))
+            # At 1000 a second each image is half interpolated from the truth's 500, so its steps are smaller.
+            assert 0.04 < noise_px < 0.2, (eye, axis, noise_px)
+            assert noise_px * 0.25 < 0.05, "a few hundredths of a degree"
+    free = slice(int((0.2 + PRE_ROLL_S) * rate), int((start_s - 0.2 + PRE_ROLL_S) * rate))
+    assert np.ptp(rows["left_fine_x"][free]) * 0.25 < 1.0, "the free eye sweeps no more than a degree"
 
 
 def test_edits_are_written_before_done(tmp_path):
