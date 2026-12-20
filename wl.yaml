@@ -452,10 +452,13 @@ builds_on: [dws, mws]
 
 third_party:
   - name: python
-    constraint: ">=3.11"
+    constraint: ">=3.13"
     why: >-
-      3.11 is the floor wl-sync also supports; 3.13 is what Fedora ships on the
-      preprocessing server. CI tests both ends.
+      The lab tests one Python, the one its machines run (the owner's rule of
+      2026-12-20, wl-orchestrator learnings/python-version.md). Fedora ships
+      3.13 on the preprocessing server, and every stage runs in a container.
+      The 3.11 floor this replaced had no machine behind it: it was kept
+      because wl-sync supported 3.11, and wl-sync kept it for this package.
   - name: numpy
     constraint: ">=1.26"
     why: >-
