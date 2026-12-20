@@ -132,8 +132,7 @@ class SaccadeMainSequence(dj.Computed):
         """One trace's fit, or its refusal, and with a fit each block's and
         condition's gain. A trace whose detection was refused gets a refused
         row quoting it."""
-        from wl_xpreproc.eye.ohdpi import read_ohdpi
-        from wl_xpreproc.schema import core, ingest
+        from wl_xpreproc.schema import ingest
         from wl_xpreproc.schema import eye as eye_schema
 
         params = MainSequenceParams(**(paramset.ParamSet & {
@@ -148,9 +147,10 @@ class SaccadeMainSequence(dj.Computed):
 
         session_key = {name: key[name] for name in pipeline.Session.primary_key}
         session_dir = Path((ingest.Ingestion & session_key).fetch1("session_dir"))
-        segment = (core.Segment & {**session_key, "system": "ohdpi"}).fetch1()
-        recording = read_ohdpi(session_dir / "ohdpi" / segment["segment_id"])
-        fs_hz = recording.fs_hz
+        # The piece the detection read (`detect._session_piece`): its rate,
+        # and its rows' session times below.
+        segment, piece = detect._session_piece(session_key, session_dir)
+        fs_hz = piece.fs_hz
         runs = selected_runs((detect.EyeDetection.Run & detection_key & 'label in ("saccade", "microsaccade")')
                              .to_dicts(order_by="run_index"), fs_hz, params)
         fit = fit_session([run["amplitude_deg"] for run in runs], [run["peak_velocity_deg_s"] for run in runs],
@@ -169,7 +169,7 @@ class SaccadeMainSequence(dj.Computed):
             return
 
         # Each saccade is placed by where it starts, in session time.
-        times = eye_schema.row_session_times(segment, recording.frame_numbers - recording.frame_numbers[0])
+        times = eye_schema.row_session_times(segment, piece.offsets())
         start_s = times[[run["run_start"] for run in runs]]
         amplitude = np.array([run["amplitude_deg"] for run in runs], dtype=float)
         peak = np.array([run["peak_velocity_deg_s"] for run in runs], dtype=float)

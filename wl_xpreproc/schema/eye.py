@@ -62,7 +62,7 @@ from wl_xpreproc.eye.calibration import (
     validate_map,
 )
 from wl_xpreproc.eye.gaze import hold_inputs, hold_point
-from wl_xpreproc.eye.piece import EyePiece, eye_piece
+from wl_xpreproc.eye.piece import SEGMENT_WORDS, EyePiece, eye_piece
 from wl_xpreproc.eye.span import Span, clip_to_span, eye_span, inside_span, rows_inside
 from wl_xpreproc.contracts.paths import (
     EYE_SYSTEMS,
@@ -295,6 +295,40 @@ def eye_system(session_key: dict) -> str | None:
             "changed on disk since, or the disk could not say"
         )
     return found[0] if found else None
+
+
+class SeveralPieces(ValueError):
+    """A session with more than one piece of its eye tracker, which the eye
+    tables after calibration do not yet read (design spec section 4.3)."""
+
+
+def single_piece(session_key: dict, session_dir: Path) -> tuple[dict, EyePiece] | None:
+    """The session's one eye piece: its `core.Segment` row, and the piece
+    `eye_piece` opens from it, of the tracker `eye_system` names. `None` where
+    `core.Segment` has no piece of any eye tracker, read before the disk is.
+
+    - **Raises `SeveralPieces`** with more than one piece, in the tracker's
+      words (`eye.piece.SEGMENT_WORDS`): the stages after calibration index
+      one piece's rows.
+    - **Raises `ValueError`** where no folder holds data, or another tracker's
+      folder does, though `core.Segment` has pieces: the folder has changed
+      since they were made (an unmounted share, a moved scratch root), as
+      `EyeCalibration.make()` rules. Nothing is written from it, and nothing
+      is refused for good."""
+    eye_segments = core.Segment & session_key & [{"system": system} for system in EYE_SYSTEMS]
+    if not eye_segments:
+        return None
+    system = eye_system(session_key)
+    if system is None:
+        raise ValueError(f"{session_dir}: no eye tracker's folder holds data, though core.Segment has its pieces")
+    segments = (eye_segments & {"system": system}).to_dicts()
+    if not segments:
+        raise ValueError(f"{session_dir}: core.Segment's eye pieces are not of {system}, the tracker whose folder "
+                         "holds data")
+    if len(segments) > 1:
+        raise SeveralPieces(f"{len(segments)} {SEGMENT_WORDS[system]}: the eye tables assume one (section 4.3)")
+    (segment,) = segments
+    return segment, eye_piece(session_dir, system, segment["segment_id"])
 
 
 # What `EyeCalibration.make()` says where its tracker has no `core.Segment`.

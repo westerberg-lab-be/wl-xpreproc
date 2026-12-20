@@ -1523,6 +1523,7 @@ def _stored_inputs(session_key, eye_value):
     from wl_xpreproc.eye.detect.velocity import local_velocity
     from wl_xpreproc.eye.gaze import gaze_trace
     from wl_xpreproc.eye.ohdpi import read_ohdpi
+    from wl_xpreproc.eye.piece import OhdpiPiece
     from wl_xpreproc.schema import core, detect, ingest
     from wl_xpreproc.schema import eye as eye_schema
 
@@ -1533,7 +1534,7 @@ def _stored_inputs(session_key, eye_value):
     map_ = eye_schema._map_from_row(
         (eye_schema.EyeCalibration & {**session_key, "eye": eye_value}).fetch1()
     )
-    gaze = gaze_trace(path, {"left": "Left", "right": "Right"}[eye_value], map_)
+    gaze = gaze_trace(OhdpiPiece(path), eye_value, map_)
     available = labels_from_runs(
         [Run(r["run_start"], r["run_stop"], Label(r["label"]))
          for r in (detect.EyeValidity.Run & {**session_key, "eye": eye_value}).to_dicts(

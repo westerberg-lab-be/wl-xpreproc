@@ -3,9 +3,9 @@
 Gaze is a pure function of two durable things: the tracker's raw recording
 (OpenIris's `.txt`, or a wl-xeyes piece) and a calibration map (design spec
 section 5). `gaze_trace`, `tracking_loss_fraction` and `hold_inputs` read an
-`eye.piece.EyePiece`, whichever tracker it is; given a path, they read it as
-an OpenIris recording, as they did before the interface existed. Only
-`purkinje_vector` is OpenIris's own. Caching ~38 MB per session of
+`eye.piece.EyePiece`, whichever tracker it is, and nothing else: an OpenIris
+file is read as `eye.piece.OhdpiPiece(path)`. Only `purkinje_vector` is
+OpenIris's own. Caching ~38 MB per session of
 derived arrays would bloat the nightly MySQL dump that the parent spec makes
 a first-class component, add a second storage path beside the archival one,
 and -- worst -- create the possibility of a stored trace disagreeing with the
@@ -17,7 +17,6 @@ points is milliseconds.
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -71,32 +70,16 @@ def purkinje_vector(path: Path, eye: str) -> np.ndarray:
     ])
 
 
-def _as_piece(source: EyePiece | Path | str, eye: str) -> tuple[EyePiece, str]:
-    """`source` as an `EyePiece`, and `eye` as the interface spells it.
-
-    A path is an OpenIris recording, and its eye may be spelt as its columns
-    spell it (`Left`, `Right`): the form every caller used before the
-    interface existed."""
-    if isinstance(source, (str, os.PathLike)):
-        # Imported here: `eye.piece` imports this module.
-        from wl_xpreproc.eye.piece import OhdpiPiece
-
-        return OhdpiPiece(Path(source)), eye.lower()
-    return source, eye
-
-
-def gaze_trace(piece: EyePiece | Path, eye: str, map_: CalibrationMap) -> np.ndarray:
+def gaze_trace(piece: EyePiece, eye: str, map_: CalibrationMap) -> np.ndarray:
     """Degrees of visual angle for one eye: `map_` applied to the piece's
     `fine` (P1 - P4)."""
-    piece, eye = _as_piece(piece, eye)
     return apply_map(map_, piece.fine(eye))
 
 
-def tracking_loss_fraction(piece: EyePiece | Path, eye: str) -> float:
+def tracking_loss_fraction(piece: EyePiece, eye: str) -> float:
     """Fraction of samples the tracker lost or that cannot be read, by the
     piece's `loss`: `ohdpi.TrackerLoss`'s rule for OpenIris, wl-xeyes' judged
     marks for wl-xeyes."""
-    piece, eye = _as_piece(piece, eye)
     loss = piece.loss(eye)
     return float(np.mean(loss.lost | loss.unreadable))
 
@@ -121,13 +104,12 @@ def measured_rows(loss: TrackerLoss, pad_before: int, pad_after: int) -> np.ndar
 
 
 def hold_inputs(
-    piece: EyePiece | Path, eye: str, pad_before: int, pad_after: int
+    piece: EyePiece, eye: str, pad_before: int, pad_after: int
 ) -> tuple[np.ndarray, np.ndarray]:
     """One eye's `fine` and its measured rows (`measured_rows`). For OpenIris,
     from one parse of the file: the loss rule's columns are read first, and
     hold the four the vector needs, which `ohdpi.read_columns` then serves
     without parsing again."""
-    piece, eye = _as_piece(piece, eye)
     measured = measured_rows(piece.loss(eye), pad_before, pad_after)
     return piece.fine(eye), measured
 

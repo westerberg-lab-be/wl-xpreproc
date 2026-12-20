@@ -54,6 +54,7 @@ def left_eye():
     from wl_xpreproc.eye.detect.validity import DEFAULT_VALIDITY_PARAMS
     from wl_xpreproc.eye.gaze import gaze_trace, purkinje_vector
     from wl_xpreproc.eye.ohdpi import TrackerLoss, read_ohdpi, read_tracker_loss
+    from wl_xpreproc.eye.piece import OhdpiPiece
 
     rec = read_ohdpi(sample)
     # The mask below is given no frame gaps: they are rows of the whole
@@ -63,7 +64,7 @@ def left_eye():
     pooled_x = np.concatenate([np.abs(raw["Left"][:, 0]), np.abs(raw["Right"][:, 0])])
     pooled_y = np.concatenate([np.abs(raw["Left"][:, 1]), np.abs(raw["Right"][:, 1])])
     scale = _SCALE_P99_AT_DEG / max(float(np.percentile(pooled_x, 99)), float(np.percentile(pooled_y, 99)))
-    gaze, repaired = repair_glitches(gaze_trace(sample, "Left", _scaled_affine_map(scale)), rec.fs_hz,
+    gaze, repaired = repair_glitches(gaze_trace(OhdpiPiece(sample), "left", _scaled_affine_map(scale)), rec.fs_hz,
                                      DEFAULT_VALIDITY_PARAMS.max_speed_deg_s, DEFAULT_VALIDITY_PARAMS.max_glitch_ms)
     n = int(MINUTES * 60 * rec.fs_hz)
     loss = read_tracker_loss(sample, "Left")

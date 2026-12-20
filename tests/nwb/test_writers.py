@@ -9,6 +9,8 @@ import h5py
 import numpy as np
 import pytest
 
+from wl_xpreproc.contracts.paths import OPENIRIS_SYSTEM
+
 T0 = datetime.datetime(2026, 9, 28, 12, 0, tzinfo=datetime.timezone.utc)
 SESSION = {
     "identifier": "2026-09-28_01.montage-0.activation-0",
@@ -360,7 +362,7 @@ def test_the_eye_series_share_one_timestamps_dataset(tmp_path):
     from wl_xpreproc.nwb.eye import add_eye_series
 
     times, gaze, pupil = _eye_data()
-    path, io, nwb = _write(tmp_path, lambda nwb: add_eye_series(nwb, times, gaze, pupil))
+    path, io, nwb = _write(tmp_path, lambda nwb: add_eye_series(nwb, times, gaze, pupil, OPENIRIS_SYSTEM))
     with io:
         eye = nwb.processing["behavior"]["EyeTracking"]
         np.testing.assert_allclose(eye["gaze_left"].timestamps[:], times)
@@ -385,7 +387,7 @@ def test_each_eye_has_its_true_eccentricity_and_polar_angle_beside_its_gaze(tmp_
     times, gaze, pupil = _eye_data(n=20)
     gaze["left"][3] = [0.0, 0.0]
     gaze["left"][4] = [np.nan, np.nan]
-    path, io, nwb = _write(tmp_path, lambda nwb: add_eye_series(nwb, times, gaze, pupil))
+    path, io, nwb = _write(tmp_path, lambda nwb: add_eye_series(nwb, times, gaze, pupil, OPENIRIS_SYSTEM))
     with io:
         eye = nwb.processing["behavior"]["EyeTracking"]
         polar = eye["gaze_polar_left"]
@@ -407,10 +409,34 @@ def test_a_polar_angle_just_below_360_is_stored_as_0_not_360(tmp_path):
 
     times, gaze, pupil = _eye_data(n=4, eyes=("left",))
     gaze["left"][:] = [10.0, -1e-6]
-    _path, io, nwb = _write(tmp_path, lambda nwb: add_eye_series(nwb, times, gaze, pupil))
+    _path, io, nwb = _write(tmp_path, lambda nwb: add_eye_series(nwb, times, gaze, pupil, OPENIRIS_SYSTEM))
     with io:
         polar = nwb.processing["behavior"]["EyeTracking"]["gaze_polar_left"].data[:, 1]
         assert polar.tolist() == [0.0, 0.0, 0.0, 0.0]
+
+
+def test_the_pupil_series_names_its_tracker(tmp_path):
+    """Each tracker's pupil as it states it: OpenIris's five columns in pixels, as every file has carried them;
+    wl-xeyes' one column, `pupil_mm`, in millimetres (design spec 2026-12-19-xeyes-reader-design.md section 9)."""
+    from wl_xpreproc.contracts.paths import XEYES_SYSTEM
+    from wl_xpreproc.nwb.eye import add_eye_series
+
+    times, gaze, pupil = _eye_data(n=20)
+    (tmp_path / "openiris").mkdir()
+    (tmp_path / "xeyes").mkdir()
+    _path, io, nwb = _write(tmp_path / "openiris", lambda nwb: add_eye_series(nwb, times, gaze, pupil,
+                                                                             OPENIRIS_SYSTEM))
+    with io:
+        series = nwb.processing["behavior"]["PupilTracking"]["pupil_left"]
+        assert series.description == ("OpenIris's PupilX, PupilY, PupilWidth, PupilHeight, PupilAngle columns: "
+                                      "pixels, and degrees for the angle; uncalibrated.")
+        assert series.unit == "pixels"
+    pupil = {eye: np.full((20, 1), 3.5) for eye in ("left", "right")}
+    _path, io, nwb = _write(tmp_path / "xeyes", lambda nwb: add_eye_series(nwb, times, gaze, pupil, XEYES_SYSTEM))
+    with io:
+        series = nwb.processing["behavior"]["PupilTracking"]["pupil_right"]
+        assert series.description.startswith("wl-xeyes' pupil_mm column")
+        assert series.unit == "mm" and series.data.shape == (20, 1)
 
 
 def test_continuous_chunks_are_about_256_kb():
@@ -426,7 +452,7 @@ def test_an_eye_with_no_calibration_has_no_gaze(tmp_path):
     from wl_xpreproc.nwb.eye import add_eye_series
 
     times, gaze, pupil = _eye_data(eyes=("left",))
-    _path, io, nwb = _write(tmp_path, lambda nwb: add_eye_series(nwb, times, gaze, pupil))
+    _path, io, nwb = _write(tmp_path, lambda nwb: add_eye_series(nwb, times, gaze, pupil, OPENIRIS_SYSTEM))
     with io:
         assert sorted(nwb.processing["behavior"]["EyeTracking"].spatial_series) == ["gaze_left", "gaze_polar_left"]
 

@@ -31,6 +31,7 @@ from pathlib import Path
 import numpy as np
 from wl_sync.barcode import encode
 
+from wl_xpreproc.contracts.paths import OPENIRIS_SYSTEM
 from wl_xpreproc.ephys.geometry import electrode_rows
 from wl_xpreproc.synth.ohdpi import OHDPI_FPS, OHDPI_PRE_ROLL_S, eye_traces
 from wl_xpreproc.synth.recipe import SYNTH_EPOCH, EyeCopy, ProbeSpec, SessionRecipe
@@ -463,7 +464,7 @@ def eye_copy_frame_arrivals_s(recipe: SessionRecipe, copy: EyeCopy, ni_drift_ppm
     the DAC writes whatever arrives when it arrives, so a slow frame is shown
     late (stale) for its own interval and never holds the frames behind it back."""
     n = int((recipe.duration_s + OHDPI_PRE_ROLL_S) * OHDPI_FPS)
-    eye_ppm = dict(recipe.system_drift_ppm).get("ohdpi", recipe.drift_ppm)
+    eye_ppm = dict(recipe.system_drift_ppm).get(OPENIRIS_SYSTEM, recipe.drift_ppm)
     session_s = (np.arange(n) / OHDPI_FPS - OHDPI_PRE_ROLL_S) / (1.0 + eye_ppm * 1e-6)
     arrival = session_s * (1.0 + ni_drift_ppm * 1e-6) + SPIKEGLX_PRE_ROLL_S + copy.lag_s
     if copy.jitter:
@@ -494,7 +495,7 @@ def _eye_copy_analog(recipe: SessionRecipe, copy: EyeCopy, n_samples: int, ni_dr
     volts = rng.normal(0.0, copy.noise_v, (n_samples, copy.n_channels))
     k = copy.channel
     if copy.source == "eye":
-        x, y = eye_traces(recipe, dict(recipe.system_drift_ppm).get("ohdpi", recipe.drift_ppm)).left_p1_minus_p4()
+        x, y = eye_traces(recipe, dict(recipe.system_drift_ppm).get(OPENIRIS_SYSTEM, recipe.drift_ppm)).left_p1_minus_p4()
         mixed = EYE_COPY_X_WEIGHT * x + EYE_COPY_Y_WEIGHT * y
         scale = EYE_COPY_TANH_SCALE_SDS * float(np.std(mixed))
         per_frame = copy.gain_v * scale * np.tanh(mixed / scale) + copy.offset_v

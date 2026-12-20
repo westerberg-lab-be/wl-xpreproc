@@ -10,6 +10,7 @@ from pynwb.behavior import EyeTracking, PupilTracking, SpatialSeries
 from pynwb.core import DynamicTable
 from pynwb.epoch import TimeIntervals
 
+from wl_xpreproc.contracts.paths import OPENIRIS_SYSTEM, XEYES_SYSTEM
 from wl_xpreproc.eye.detect.geometry import eccentricity_polar_deg
 from wl_xpreproc.nwb.columns import column, continuous
 
@@ -23,23 +24,36 @@ CALIBRATION_FIELDS = (
 )
 
 
+# Each tracker's pupil series, as it states the pupil: its description and
+# its unit. OpenIris's words are those every file has carried.
+PUPIL_SERIES = {
+    OPENIRIS_SYSTEM: ("OpenIris's " + ", ".join(PUPIL_COLUMNS) + " columns: pixels, and degrees for the angle; "
+                      "uncalibrated.", "pixels"),
+    XEYES_SYSTEM: ("wl-xeyes' pupil_mm column: the pupil's long axis in millimetres, as wl-xeyes states it; "
+                   "uncalibrated.", "mm"),
+}
+
+
 def behavior_module(nwb: NWBFile):
     if "behavior" not in nwb.processing:
         nwb.create_processing_module(name="behavior", description="The eye, as recorded and as the validity mask judged it.")
     return nwb.processing["behavior"]
 
 
-def add_eye_series(nwb: NWBFile, times: np.ndarray, gaze: dict, pupil: dict) -> None:
+def add_eye_series(nwb: NWBFile, times: np.ndarray, gaze: dict, pupil: dict, system: str) -> None:
     """Gaze and pupil for each eye, on one shared `timestamps` dataset.
 
     `times` is session seconds per kept sample (section 4.3: explicit, never
     a nominal rate, since the ohDPI rate is measured and nothing is
     resampled). `gaze[eye]` is `(n, 2)` degrees in the calibrated frame, the
     glitch-repaired gaze every stored detection was made from, or None for
-    an eye with no calibration (section 10). `pupil[eye]` is `(n, 5)`,
-    OpenIris's `PUPIL_COLUMNS`, uncalibrated. Each gazed eye also gets
+    an eye with no calibration (section 10). `pupil[eye]` is the pupil as
+    the tracker `system` states it, uncalibrated: `(n, 5)`, OpenIris's
+    `PUPIL_COLUMNS`, or `(n, 1)`, wl-xeyes' `pupil_mm`; its series names the
+    tracker (`PUPIL_SERIES`). Each gazed eye also gets
     `gaze_polar_{eye}`, the same gaze's true eccentricity and polar angle
     (design spec `2026-10-30-true-angle-saccades-design.md` section 8)."""
+    pupil_description, pupil_unit = PUPIL_SERIES[system]
     module = behavior_module(nwb)
     shared = None
     gaze_series, pupil_series = [], []
@@ -80,10 +94,10 @@ def add_eye_series(nwb: NWBFile, times: np.ndarray, gaze: dict, pupil: dict) -> 
             continue
         series = TimeSeries(
             name=f"pupil_{eye}",
-            description="OpenIris's " + ", ".join(PUPIL_COLUMNS) + " columns: pixels, and degrees for the angle; uncalibrated.",
+            description=pupil_description,
             data=continuous(np.asarray(pupil[eye], dtype=np.float32)),
             timestamps=shared if shared is not None else continuous(np.asarray(times, dtype=np.float64)),
-            unit="pixels",
+            unit=pupil_unit,
         )
         if shared is None:
             shared = series

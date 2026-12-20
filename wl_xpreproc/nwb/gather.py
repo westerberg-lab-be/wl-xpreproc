@@ -565,6 +565,7 @@ def _span_notes(session_key: dict, provenance: dict) -> list[str]:
     last, since its eye data is left out (amendment 58); and each file
     `outside_covered_span` (amendment 57). Empty where nothing was placed by
     the NI's barcodes, or under the sync box."""
+    from wl_xpreproc.contracts.paths import EYE_SYSTEMS, OPENIRIS_SYSTEM
     from wl_xpreproc.schema import core, timebase
     from wl_xpreproc.timebase.segments import OUTSIDE_COVERED_SPAN
 
@@ -584,10 +585,11 @@ def _span_notes(session_key: dict, provenance: dict) -> list[str]:
     session = [row for row in (core.Segment & {**session_key, "system": "spikeglx"}).to_dicts()
                if not _reversed(row, "end_s")]
     # An eye file its analog copy placed is used past the span (amendment 81),
-    # so nothing of it is left out.
-    by_copy = timebase.SystemTimebase & session_key & {"system": "ohdpi", "time_source": "analog",
+    # so nothing of it is left out. Only OpenIris has an analog copy.
+    by_copy = timebase.SystemTimebase & session_key & {"system": OPENIRIS_SYSTEM, "time_source": "analog",
                                                        "fit_status": "fitted"}
-    if session and (core.Segment & {**session_key, "system": "ohdpi"}) and not by_copy:
+    eye_segments = core.Segment & session_key & [{"system": system} for system in EYE_SYSTEMS]
+    if session and eye_segments and not by_copy:
         first_s, last_s = min(row["start_s"] for row in session), max(row["end_s"] for row in session)
         notes += [f"eye data outside the sync box's covered span, {a:.3f} s to {b:.3f} s, is left out: no barcode "
                   "placed it" for a, b in ((first_s, start_s), (end_s, last_s)) if a < b]
@@ -623,10 +625,11 @@ def _copy_notes(session_key: dict) -> list[str]:
     it (`Segment.n_barcodes` is 0 for a file the copy placed); any stretch
     dropped. Failed, the matcher's refusal as stored, and what placed the
     file instead."""
+    from wl_xpreproc.contracts.paths import OPENIRIS_SYSTEM
     from wl_xpreproc.schema import timebase
 
     copies = (timebase.SystemTimebase.Copy * timebase.SystemTimebase.proj(
-        "fit_status", "time_source", "n_barcodes_matched") & session_key & {"system": "ohdpi"}).to_dicts()
+        "fit_status", "time_source", "n_barcodes_matched") & session_key & {"system": OPENIRIS_SYSTEM}).to_dicts()
     if not copies:
         return []
     (copy,) = copies
@@ -710,21 +713,19 @@ def _eye(session_key: dict, session_dir: Path, blocks: BlockSet, validity_idx: i
     (amendment 81), which places every frame."""
     from wl_xpreproc.eye.detect.labels import true_runs
     from wl_xpreproc.eye.detect.validity import ValidityParams
-    from wl_xpreproc.eye.ohdpi import read_columns, read_ohdpi
     from wl_xpreproc.eye.span import inside_span
-    from wl_xpreproc.nwb.eye import EYES, PUPIL_COLUMNS
-    from wl_xpreproc.schema import consensus, core, detect, paramset
+    from wl_xpreproc.nwb.eye import EYES
+    from wl_xpreproc.schema import consensus, detect, paramset
     from wl_xpreproc.schema import eye as eye_schema
 
-    segments = (core.Segment & {**session_key, "system": "ohdpi"}).to_dicts()
-    if not segments:
+    try:
+        found = eye_schema.single_piece(session_key, session_dir)
+    except eye_schema.SeveralPieces as several:
+        raise Refused(str(several)) from None
+    if found is None:
         return None
-    if len(segments) > 1:
-        raise Refused(f"{len(segments)} ohDPI segments: the eye tables assume one (section 4.3)")
-    (segment,) = segments
-    path = session_dir / "ohdpi" / segment["segment_id"]
-    recording = read_ohdpi(path)
-    offsets = recording.frame_numbers - recording.frame_numbers[0]
+    segment, piece = found
+    offsets = piece.offsets()
     times = eye_schema.row_session_times(segment, offsets)
     edges = _edges(times, segment)
     placed = eye_schema.placed_rows(span, segment, offsets)
@@ -744,9 +745,8 @@ def _eye(session_key: dict, session_dir: Path, blocks: BlockSet, validity_idx: i
 
     gaze, pupil, calibration, validity, repairs, calibrated = {}, {}, [], {}, {}, []
     for eye in EYES:
-        file_eye = eye.capitalize()
-        columns = read_columns(path, [f"{file_eye}{name}" for name in PUPIL_COLUMNS])
-        pupil[eye] = np.column_stack([columns[f"{file_eye}{name}"] for name in PUPIL_COLUMNS])[keep]
+        columns = piece.pupil(eye)
+        pupil[eye] = np.column_stack([columns[name] for name in piece.pupil_columns(eye)])[keep]
         rows = (eye_schema.EyeCalibration & {**session_key, "eye": eye}).to_dicts()
         map_ = eye_schema._map_from_row(rows[0]) if rows else None
         if map_ is None:
@@ -756,8 +756,7 @@ def _eye(session_key: dict, session_dir: Path, blocks: BlockSet, validity_idx: i
         calibration.append({"eye": eye, **{k: v for k, v in rows[0].items() if k not in ("subject", "session_datetime", "eye")}})
         # The gaze the mask and every detector read: repaired over the span's
         # rows alone (`detect._repaired_gaze`).
-        repaired_gaze, repaired = detect._repaired_gaze(path, file_eye, map_, recording.fs_hz, validity_params,
-                                                        placed)
+        repaired_gaze, repaired = detect._repaired_gaze(piece, eye, map_, piece.fs_hz, validity_params, placed)
         gaze[eye] = repaired_gaze[keep]
         repairs[eye] = _runs_to_intervals(true_runs(repaired), edges, blocks, placed)
         mask_runs = (detect.EyeValidity.Run & {**session_key, "eye": eye, "paramset_type": "eye_validity",
@@ -805,7 +804,7 @@ def _eye(session_key: dict, session_dir: Path, blocks: BlockSet, validity_idx: i
     agreement = agreement_rows(
         (consensus.DetectorAgreement & {**session_key, "validity_paramset_idx": validity_idx}).to_dicts(), names)
 
-    return {"times": times[keep], "gaze": gaze, "pupil": pupil, "calibration": calibration,
+    return {"system": piece.system, "times": times[keep], "gaze": gaze, "pupil": pupil, "calibration": calibration,
             "validity": validity, "repairs": repairs, "detections": detections, "sources": sources,
             "agreement": agreement, "missing_eyes": [eye for eye in EYES if eye not in calibrated],
             "usable_fraction": {eye: _usable_fraction(times[keep], validity[eye]) if eye in validity else None

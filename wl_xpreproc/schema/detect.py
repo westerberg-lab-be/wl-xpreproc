@@ -17,9 +17,10 @@ real `key_source` and no `make()` raises `NotImplementedError`
 `daemon.run_once()` reaches it, for every session already landed in the
 process -- confirmed there directly against `datajoint/autopopulate.py` at
 this project's pinned 2.3.2, and preserved in this file's own git history on
-each class's former `key_source`. `EyeValidity.make()` reads a session's raw
-ohDPI file once per session (not once per eye -- `read_ohdpi`'s `fs_hz`/
-`frame_gaps` describe the FILE, not either eye's own gaze), computes each
+each class's former `key_source`. `EyeValidity.make()` reads a session's eye
+piece, of either tracker (`eye.piece.EyePiece`), once per session (not once
+per eye -- its `fs_hz`/`frame_gaps` describe the PIECE, not either eye's own
+gaze), computes each
 eye's validity mask via `wl_xpreproc.eye.detect.validity.validity_labels`, and
 writes a refused row with a stated reason rather than raising when a
 session's calibration is unusable. `EyeDetection.make()` reads that mask
@@ -215,8 +216,8 @@ class EyeValidity(dj.Computed):
 
     @property
     def key_source(self):
-        """Landed sessions whose ohDPI recording `core.Segment` aligned, times
-        the registered `eye_validity` paramsets.
+        """Landed sessions whose eye recording `core.Segment` aligned, of
+        either tracker, times the registered `eye_validity` paramsets.
 
         The FINE-grained `core.Segment` check, like `EyeQuality`'s: with no
         aligned recording there is no sample to mask and no row this table
@@ -264,12 +265,15 @@ class EyeValidity(dj.Computed):
         docstring records happening one table later. A restriction keeps
         this operand's heading and asks only whether a matching row exists.
         """
+        from wl_xpreproc.contracts.paths import EYE_SYSTEMS
         from wl_xpreproc.schema import eye as eye_schema, ingest
 
+        # Which tracker's piece `make()` reads is `eye_schema.eye_system`'s
+        # answer (`eye_schema.single_piece`).
         return (
             pipeline.Session
             & ingest.Ingestion
-            & (core.Segment & '`system` = "ohdpi"')
+            & (core.Segment & [{"system": system} for system in EYE_SYSTEMS])
             & eye_schema.EyeCalibration
         ) * (paramset.ParamSet & {"paramset_type": "eye_validity"}).proj(
             validity_paramset_idx="paramset_idx"
@@ -318,7 +322,6 @@ class EyeValidity(dj.Computed):
         box the span is the whole session and nothing changes."""
         from wl_xpreproc.eye.detect.validity import ValidityParams, validity_labels
         from wl_xpreproc.eye.detect.velocity import velocity
-        from wl_xpreproc.eye.ohdpi import read_ohdpi, read_tracker_loss
         from wl_xpreproc.schema import eye as eye_schema, ingest
         from wl_xpreproc.eye.span import eye_span
 
@@ -337,19 +340,17 @@ class EyeValidity(dj.Computed):
             "paramset_idx": key["validity_paramset_idx"],
         }).fetch1("params"))
         session_dir = Path((ingest.Ingestion & session_key).fetch1("session_dir"))
-        segment = (core.Segment & {**session_key, "system": "ohdpi"}).fetch1()
-        path = session_dir / "ohdpi" / segment["segment_id"]
-        # `fs_hz`/`frame_gaps` describe the FILE's own sync line, not either
+        segment, piece = _session_piece(session_key, session_dir)
+        # `fs_hz`/`frame_gaps` describe the PIECE's own pulses, not either
         # eye's gaze -- read once per session rather than once per eye.
-        recording = read_ohdpi(path)
+        fs_hz, frame_gaps = piece.fs_hz, piece.frame_gaps()
         # The session's own visible field, where its config recorded one
         # (design spec `2026-11-06-eye-lost-data-and-region-design.md` section 7).
         setup = (core.SessionSetup & session_key).to_dicts()
         field_deg = (setup[0]["half_field_h_deg"], setup[0]["half_field_v_deg"]) if setup else None
-        placed = eye_schema.placed_rows(eye_span(session_key, session_dir), segment,
-                                        recording.frame_numbers - recording.frame_numbers[0])
+        placed = eye_schema.placed_rows(eye_span(session_key, session_dir), segment, piece.offsets())
 
-        for eye_value, file_eye in (("left", "Left"), ("right", "Right")):
+        for eye_value in ("left", "right"):
             calibration = (eye_schema.EyeCalibration & {**session_key, "eye": eye_value})
             row = {**key, "eye": eye_value}
             map_ = eye_schema._map_from_row(calibration.fetch1()) if calibration else None
@@ -365,23 +366,27 @@ class EyeValidity(dj.Computed):
                               "no sample of the eye tracker's recording lies inside the span its barcodes cover"})
                 continue
 
-            gaze, repaired = _repaired_gaze(path, file_eye, map_, recording.fs_hz, params, placed)
+            gaze, repaired = _repaired_gaze(piece, eye_value, map_, fs_hz, params, placed)
+            # Where the tracker lost the eye: OpenIris's columns by
+            # `ohdpi.TrackerLoss`'s rule, wl-xeyes' judged marks (design spec
+            # `2026-12-19-xeyes-reader-design.md` section 8).
+            loss = piece.loss(eye_value)
             # NULL where the span holds every row (always under the sync box),
             # so a whole span stores what no span does.
             span_rows = ({"span_row_start": int(placed.start), "span_row_stop": int(placed.stop)}
                          if placed is not None and (placed.start, placed.stop) != (0, len(gaze)) else {})
             if placed is None:
                 mask = validity_labels(
-                    gaze, velocity(gaze, recording.fs_hz), read_tracker_loss(path, file_eye),
-                    recording.frame_gaps, params, fs_hz=recording.fs_hz, repaired=repaired, field_deg=field_deg,
+                    gaze, velocity(gaze, fs_hz), loss,
+                    frame_gaps, params, fs_hz=fs_hz, repaired=repaired, field_deg=field_deg,
                 )
                 labels = mask.labels
                 fractions = mask.fractions
             else:
                 inside = gaze[placed]
                 mask = validity_labels(
-                    inside, velocity(inside, recording.fs_hz), _loss_inside(read_tracker_loss(path, file_eye), placed),
-                    _gaps_inside(recording.frame_gaps, placed), params, fs_hz=recording.fs_hz,
+                    inside, velocity(inside, fs_hz), _loss_inside(loss, placed),
+                    _gaps_inside(frame_gaps, placed), params, fs_hz=fs_hz,
                     repaired=repaired[placed], field_deg=field_deg,
                 )
                 labels = np.full(len(gaze), Label.INVALID, dtype=object)
@@ -677,7 +682,6 @@ class EyeDetection(dj.Computed):
         from wl_xpreproc.eye.detect.registry import get_detector
         from wl_xpreproc.eye.detect.validity import ValidityParams, fill_lost, frame_numbers, rows_across_gaps
         from wl_xpreproc.eye.detect.velocity import local_velocity, velocity
-        from wl_xpreproc.eye.ohdpi import read_ohdpi
         from wl_xpreproc.schema import eye as eye_schema, ingest
         from wl_xpreproc.eye.span import eye_span
 
@@ -711,21 +715,18 @@ class EyeDetection(dj.Computed):
         geometry = _geometry_of(params)
 
         session_dir = Path((ingest.Ingestion & session_key).fetch1("session_dir"))
-        segment = (core.Segment & {**session_key, "system": "ohdpi"}).fetch1()
-        path = session_dir / "ohdpi" / segment["segment_id"]
-        recording = read_ohdpi(path)
-        fs_hz = recording.fs_hz
+        segment, piece = _session_piece(session_key, session_dir)
+        fs_hz, frame_gaps = piece.fs_hz, piece.frame_gaps()
         # The rows inside the covered span (amendment 58), the only ones the
         # mask offered: the repair and the velocities are made over them
         # alone, and a detector reads them alone. `None` under the sync box, and
         # for an eye file placed by its analog copy (amendment 81).
-        placed = eye_schema.placed_rows(eye_span(session_key, session_dir), segment,
-                                        recording.frame_numbers - recording.frame_numbers[0])
+        placed = eye_schema.placed_rows(eye_span(session_key, session_dir), segment, piece.offsets())
 
         spans: dict[str, list[Run]] = {}
         per_eye: dict[str, tuple] = {}
         refused_reason: dict[str, str] = {}
-        for eye_value, file_eye in (("left", "Left"), ("right", "Right")):
+        for eye_value in ("left", "right"):
             # `EyeValidity` rows are always `paramset_type='eye_validity'` by
             # construction (nothing else ever writes one), so omitting it
             # from this restriction -- unlike the `ParamSet` fetch above --
@@ -748,7 +749,7 @@ class EyeDetection(dj.Computed):
             map_ = eye_schema._map_from_row(
                 (eye_schema.EyeCalibration & {**session_key, "eye": eye_value}).fetch1()
             )
-            gaze, _repaired = _repaired_gaze(path, file_eye, map_, fs_hz, validity_params, placed)
+            gaze, _repaired = _repaired_gaze(piece, eye_value, map_, fs_hz, validity_params, placed)
             available = labels_from_runs(
                 [Run(r["run_start"], r["run_stop"], Label(r["label"]))
                  for r in (EyeValidity.Run & {**validity_key, "eye": eye_value}).to_dicts(
@@ -761,8 +762,8 @@ class EyeDetection(dj.Computed):
             # filled along frame time, so every detector reads finite gaze
             # (design spec `2026-11-06-eye-lost-data-and-region-design.md`
             # section 3); the velocities are the filled gaze's.
-            gaze = fill_lost(gaze, offered, frame_numbers(len(gaze), recording.frame_gaps),
-                             rows_across_gaps(len(gaze), recording.frame_gaps))
+            gaze = fill_lost(gaze, offered, frame_numbers(len(gaze), frame_gaps),
+                             rows_across_gaps(len(gaze), frame_gaps))
             # Inside the covered span, the velocities are the estimator's over
             # its rows alone, and outside it zero (`_inside`), so no row the
             # mask withholds there shapes a velocity inside it (amendment 58).
@@ -2015,8 +2016,8 @@ def _geometry_of(params: dict) -> str:
     return geometry
 
 
-def _repaired_gaze(path, file_eye: str, map_, fs_hz: float, validity_params, placed: slice | None = None):
-    """One eye's gaze in degrees, with tracker glitches repaired, and which
+def _repaired_gaze(piece, eye: str, map_, fs_hz: float, validity_params, placed: slice | None = None):
+    """One eye's gaze in degrees, from `piece` (an `eye.piece.EyePiece`), with tracker glitches repaired, and which
     samples were: the one place `EyeValidity` and `EyeDetection` both get
     their gaze from, so the mask and every detector read the same gaze
     (`eye/detect/glitch.py`, the requester's decision of 2026-09-28).
@@ -2028,7 +2029,7 @@ def _repaired_gaze(path, file_eye: str, map_, fs_hz: float, validity_params, pla
     from wl_xpreproc.eye.detect.glitch import repair_glitches
     from wl_xpreproc.eye.gaze import gaze_trace
 
-    gaze = gaze_trace(path, file_eye, map_)
+    gaze = gaze_trace(piece, eye, map_)
     if placed is None:
         return repair_glitches(gaze, fs_hz, validity_params.max_speed_deg_s, validity_params.max_glitch_ms)
     inside, repaired_inside = repair_glitches(gaze[placed], fs_hz, validity_params.max_speed_deg_s,
@@ -2037,6 +2038,18 @@ def _repaired_gaze(path, file_eye: str, map_, fs_hz: float, validity_params, pla
     gaze = gaze.copy()
     gaze[placed], repaired[placed] = inside, repaired_inside
     return gaze, repaired
+
+
+def _session_piece(session_key: dict, session_dir: Path):
+    """`eye.single_piece`, where `key_source` proved `core.Segment` has an
+    eye piece: `(segment, piece)`. Raised, never refused, wherever that piece
+    cannot be opened, so nothing false is kept for good (`single_piece`)."""
+    from wl_xpreproc.schema import eye as eye_schema
+
+    found = eye_schema.single_piece(session_key, session_dir)
+    if found is None:
+        raise ValueError(f"{session_dir}: core.Segment has no eye piece of this session")
+    return found
 
 
 def _inside(values: np.ndarray, placed: slice | None, compute) -> np.ndarray:

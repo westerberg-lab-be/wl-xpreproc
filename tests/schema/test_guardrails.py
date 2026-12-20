@@ -1055,3 +1055,25 @@ def test_every_table_documents_its_key_in_schema(all_tables):
         if not (table.definition.strip().startswith("#") and "Key:" in table.definition)
     ]
     assert not undocumented, f"tables with no in-schema `Key:` comment: {undocumented}"
+
+
+# The OpenIris tracker's folder name, as a string literal quoted either way.
+_OPENIRIS_LITERAL = re.compile(r"[\"']ohdpi[\"']")
+
+
+def test_no_eye_stage_names_ohdpi():
+    """Every module names an eye tracker by `contracts/paths.py`'s constants,
+    `OPENIRIS_SYSTEM` and `XEYES_SYSTEM`, never by the string (design spec
+    `2026-12-19-xeyes-reader-design.md` section 5): a stage that wrote the
+    string would read OpenIris's folder for a wl-xeyes session, or none.
+    Comments and docstrings are scanned too, as a quoted name there is the
+    one a reader copies. The one file allowed it is where the constant is
+    defined."""
+    paths_py = SOURCE_ROOT / "contracts" / "paths.py"
+    offenders = [f"{path.relative_to(SOURCE_ROOT.parent)}:{lineno}: {line.strip()[:70]}"
+                 for path in sorted(SOURCE_ROOT.rglob("*.py")) if path != paths_py
+                 for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+                 if _OPENIRIS_LITERAL.search(line)]
+    assert not offenders, (
+        "the OpenIris tracker named by its string; use contracts.paths.OPENIRIS_SYSTEM:\n  "
+        + "\n  ".join(offenders))

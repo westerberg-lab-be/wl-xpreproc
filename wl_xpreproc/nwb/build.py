@@ -78,7 +78,7 @@ def build(activation_key: dict, nwb_root: Path) -> BuildResult:
         add_rig_record(nwb, data.rig_record)
     add_rig_tables(nwb, data.rig_tables)
     if data.eye is not None:
-        add_eye_series(nwb, data.eye["times"], data.eye["gaze"], data.eye["pupil"])
+        add_eye_series(nwb, data.eye["times"], data.eye["gaze"], data.eye["pupil"], data.eye["system"])
         add_eye_tables(nwb, data.eye["calibration"], data.eye["validity"], data.eye["repairs"])
         add_detections(nwb, data.eye["detections"])
         add_sources(nwb, data.eye["sources"])

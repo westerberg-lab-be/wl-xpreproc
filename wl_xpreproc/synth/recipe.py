@@ -627,7 +627,7 @@ class SessionRecipe(BaseModel):
                 "timeline (spec section 4.5), so its drift against itself is "
                 "zero by construction rather than by choice"
             )
-        if self.eye_copy is not None and not {"spikeglx", "ohdpi"} <= set(self.systems):
+        if self.eye_copy is not None and not {"spikeglx", OPENIRIS_SYSTEM} <= set(self.systems):
             raise ValueError("eye_copy needs spikeglx (the NI it is written on) and ohdpi (the eye it copies)")
         if self.xeyes_edits and XEYES_SYSTEM not in self.systems:
             raise ValueError("xeyes_edits edit wl-xeyes' rows, and this session records no xeyes")
@@ -831,7 +831,7 @@ EYE_RECIPE = SessionRecipe(
     # present because the interesting case is a 500 Hz system aligned beside a
     # 30 kHz one — design spec section 3.1's 2 ms edge quantisation is only
     # visible against a system that does not have it.
-    systems=("syncbox", "spikeglx", "ohdpi"),
+    systems=("syncbox", "spikeglx", OPENIRIS_SYSTEM),
     blocks=(
         BlockSpec(task_type=SyntheticTask.RF_MAP, n_trials=4, trial_duration_s=3.0),
     ),
@@ -848,7 +848,7 @@ DRIFT_RECIPE = SessionRecipe(
     # Every system at once, which no other profile does — the alignment stage
     # is the first thing in this pipeline whose job is to relate them, so it is
     # the first thing that needs them all in one session.
-    systems=("syncbox", "spikeglx", "rhs", "ohdpi", "bcam"),
+    systems=("syncbox", "spikeglx", "rhs", OPENIRIS_SYSTEM, "bcam"),
     blocks=(
         BlockSpec(task_type=SyntheticTask.RF_MAP, n_trials=5, trial_duration_s=3.0),
     ),
@@ -878,7 +878,7 @@ DRIFT_RECIPE = SessionRecipe(
     system_drift_ppm=(
         ("spikeglx", 18.0),
         ("rhs", -31.0),
-        ("ohdpi", 900.0),
+        (OPENIRIS_SYSTEM, 900.0),
         ("bcam", -750.0),
     ),
 )
