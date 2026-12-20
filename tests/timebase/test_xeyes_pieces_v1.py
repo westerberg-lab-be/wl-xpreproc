@@ -6,7 +6,7 @@ test reads wl-xeyes' version-1 goldens as written, and waits on them (`waits_on_
 
 `what.json` is read as version 0's states it (`tests/fixtures/xeyes/v0/files/what.json`): the barcodes as
 `{"starts_ms", "value"}` on the session's time, at the top or under the case's own name, and a case's recordings
-as `{"starts_ms", ...}` under its name, as `killed`'s are.
+as `{"starts_ms", "first_pulse", "seconds"}` under its name, as `killed`'s are, in the order of their numbers.
 """
 
 from __future__ import annotations
@@ -81,17 +81,26 @@ def test_two_xeyes_recordings_are_two_pieces_with_a_named_gap_and_nothing_shifte
 def test_a_restart_is_placed_as_its_own_piece():
     xeyes_dir = V1_CASES["restarts"]
     what = _what(xeyes_dir)
-    (recording,) = [r for r in read_xeyes(xeyes_dir) if len(r.pieces()) > 1]
+    recordings = read_xeyes(xeyes_dir)
+    ((index, recording),) = [(i, r) for i, r in enumerate(recordings) if len(r.pieces()) > 1]
+    told = _stated(what, xeyes_dir, "recordings")[index]
     paths = {path.relative_to(xeyes_dir).as_posix(): path for path in find_recordings(XEYES_SYSTEM, xeyes_dir)}
     barcodes_us = _stated_us(what, xeyes_dir)
     seen = 0
     for piece in recording.pieces():
         stream, barcodes = _decoded(paths[piece.segment_id])
+        period_us = 1e6 / stream.fs_hz
         # Counted from its own first pulse, never from the recording's first row.
         assert stream.n_samples == int(piece.offsets()[-1]) + 1
-        assert all(0 <= start <= stream.n_samples / stream.fs_hz * 1e6 + 1e6 for start, _level in stream.edges)
+        assert all(0 <= start <= stream.n_samples * period_us + 1e6 for start, _level in stream.edges)
         if barcodes:
-            assert _spaced_as_stated(barcodes, barcodes_us, 1e6 / stream.fs_hz)
+            # Its first barcode, on its own clock from its own first pulse, where what.json puts it: the
+            # recording's start, plus the pulses from the recording's first to the piece's. A piece shifted whole
+            # moves this, which the spacing below cannot see.
+            first_pulse = int(recording.rows["pulse"][piece.rows][0])
+            start_us = told["starts_ms"] * 1000.0 + (first_pulse - told["first_pulse"]) * period_us
+            assert abs(barcodes[0].start_us - (barcodes_us[barcodes[0].value] - start_us)) <= period_us
+            assert _spaced_as_stated(barcodes, barcodes_us, period_us)
             seen += 1
     assert seen
 

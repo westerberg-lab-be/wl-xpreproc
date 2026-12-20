@@ -766,8 +766,8 @@ def _eye(session_key: dict, session_dir: Path, blocks: BlockSet, validity_idx: i
     # stage refused, in these words.
     try:
         pieces = eye_schema.session_pieces(session_key, session_dir)
-    except eye_schema.PiecesAtDifferentRates as unequal:
-        raise Refused(str(unequal)) from None
+    except eye_schema.PiecesRefused as refused:
+        raise Refused(str(refused)) from None
     if not pieces:
         return None
     piece = pieces[0].piece

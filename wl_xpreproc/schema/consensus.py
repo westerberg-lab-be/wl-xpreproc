@@ -467,6 +467,9 @@ class DetectorAgreement(dj.Computed):
         # section 8). The session's eye system is its validity paramset's,
         # which `detect.EyeValidity.key_source` paired by it.
         tolerance = _event_tolerance(key)
+        # Each piece's events scored alone (`event_f1`), its rows read from
+        # `core.Segment`, never the disk.
+        pieces = _piece_rows(key, len(labels["a"]))
         rows = []
         for pso_as in PSO_AS_VALUES:
             mask = comparison_mask(
@@ -479,7 +482,7 @@ class DetectorAgreement(dj.Computed):
             }
             n_samples_compared = int(mask.sum())
             for name, metric in CONSENSUS_METRICS.items():
-                value = metric.compute(scored["a"], scored["b"], mask, tolerance)
+                value = metric.compute(scored["a"], scored["b"], mask, tolerance, pieces)
                 rows.append({
                     **key,
                     "metric": name,
@@ -518,6 +521,26 @@ def _event_tolerance(key: dict) -> int:
     if not pieces:
         raise ValueError(f"core.Segment has no {system} piece for a session its paramsets name")
     return event_f1_tolerance_samples(system, pieces[0]["n_samples"] / (pieces[0]["end_s"] - pieces[0]["start_s"]))
+
+
+def _piece_rows(key: dict, n_rows: int) -> list[slice]:
+    """The session's eye pieces' rows in the detection's concatenation, from
+    the database alone: its eye system's `core.Segment` rows in `start_s`
+    order, each `n_samples` rows long, as `eye.session_pieces` concatenates
+    them (xeyes reader design spec section 9). Raised where they do not
+    hold the detection's `n_rows`: the rows would be cut at the wrong
+    places, and nothing is written from it."""
+    system = _eye_system(key)
+    session_key = {name: key[name] for name in pipeline.Session.primary_key}
+    segments = (core.Segment & session_key & {"system": system}).to_dicts(order_by=("start_s", "segment_id"))
+    pieces, start = [], 0
+    for segment in segments:
+        pieces.append(slice(start, start + int(segment["n_samples"])))
+        start += int(segment["n_samples"])
+    if start != n_rows:
+        raise ValueError(f"core.Segment's {len(segments)} {system} pieces hold {start} rows, the detection "
+                         f"{n_rows}: the pieces' rows cannot be told apart")
+    return pieces
 
 
 def _live_detectors(eye_system: str = OPENIRIS_SYSTEM) -> dict[int, str]:

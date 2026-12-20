@@ -360,9 +360,9 @@ def _mask(table, key: dict, signal: str) -> None:
     # has one count of samples, so both eyes are refused in its words.
     try:
         pieces = eye_pieces(session_key, session_dir)
-    except eye_schema.PiecesAtDifferentRates as unequal:
+    except eye_schema.PiecesRefused as refused:
         table.insert({**key, "eye": eye_value, "status": "refused",
-                      "reason": eye_schema._bounded_reason(str(unequal))} for eye_value in ("left", "right"))
+                      "reason": eye_schema._bounded_reason(str(refused))} for eye_value in ("left", "right"))
         return
     # One rate, every piece's (`session_pieces`): each duration counted in
     # samples at it.
@@ -776,9 +776,9 @@ class EyeDetection(dj.Computed):
         # duration has one count of samples: every trace refused in its words.
         try:
             pieces = eye_pieces(session_key, session_dir)
-        except eye_schema.PiecesAtDifferentRates as unequal:
+        except eye_schema.PiecesRefused as refused:
             self.insert({**key, "trace": trace, "status": "refused",
-                         "reason": eye_schema._bounded_reason(str(unequal))}
+                         "reason": eye_schema._bounded_reason(str(refused))}
                         for trace in ("left", "right", "conjunction"))
             return
         # One rate, every piece's (`eye.session_pieces`).
@@ -2234,7 +2234,8 @@ def eye_pieces(session_key: dict, session_dir: Path) -> list:
     eye piece: the session's pieces, each with its rows in their
     concatenation. Raised, never refused, wherever a piece cannot be opened,
     so nothing false is kept for good; pieces at two rates raise
-    `eye.PiecesAtDifferentRates`, which each stage refuses in its words."""
+    `eye.PiecesRefused` (two rates, an overlap), which each stage refuses in
+    its words."""
     from wl_xpreproc.schema import eye as eye_schema
 
     pieces = eye_schema.session_pieces(session_key, session_dir)

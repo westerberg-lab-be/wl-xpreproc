@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from pathlib import Path
 
 import numpy as np
@@ -26,10 +27,32 @@ SPLIT_S = 6.0
 # The OpenIris file `eye_split_at_s` writes after the split (`synth/ohdpi.py`).
 SECOND_FILE = "OpenIris-synthetic-2.txt"
 
-# What the twin's eye tables held at 7a1c12bf, before a session could have several pieces: `_digest(..., 6)` of its
-# `EyeValidity` and Engbert-Kliegl's `EyeDetection` with their runs and sources. One piece is read as it was read.
-# Six significant digits, so a last-digit difference in floating point between platforms does not move it.
-ONE_PIECE_DIGEST = "9401092536e5bb1df0ae517c9eba418264676f105cdbe35405184b3e82550426"
+# What the twin's eye tables held at 7a1c12bf, before a session could have several pieces (`_one_piece`), the
+# whole of them shown byte-identical to it when this was taken. One piece is read as it was read.
+ONE_PIECE = {
+    "exact": "e393a5d09ff952910cc878e5381646d11a7c057c55b2ae1411e22e5f1b699205",
+    "floats": {
+        "detection_runs.direction_deg": [2181, 386977.36718976963, 386977.36718976963],
+        "detection_runs.end_eccentricity_deg": [5192, 49878.35318225159, 49878.35318225159],
+        "detection_runs.end_polar_deg": [5192, 786916.3383765073, 786916.3383765073],
+        "detection_runs.end_x_deg": [5192, 9251.211045803684, 36673.89474985758],
+        "detection_runs.end_y_deg": [5192, -226.9945885929238, 30367.28245941451],
+        "detection_runs.start_eccentricity_deg": [5192, 49893.402097437174, 49893.402097437174],
+        "detection_runs.start_polar_deg": [5192, 790905.9502550125, 790905.9502550125],
+        "detection_runs.start_x_deg": [5192, 9320.119703304936, 36778.468673897325],
+        "detection_runs.start_y_deg": [5192, -345.4084683304359, 30241.50249707484],
+        "validity.frac_blink": [2, 0.0, 0.0],
+        "validity.frac_feature_lost": [2, 0.0, 0.0],
+        "validity.frac_frame_gap": [2, 0.0, 0.0],
+        "validity.frac_glitch_repaired": [2, 0.9546031746031747, 0.9546031746031747],
+        "validity.frac_non_finite": [2, 0.0, 0.0],
+        "validity.frac_out_of_region": [2, 0.0, 0.0],
+        "validity.frac_short_epoch": [2, 0.0007936507936507937, 0.0007936507936507937],
+        "validity.frac_too_fast": [2, 0.006984126984126985, 0.006984126984126985],
+        "validity.region_half_height_deg": [2, 40.828295877931104, 40.828295877931104],
+        "validity.region_half_width_deg": [2, 65.07865959780746, 65.07865959780746],
+    },
+}
 
 
 def _recipe(**update):
@@ -168,45 +191,69 @@ def test_a_piece_keeps_its_own_times(sessions, built):
     assert np.isin(own[1][(own[1] >= stamps[0]) & (own[1] <= stamps[-1])], stamps).all()
 
 
-def _digest(key, precision: int, detectors=("engbert_kliegl",)) -> str:
-    """One hash of the session's eye tables, each float to `precision` significant digits: `EyeValidity` with its
-    runs, and `EyeDetection` with its runs and sources for each of `detectors`, keyed by name. Read from the
-    tables alone, so it reads a session computed by any version of the stages."""
+#: Not compared: the session's own key, and the paramsets' indices, which follow the order paramsets were
+#: registered in the shared database (`_one_piece` reads the default paramsets by their params instead).
+_NOT_COMPARED = ("subject", "session_datetime", "validity_paramset_idx", "paramset_idx")
+
+
+def _one_piece(key) -> dict:
+    """What `key`'s eye tables hold under the OpenIris default paramsets: `EyeValidity` with its runs, and
+    Engbert-Kliegl's `EyeDetection` with its runs and sources. `exact` hashes every value but a finite float, in
+    order, as text (a float's place marked `f`); `floats` holds each float column's count, sum and sum of
+    magnitudes, for a comparison to a tolerance (Linux rounds floats otherwise in their last digits)."""
     from wl_xpreproc.schema import detect, paramset
 
-    def text(value):
-        if isinstance(value, float):
-            return "nan" if value != value else f"{value:.{precision}g}"
-        return str(value)
-
-    def rows(table, order):
-        return [{name: text(value) for name, value in row.items() if name not in ("subject", "session_datetime")}
-                for row in (table & key).to_dicts(order_by=order)]
-
-    names = {int(row["paramset_idx"]): row["params"]["detector"]
-             for row in (paramset.ParamSet & {"paramset_type": "eye_detection"}).to_dicts()}
-    wanted = [idx for idx, name in names.items() if name in detectors]
-    detection = detect.EyeDetection & [{"paramset_idx": idx} for idx in wanted]
-    content = {
-        "validity": rows(detect.EyeValidity, ("eye", "validity_paramset_idx")),
-        "validity_runs": rows(detect.EyeValidity.Run, ("eye", "validity_paramset_idx", "run_index")),
-        "detection": [{**row, "paramset_idx": names[int(row["paramset_idx"])]}
-                      for row in rows(detection, ("paramset_idx", "trace"))],
-        "detection_runs": [{**row, "paramset_idx": names[int(row["paramset_idx"])]}
-                           for row in rows(detect.EyeDetection.Run & detection.proj(),
-                                           ("paramset_idx", "trace", "run_index"))],
-        "sources": [{**row, "paramset_idx": names[int(row["paramset_idx"])]}
-                    for row in rows(detect.EyeDetection.Source & detection.proj(),
-                                    ("paramset_idx", "trace", "source_index"))],
-    }
-    return hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
+    validity = {**key, "validity_paramset_idx": paramset.register("eye_validity", detect.default_validity_params())}
+    detection = {**validity, "paramset_idx": detect.register_default_paramsets()["engbert_kliegl"]}
+    tables = (("validity", detect.EyeValidity & validity, ("eye",)),
+              ("validity_runs", detect.EyeValidity.Run & validity, ("eye", "run_index")),
+              ("detection", detect.EyeDetection & detection, ("trace",)),
+              ("detection_runs", detect.EyeDetection.Run & detection, ("trace", "run_index")),
+              ("sources", detect.EyeDetection.Source & detection, ("trace", "source_index")))
+    exact, floats = [], {}
+    for name, table, order in tables:
+        for row in table.to_dicts(order_by=order):
+            kept = {column: value for column, value in sorted(row.items()) if column not in _NOT_COMPARED}
+            for column, value in kept.items():
+                if isinstance(value, float) and math.isfinite(value):
+                    count, total, magnitude = floats.get(f"{name}.{column}", (0, 0.0, 0.0))
+                    floats[f"{name}.{column}"] = (count + 1, total + value, magnitude + abs(value))
+            exact.append([name, {column: "f" if isinstance(value, float) and math.isfinite(value) else str(value)
+                                 for column, value in kept.items()}])
+    return {"exact": hashlib.sha256(json.dumps(exact).encode()).hexdigest(),
+            "floats": {name: list(value) for name, value in sorted(floats.items())}}
 
 
 def test_one_piece_is_what_it_was(sessions):
-    """The twin in one file: its rows as they were before a session could have several pieces."""
+    """The twin in one file: its rows as they were before a session could have several pieces (`ONE_PIECE`)."""
     key = sessions["whole"]
     assert len(_pieces(key)) == 1
-    assert _digest(key, 6) == ONE_PIECE_DIGEST
+    now = _one_piece(key)
+    assert now["exact"] == ONE_PIECE["exact"], now
+    assert set(now["floats"]) == set(ONE_PIECE["floats"]), now
+    for column, (count, total, magnitude) in ONE_PIECE["floats"].items():
+        assert now["floats"][column][0] == count, (column, now)
+        assert now["floats"][column][1:] == pytest.approx([total, magnitude], rel=1e-9, abs=1e-9), (column, now)
+
+
+def test_detector_agreement_matches_events_piece_by_piece(sessions, monkeypatch):
+    """`DetectorAgreement` scores each piece's events alone (`event_f1`'s `pieces`), the pieces' rows read from
+    `core.Segment` in `start_s` order, `n_samples` each: the rows `eye.session_pieces` concatenates."""
+    from wl_xpreproc.eye.detect import consensus as metrics
+    from wl_xpreproc.schema import consensus, core
+
+    key = sessions["split"]
+    segments = (core.Segment & key & {"system": OPENIRIS_SYSTEM}).to_dicts(order_by="start_s")
+    rows = [placed.rows for placed in _pieces(key)]
+    assert [segment["n_samples"] for segment in segments] == [r.stop - r.start for r in rows]
+
+    seen = []
+    scored = metrics.event_f1
+    monkeypatch.setattr(metrics, "event_f1", lambda *args: seen.append(args[4]) or scored(*args))
+    (consensus.DetectorAgreement & key).delete(prompt=False, part_integrity="cascade")
+    consensus.DetectorAgreement.populate(key)
+    assert consensus.DetectorAgreement & key
+    assert seen and all(pieces == rows for pieces in seen)
 
 
 def test_pieces_at_two_rates_are_refused_in_words(sessions, tmp_path_factory, monkeypatch):
@@ -316,3 +363,42 @@ def test_coarse_validity_and_calibration_run_per_piece(dj_conn, prefix, tmp_path
                 assert len(trace) == placed.piece.n_rows
     finally:
         (pipeline.Session & key).delete(prompt=False)
+
+
+def test_overlapping_pieces_are_refused_in_words(sessions, tmp_path_factory):
+    """Pieces are concatenated in `start_s` order, so one starting before the last has ended has no place there:
+    `session_pieces` raises in words, and the mask, the detection, the calibration and the file refuse in them.
+    Last in this file: it moves the second piece's start, and puts it back."""
+    from wl_xpreproc.nwb.build import build
+    from wl_xpreproc.schema import core, detect, eye
+
+    key = sessions["split"]
+    first, second = (core.Segment & key & {"system": OPENIRIS_SYSTEM}).to_dicts(order_by="start_s")
+    moved = first["end_s"] - 0.5
+    words = (f"eye pieces overlap: {second['segment_id']} starts at {moved:.6f} s, before {first['segment_id']} "
+             f"ends at {first['end_s']:.6f} s")
+    second_key = {name: second[name] for name in core.Segment.primary_key}
+    core.Segment.update1({**second_key, "start_s": moved})
+    try:
+        with pytest.raises(ValueError, match="^eye pieces overlap: ") as raised:
+            _pieces(key)
+        assert str(raised.value) == words
+
+        result = build(sessions["activation"], tmp_path_factory.mktemp("nwb-overlap"))
+        assert (result.status, result.reason) == ("refused", words)
+
+        (detect.EyeDetection & key).delete(prompt=False, part_integrity="cascade")
+        (detect.EyeValidity & key).delete(prompt=False)
+        detect.EyeValidity.populate(key)
+        detect.EyeDetection.populate(key)
+        assert {(row["status"], row["reason"]) for row in (detect.EyeValidity & key).to_dicts()} == {
+            ("refused", words)}
+        assert {(row["status"], row["reason"]) for row in (detect.EyeDetection & key).to_dicts()} == {
+            ("refused", words)}
+
+        (eye.EyeCalibration & key).delete(prompt=False)
+        eye.EyeCalibration.populate(key)
+        assert {(row["calibration_source"], row["reason"]) for row in (eye.EyeCalibration & key).to_dicts()} == {
+            ("refused", words)}
+    finally:
+        core.Segment.update1({**second_key, "start_s": second["start_s"]})

@@ -21,7 +21,7 @@ one graph does both jobs.
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -165,9 +165,18 @@ def _event_starts(labels: np.ndarray, mask: np.ndarray) -> list[int]:
 
 
 def event_f1(
-    a: np.ndarray, b: np.ndarray, mask: np.ndarray, tolerance_samples: int
+    a: np.ndarray, b: np.ndarray, mask: np.ndarray, tolerance_samples: int,
+    pieces: Sequence[slice] | None = None,
 ) -> float:
     """Events matched within a tolerance window, as F1.
+
+    **Piece by piece** (xeyes reader design spec section 9). `pieces` are a
+    session's pieces' rows, end to end; `None` is one piece of every row,
+    scored as it always was. Each piece's events are found and matched over
+    its own rows alone, so an event running across a seam is one in each
+    piece, never folded into one, and two events either side of it are never
+    paired however close; the matched and event counts are summed over the
+    pieces before F1 is taken, so every event weighs alike.
 
     What the U'n'Eye paper itself reports, so these numbers are comparable to
     published benchmarks rather than only to each other (design spec section
@@ -221,12 +230,27 @@ def event_f1(
     """
     if not mask.any():
         return float("nan")
-    a_starts, b_starts = _event_starts(a, mask), _event_starts(b, mask)
-    if not a_starts and not b_starts:
+    matched = n_a = n_b = 0
+    for rows in pieces if pieces is not None else (slice(None),):
+        a_starts, b_starts = _event_starts(a[rows], mask[rows]), _event_starts(b[rows], mask[rows])
+        matched += _matched(a_starts, b_starts, tolerance_samples)
+        n_a += len(a_starts)
+        n_b += len(b_starts)
+    if not n_a and not n_b:
         return 1.0
-    if not a_starts or not b_starts:
+    if not n_a or not n_b:
         return 0.0
 
+    precision = matched / n_a
+    recall = matched / n_b
+    if precision + recall == 0:
+        return 0.0
+    return float(2 * precision * recall / (precision + recall))
+
+
+def _matched(a_starts: list[int], b_starts: list[int], tolerance_samples: int) -> int:
+    """`event_f1`'s maximum matching of two ascending lists of event starts:
+    the two-pointer walk its docstring proves optimal."""
     # `a_starts`/`b_starts` are already ascending (`_event_starts` scans
     # left to right); the two-pointer walk below requires that.
     i = j = matched = 0
@@ -239,12 +263,7 @@ def event_f1(
             i += 1
         else:
             j += 1
-
-    precision = matched / len(a_starts)
-    recall = matched / len(b_starts)
-    if precision + recall == 0:
-        return 0.0
-    return float(2 * precision * recall / (precision + recall))
+    return matched
 
 
 def cohen_kappa(a: np.ndarray, b: np.ndarray, mask: np.ndarray) -> float:
@@ -273,21 +292,22 @@ def cohen_kappa(a: np.ndarray, b: np.ndarray, mask: np.ndarray) -> float:
 @dataclass(frozen=True, slots=True)
 class Metric:
     name: str
-    #: `(a, b, mask, tolerance_samples) -> float`. Every metric takes the
-    #: tolerance even where it ignores it, so `DetectorAgreement.make` needs no
-    #: per-metric branch -- the same reason `_params_for` filters by declared
-    #: field rather than by a list of keys to drop.
-    compute: Callable[[np.ndarray, np.ndarray, np.ndarray, int], float]
+    #: `(a, b, mask, tolerance_samples, pieces) -> float`. Every metric takes
+    #: the tolerance and the session's pieces' rows (`None`: one piece) even
+    #: where it ignores them, so `DetectorAgreement.make` needs no per-metric
+    #: branch -- the same reason `_params_for` filters by declared field rather
+    #: than by a list of keys to drop. Kappa, per sample, reads no seam.
+    compute: Callable[[np.ndarray, np.ndarray, np.ndarray, int, Sequence[slice] | None], float]
 
 
 CONSENSUS_METRICS: dict[str, Metric] = {
     "event_f1": Metric(
         name="event_f1",
-        compute=lambda a, b, mask, tol: event_f1(a, b, mask, tol),
+        compute=lambda a, b, mask, tol, pieces: event_f1(a, b, mask, tol, pieces),
     ),
     "cohen_kappa": Metric(
         name="cohen_kappa",
-        compute=lambda a, b, mask, _tol: cohen_kappa(a, b, mask),
+        compute=lambda a, b, mask, _tol, _pieces: cohen_kappa(a, b, mask),
     ),
 }
 

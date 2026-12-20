@@ -311,10 +311,22 @@ class PlacedPiece:
     rows: slice
 
 
-class PiecesAtDifferentRates(ValueError):
+class PiecesRefused(ValueError):
+    """A session whose eye pieces cannot be read as one: every stage from
+    calibration on refuses it in these words, and the file does too."""
+
+
+class PiecesAtDifferentRates(PiecesRefused):
     """A session whose eye pieces were taken at different rates: every stage
     after calibration counts its durations at one rate, so each refuses it in
     these words, which name each piece's rate."""
+
+
+class PiecesOverlap(PiecesRefused):
+    """A session one of whose eye pieces starts before the one before it has
+    ended: its rows are concatenated in `start_s` order, and one sample would
+    then stand at two session times. Refused in these words, which name both
+    pieces and the times."""
 
 
 #: How far a piece's rate may lie from its session's first piece's and still be
@@ -331,10 +343,13 @@ def session_pieces(session_key: dict, session_dir: Path) -> list[PlacedPiece]:
     where `core.Segment` has no piece of any eye tracker, read before the
     disk is.
 
+    - **Raises `PiecesOverlap`** where a piece starts more than half a sample
+      of the piece before it before that piece ends (`core.Segment.end_s`,
+      one sample past its last), read from the database before the disk.
     - **Raises `PiecesAtDifferentRates`** where a piece's rate lies further
-      than `PIECE_RATE_TOLERANCE` from the first's, in words each stage
-      stores as its refusal. Within it, every stage reads the first piece's
-      rate as every piece's.
+      than `PIECE_RATE_TOLERANCE` from the first's. Within it, every stage
+      reads the first piece's rate as every piece's.
+    - Both are `PiecesRefused`, in words each stage stores as its refusal.
     - **Raises `ValueError`** where no folder holds data, or another tracker's
       folder does, though `core.Segment` has pieces, or a piece it names
       cannot be opened: the folder has changed since they were made (an
@@ -350,6 +365,11 @@ def session_pieces(session_key: dict, session_dir: Path) -> list[PlacedPiece]:
     if not segments:
         raise ValueError(f"{session_dir}: core.Segment's eye pieces are not of {system}, the tracker whose folder "
                          "holds data")
+    for before, after in zip(segments, segments[1:]):
+        half_sample = 0.5 * (before["end_s"] - before["start_s"]) / max(before["n_samples"], 1)
+        if after["start_s"] < before["end_s"] - half_sample:
+            raise PiecesOverlap(f"eye pieces overlap: {after['segment_id']} starts at {after['start_s']:.6f} s, "
+                                f"before {before['segment_id']} ends at {before['end_s']:.6f} s")
     placed, start = [], 0
     for segment in segments:
         piece = eye_piece(session_dir, system, segment["segment_id"])
@@ -733,13 +753,13 @@ def _calibrate(key: dict, signal: Signal) -> tuple[list[dict], list[dict]]:
                          "holds data")
     # The dots' holds are read from the pieces the later stages read
     # (`session_pieces`, design spec `2026-12-19-xeyes-reader-design.md`
-    # section 9). Pieces at two rates are refused in its words, as every
-    # stage after this refuses them; a folder changed since `core.Segment`
+    # section 9). Pieces it refuses (two rates, an overlap) are refused in its
+    # words, as every stage after this refuses them; a folder changed since `core.Segment`
     # was made is raised there, so nothing is written.
     try:
         placed = session_pieces(session_key, session_dir)
-    except PiecesAtDifferentRates as unequal:
-        return _refused_rows(session_key, str(unequal)), []
+    except PiecesRefused as refused:
+        return _refused_rows(session_key, str(refused)), []
     segments = [one.segment for one in placed]
 
     if not segments:
