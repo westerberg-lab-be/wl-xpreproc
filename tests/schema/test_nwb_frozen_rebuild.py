@@ -145,15 +145,17 @@ def test_the_published_eye_data_is_what_was_frozen(rebuilt, case):
 #: Attributes that change from one build to the next of the same inputs: each object's own id, and where the
 #: namespace cache is.
 _UNSTABLE_ATTRIBUTES = frozenset({"object_id", ".specloc"})
+#: What the installed pynwb stamps the file with, not this layout: the root's `nwb_version` (`_every_value`).
+_PYNWB_ATTRIBUTES = frozenset({"@nwb_version"})
 
 
 def _every_value(path: Path) -> dict:
     """Every dataset in the file by its path, and every attribute of every object as `path@name` (the root's as
     `@name`), but what changes from one build to the next of the same inputs: the moment it was written, each
-    object's own id, references (they name places in one file, not meanings), and the namespace cache under
-    specifications/, which pynwb writes from what it has installed: the frozen files and today's both hold
-    core 2.10.0 and hdmf-common 1.9.0, but 3.13's newer pynwb caches other content under those same
-    versions."""
+    object's own id, references (they name places in one file, not meanings), and what pynwb writes from what
+    it has installed: the namespace cache under specifications/ and the root's nwb_version. The frozen files,
+    and 3.11's pynwb 4.1, write core 2.10.0 and hdmf-common 1.9.0; 3.13's pynwb 4.2 writes core 2.11.0 and
+    hdmf-common 1.10.0, and stamps nwb_version 2.11.0."""
     import h5py
     import numpy as np
 
@@ -171,7 +173,7 @@ def _every_value(path: Path) -> dict:
         if isinstance(item, h5py.Dataset) and h5py.check_dtype(ref=item.dtype) is None and name != "file_create_date":
             out[name] = item[()]
         for key, value in item.attrs.items():
-            if key not in _UNSTABLE_ATTRIBUTES and not reference(value):
+            if key not in _UNSTABLE_ATTRIBUTES and f"{name}@{key}" not in _PYNWB_ATTRIBUTES and not reference(value):
                 out[f"{name}@{key}"] = value
 
     with h5py.File(path, "r") as handle:
@@ -199,6 +201,35 @@ def _moved(old: dict, new: dict, skip: frozenset = frozenset()) -> list:
     """The names both hold whose values differ, floats to a tolerance (Linux rounds a fit otherwise in its last
     digits)."""
     return sorted(name for name in set(old) & set(new) if name not in skip and not _same(old[name], new[name]))
+
+
+def _as_frozen_serials(old: dict, new: dict) -> dict:
+    """`new` with each probe serial of the test series (`tests/identities.py::new_serial`) read as the frozen
+    file's. A case that draws its probe's serial from that counter (`frozen_cases._montages`) gets the
+    series' first when frozen in a process of its own, and a later one in a suite run that drew serials before
+    it: the same probe under another number, the counter's and not the writer's. Its device's name, its
+    `serial_number` and its description carry it, and only those."""
+    import re
+
+    from tests.identities import SERIAL_PREFIX
+
+    def serials(values: dict) -> list[str]:
+        found = {match.group(1) for name in values
+                 for match in [re.match(rf"general/devices/probe-({SERIAL_PREFIX}\d{{6}})(?:@|$)", name)] if match}
+        return sorted(found)
+
+    was, now = serials(old), serials(new)
+    assert len(was) == len(now), (was, now)
+    swap = dict(zip(now, was))
+    if not swap or all(a == b for a, b in swap.items()):
+        return new
+
+    def read(text: str) -> str:
+        for a, b in swap.items():
+            text = text.replace(a, b)
+        return text
+
+    return {read(name): read(value) if isinstance(value, str) else value for name, value in new.items()}
 
 
 def test_the_stable_comparison_sees_a_changed_description(tmp_path):
@@ -232,7 +263,8 @@ def test_an_openiris_file_is_byte_stable_but_for_layout(rebuilt, case):
     result, _activation = rebuilt[case]
     assert result.status == "written", (result.reason, result.findings)
     (frozen,) = FOLDERS[case].glob("*.nwb")
-    old, new = _every_value(frozen), _every_value(result.path)
+    old = _every_value(frozen)
+    new = _as_frozen_serials(old, _every_value(result.path))
     identity = IDENTITY_PATH.lstrip("/")
     layout = f"{identity}/layout"
     kiosk = ("kiosk_session", "lab_day")
