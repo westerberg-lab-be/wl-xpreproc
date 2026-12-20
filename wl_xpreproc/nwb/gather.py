@@ -765,10 +765,18 @@ def xeyes_notes(checks: list[dict], recording_notes: list[dict], over: bool) -> 
 def _xeyes_notes(session_key: dict, session_dir: Path) -> list[str]:
     """`xeyes_notes` of the session: its pieces' cross-checks in `start_s`
     order, its `core.EyeRecordingNote` rows, and whether its `xeyes/` folder
-    says it is over. Empty for a session with none of them."""
-    from wl_xpreproc.eye.xeyes import session_over
-    from wl_xpreproc.schema import core, timebase
+    says it is over. Empty for a session with none of them.
 
+    **Empty for a session whose eye pieces are not wl-xeyes'**
+    (`detect.segment_eye_system`, the gate `eye.CoarseCalibration.key_source`
+    and every detection stage use): landing records an `xeyes/` folder
+    holding only `recordings.json` beside OpenIris's data, and that session
+    is OpenIris's, so a `session_over` in that folder says nothing of it."""
+    from wl_xpreproc.eye.xeyes import session_over
+    from wl_xpreproc.schema import core, detect, timebase
+
+    if detect.segment_eye_system(session_key) != XEYES_SYSTEM:
+        return []
     checks = (timebase.XeyesCrossCheck * core.Segment.proj("start_s") & session_key).to_dicts(
         order_by=("start_s", "segment_id"))
     recording_notes = (core.EyeRecordingNote & session_key & {"system": XEYES_SYSTEM}).to_dicts(

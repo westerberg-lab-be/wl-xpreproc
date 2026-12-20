@@ -144,6 +144,20 @@ def test_an_xeyes_file_has_its_marks_coarse_and_pieces(xeyes_file):
         assert [_text(name) for name in table["segment_id"][:]] == [segment["segment_id"]]
 
 
+def test_the_declared_pupil_calls_neither_form_uncalibrated():
+    """The review of task 14 (I4): wl-xeyes' pupil is in millimetres, so the published contract's pupil, which
+    covers both forms, says nothing of calibration; only OpenIris's form says its pixels are uncalibrated."""
+    from wl_xpreproc.nwb.read_layouts.declared import load
+
+    (pupil,) = [entry for path, entry in load(LAYOUT)["objects"].items()
+                if path.endswith("/PupilTracking/pupil_{eye}")]
+    openiris, xeyes = pupil["forms"]
+
+    assert "uncalibrated" not in pupil["means"]
+    assert "uncalibrated" not in xeyes["means"] and xeyes["unit"] == "mm"
+    assert "uncalibrated" in openiris["means"] and openiris["unit"] == "pixels"
+
+
 def test_the_reader_reads_the_pupil_in_mm(xeyes_file):
     """The newest layout's branch reads wl-xeyes' pupil as it is written: one column, `pupil_mm`, in mm."""
     from wl_xpreproc.nwb.read import read_series, read_session
@@ -214,32 +228,53 @@ def test_the_recording_notes_and_session_over_are_in_the_notes():
     assert xeyes_notes([], [], over=False) == []
 
 
-def test_session_over_is_read_from_wl_xeyes_folder(dj_conn, prefix, tmp_path):
-    """Spec section 15.11: the `deeper` golden's recording has wl-xcon's `session_over` line, so a session whose
-    `xeyes/` folder is it says it is over; who said so (`who` in the line) is never read or published."""
+def test_session_over_is_read_from_wl_xeyes_folder(xeyes_file, tmp_path):
+    """Spec section 15.11: the `deeper` golden's recording has wl-xcon's `session_over` line, so a wl-xeyes
+    session whose `xeyes/` folder is it says it is over; who said so (`who` in the line) is never read or
+    published."""
+    from wl_xpreproc.nwb.gather import SESSION_OVER_NOTE, _xeyes_notes
+
+    _result, key, _activation = xeyes_file
+    session_dir = tmp_path / "session"
+    shutil.copytree(GOLDEN["deeper"], session_dir / XEYES_SYSTEM)
+
+    notes = _xeyes_notes(key, session_dir)
+
+    assert notes[-1] == SESSION_OVER_NOTE and notes.count(SESSION_OVER_NOTE) == 1
+    assert not [note for note in notes if "console" in note or "who" in note]
+
+
+def test_an_openiris_session_has_no_wl_xeyes_notes(dj_conn, prefix, tmp_path):
+    """The review of task 14 (I3): landing records an `xeyes/` folder holding only `recordings.json` beside
+    OpenIris's data, and the session is OpenIris's. Its file says nothing of wl-xeyes, even where that folder
+    also holds a `session_over.json`: the notes are gated on the session's eye pieces, as
+    `eye.CoarseCalibration.key_source` is."""
+    from wl_xpreproc.eye.xeyes import session_over
     from wl_xpreproc.nwb.gather import _xeyes_notes
-    from wl_xpreproc.schema import core, timebase
+    from wl_xpreproc.schema import core, detect, timebase
 
     core.activate(prefix=prefix)
     timebase.activate(prefix=prefix)
-    session_dir = tmp_path / "session"
-    shutil.copytree(GOLDEN["deeper"], session_dir / XEYES_SYSTEM)
-    nobody = {"subject": "nobody", "session_datetime": datetime.datetime(2001, 1, 1, 9)}
+    detect.activate(prefix=prefix)
+    xeyes_dir = tmp_path / "session" / XEYES_SYSTEM
+    xeyes_dir.mkdir(parents=True)
+    shutil.copyfile(GOLDEN["deeper"] / "recordings.json", xeyes_dir / "recordings.json")
+    (xeyes_dir / "session_over.json").write_text('{"after": null}', encoding="utf-8")
+    openiris = {"subject": "nobody", "session_datetime": datetime.datetime(2001, 1, 1, 9)}
 
-    notes = _xeyes_notes(nobody, session_dir)
-
-    assert notes == ["the session's record says it is over"]
-    assert not [note for note in notes if "console" in note or "who" in note]
+    assert session_over(xeyes_dir)
+    assert _xeyes_notes(openiris, xeyes_dir.parent) == []
 
 
 def test_no_person_is_named_in_the_file(xeyes_file):
     """Every string in the file, and in its description: no home folder, no session folder (a test's names the
-    account it ran as), and no word of who ended the session."""
+    account it ran as), no account name, and no word of who ended the session."""
+    import getpass
     import json
 
     result, key, _activation = xeyes_file
     strings = _every_string(result.path) + [json.dumps(result.description)]
-    forbidden = [str(Path.home()), str(_session_dir(key)), "pytest-of-"]
+    forbidden = [str(Path.home()), str(_session_dir(key)), "pytest-of-", getpass.getuser()]
 
     assert strings
     assert not [(word, text) for text in strings for word in forbidden if word in text]

@@ -682,7 +682,7 @@
   },
   "/processing/behavior/PupilTracking/pupil_{eye}": {
    "kind": "series",
-   "means": "Each eye's pupil as its eye tracker states it, uncalibrated: one of the two forms.",
+   "means": "Each eye's pupil as its eye tracker states it, in one of the two forms: OpenIris's in the camera's pixels, or wl-xeyes' in millimetres.",
    "forms": [
     {
      "dtype": "float32",

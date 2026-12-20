@@ -59,9 +59,9 @@ def add_eye_series(nwb: NWBFile, times: np.ndarray, gaze: dict, pupil: dict, sys
     resampled). `gaze[eye]` is `(n, 2)` degrees in the calibrated frame, the
     glitch-repaired gaze every stored detection was made from, or None for
     an eye with no calibration (section 10). `pupil[eye]` is the pupil as
-    the tracker `system` states it, uncalibrated: `(n, 5)`, OpenIris's
-    `PUPIL_COLUMNS`, or `(n, 1)`, wl-xeyes' `pupil_mm`; its series names the
-    tracker (`PUPIL_SERIES`). Each gazed eye also gets
+    the tracker `system` states it: `(n, 5)`, OpenIris's `PUPIL_COLUMNS` in
+    the camera's pixels, or `(n, 1)`, wl-xeyes' `pupil_mm` in millimetres;
+    its series names the tracker and the unit (`PUPIL_SERIES`). Each gazed eye also gets
     `gaze_polar_{eye}`, the same gaze's true eccentricity and polar angle
     (design spec `2026-10-30-true-angle-saccades-design.md` section 8).
 
