@@ -26,6 +26,9 @@ EYES = ("left", "right")
 SPLIT_S = 6.0
 # The OpenIris file `eye_split_at_s` writes after the split (`synth/ohdpi.py`).
 SECOND_FILE = "OpenIris-synthetic-2.txt"
+# Three OpenIris frames dropped at 3.5 s and three at 9.5 s of session time, one hole in each piece of a split and
+# clear of the barcodes (each second, 0.2 s long): a frame is `(t + OHDPI_PRE_ROLL_S) * OHDPI_FPS`.
+DROPPED = (2050, 2051, 2052, 5050, 5051, 5052)
 
 # What the twin's eye tables held at 7a1c12bf, before a session could have several pieces (`_one_piece`), the
 # whole of them shown byte-identical to it when this was taken. One piece is read as it was read.
@@ -78,8 +81,9 @@ def _land_generated(tmp_path_factory, name, recipe, code_words, session):
 
 @pytest.fixture(scope="module")
 def sessions(dj_conn, prefix, tmp_path_factory):
-    """`split`, written as two OpenIris files, and `whole`, its twin in one, through one daemon pass, the pass's
-    report under `"report"`; then wl.works' request for `split`'s file, and the pass that follows it."""
+    """`split`, written as two OpenIris files, and `whole`, its twin in one, with `dropped_whole` and
+    `dropped_split` the same with frames dropped (`DROPPED`), through one daemon pass, the pass's report under
+    `"report"`; then wl.works' request for `split`'s file, and the pass that follows it."""
     from tests.identities import new_animal
     from tests.schema.test_nwb_build import _montage, _request
     from wl_xpreproc import daemon
@@ -89,7 +93,9 @@ def sessions(dj_conn, prefix, tmp_path_factory):
     daemon.activate_all(prefix=prefix)
     animal = new_animal()
     landed = {}
-    for name, update in (("split", {"eye_split_at_s": SPLIT_S}), ("whole", {})):
+    for name, update in (("split", {"eye_split_at_s": SPLIT_S}), ("whole", {}),
+                         ("dropped_whole", {"ohdpi_dropped_frames": DROPPED}),
+                         ("dropped_split", {"eye_split_at_s": SPLIT_S, "ohdpi_dropped_frames": DROPPED})):
         recipe, code_words = _recipe(**update)
         landed[name] = _land_generated(tmp_path_factory, name, recipe, code_words, animal.session())
     landed["report"] = daemon.run_once(prefix=prefix)
@@ -99,7 +105,7 @@ def sessions(dj_conn, prefix, tmp_path_factory):
     landed["activation"] = accept(_request(key, animal.key("canonical"), _montage(runs), runs), prefix=prefix)
     daemon.run_once(prefix=prefix)
     yield landed
-    for name in ("split", "whole"):
+    for name in ("split", "whole", "dropped_whole", "dropped_split"):
         (pipeline.Session & landed[name]).delete(prompt=False)
 
 
@@ -237,15 +243,14 @@ def test_one_piece_is_what_it_was(sessions):
 
 
 def test_detector_agreement_matches_events_piece_by_piece(sessions, monkeypatch):
-    """`DetectorAgreement` scores each piece's events alone (`event_f1`'s `pieces`), the pieces' rows read from
-    `core.Segment` in `start_s` order, `n_samples` each: the rows `eye.session_pieces` concatenates."""
+    """`DetectorAgreement` scores each piece's events alone (`event_f1`'s `pieces`), the pieces' rows those
+    `eye.session_pieces` concatenates, as the detections were."""
     from wl_xpreproc.eye.detect import consensus as metrics
-    from wl_xpreproc.schema import consensus, core
+    from wl_xpreproc.schema import consensus
 
     key = sessions["split"]
-    segments = (core.Segment & key & {"system": OPENIRIS_SYSTEM}).to_dicts(order_by="start_s")
     rows = [placed.rows for placed in _pieces(key)]
-    assert [segment["n_samples"] for segment in segments] == [r.stop - r.start for r in rows]
+    assert len(rows) == 2
 
     seen = []
     scored = metrics.event_f1
@@ -254,6 +259,34 @@ def test_detector_agreement_matches_events_piece_by_piece(sessions, monkeypatch)
     consensus.DetectorAgreement.populate(key)
     assert consensus.DetectorAgreement & key
     assert seen and all(pieces == rows for pieces in seen)
+
+
+def test_detector_agreement_is_written_where_frames_were_dropped(sessions, monkeypatch):
+    """A dropped frame is a hole in the frame counter: `core.Segment.n_samples` counts it, the piece's rows do
+    not. `DetectorAgreement` reads the pieces' rows from `session_pieces`, as the detections were concatenated,
+    so a session with dropped frames, in one piece or two, is scored, and in one piece as it always was."""
+    from wl_xpreproc.eye.detect import consensus as metrics
+    from wl_xpreproc.schema import consensus, core, detect
+
+    for name, n_pieces in (("dropped_whole", 1), ("dropped_split", 2)):
+        key = sessions[name]
+        pieces = _pieces(key)
+        assert len(pieces) == n_pieces
+        segments = (core.Segment & key & {"system": OPENIRIS_SYSTEM}).to_dicts(order_by="start_s")
+        assert all(segment["n_samples"] > placed.rows.stop - placed.rows.start
+                   for segment, placed in zip(segments, pieces, strict=True)), "each piece has a hole"
+        assert set((detect.EyeDetection & key).to_arrays("status")) == {"computed"}
+        assert len(consensus.DetectorAgreement & key) == len(consensus.DetectorAgreement & sessions["whole"]), name
+
+    # One piece: what the code before pieces stored, `event_f1` over the whole trace.
+    key = sessions["dropped_whole"]
+    order = list(consensus.DetectorAgreement.primary_key)
+    now = (consensus.DetectorAgreement & key).to_dicts(order_by=order)
+    scored = metrics.event_f1
+    monkeypatch.setattr(metrics, "event_f1", lambda a, b, mask, tolerance, pieces=None: scored(a, b, mask, tolerance))
+    (consensus.DetectorAgreement & key).delete(prompt=False, part_integrity="cascade")
+    consensus.DetectorAgreement.populate(key)
+    assert (consensus.DetectorAgreement & key).to_dicts(order_by=order) == now
 
 
 def test_pieces_at_two_rates_are_refused_in_words(sessions, tmp_path_factory, monkeypatch):

@@ -215,3 +215,14 @@ differ in their last digits (both print as 500 Hz). A session's pieces compared 
 - **Rule:** pieces share a rate when each lies within the rig clock's 1000 ppm of the first
   (`schema/eye.py::PIECE_RATE_TOLERANCE`), as U'n'Eye reads a stated rate. A refusal that names two equal-looking
   rates is this.
+
+## `core.Segment.n_samples` is not an eye piece's row count
+
+An eye piece's `core.Segment.n_samples` is its extracted trace's length, `offsets[-1] + 1`: a dropped OpenIris
+frame, or a wl-xeyes absent pulse, is a sample there and no row in the file. `timebase.copy_identity`'s tuple, which
+subtracts the missing frames, reads like it and is another thing. Pieces sized by `n_samples` made
+`DetectorAgreement` refuse every session with a hole, one piece included, while a split session without one passed.
+
+- **Cost:** a review round and a fix round (xeyes reader Task 13, 2026-12-20).
+- **Rule:** an eye piece's rows come from `eye.session_pieces` (`PlacedPiece.rows`), the source every eye stage
+  concatenated from. A multi-piece fixture without dropped frames cannot see this; give one a hole.

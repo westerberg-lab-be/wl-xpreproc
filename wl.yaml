@@ -431,7 +431,9 @@ learnings:
       that the network fails at its own rate (compare against the native
       run); and dj.U refusing a list as its restriction; and two OpenIris
       files of one session measuring their rates a last digit apart, so
-      pieces share a rate within the rig clock's 1000 ppm, not by equality.
+      pieces share a rate within the rig clock's 1000 ppm, not by equality;
+      and core.Segment.n_samples counting a dropped frame's hole, so an eye
+      piece's rows come from session_pieces, never from n_samples.
 
 tools:
   - name: kiosk-lane-whole-lines

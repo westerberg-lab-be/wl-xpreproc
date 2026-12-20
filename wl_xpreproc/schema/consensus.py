@@ -467,8 +467,8 @@ class DetectorAgreement(dj.Computed):
         # section 8). The session's eye system is its validity paramset's,
         # which `detect.EyeValidity.key_source` paired by it.
         tolerance = _event_tolerance(key)
-        # Each piece's events scored alone (`event_f1`), its rows read from
-        # `core.Segment`, never the disk.
+        # Each piece's events scored alone (`event_f1`), its rows those the
+        # detections were concatenated from (`_piece_rows`).
         pieces = _piece_rows(key, len(labels["a"]))
         rows = []
         for pso_as in PSO_AS_VALUES:
@@ -524,22 +524,28 @@ def _event_tolerance(key: dict) -> int:
 
 
 def _piece_rows(key: dict, n_rows: int) -> list[slice]:
-    """The session's eye pieces' rows in the detection's concatenation, from
-    the database alone: its eye system's `core.Segment` rows in `start_s`
-    order, each `n_samples` rows long, as `eye.session_pieces` concatenates
-    them (xeyes reader design spec section 9). Raised where they do not
-    hold the detection's `n_rows`: the rows would be cut at the wrong
+    """The session's eye pieces' rows in the detection's concatenation:
+    each `eye.PlacedPiece.rows` of `eye.session_pieces`, the one source the
+    detections were concatenated from (xeyes reader design spec section 9).
+    Not `core.Segment.n_samples`: that counts a piece's samples with the
+    holes a dropped frame or an absent pulse leaves, and its rows do not.
+
+    Read from the disk, as every eye stage's `make` reads it; a folder gone
+    since `core.Segment` was made raises there, as it does for them
+    (`session_pieces`). Raised too where the pieces do not hold the
+    detection's `n_rows`, a guard: the rows would be cut at the wrong
     places, and nothing is written from it."""
-    system = _eye_system(key)
+    from pathlib import Path
+
+    from wl_xpreproc.schema import eye as eye_schema, ingest
+
     session_key = {name: key[name] for name in pipeline.Session.primary_key}
-    segments = (core.Segment & session_key & {"system": system}).to_dicts(order_by=("start_s", "segment_id"))
-    pieces, start = [], 0
-    for segment in segments:
-        pieces.append(slice(start, start + int(segment["n_samples"])))
-        start += int(segment["n_samples"])
-    if start != n_rows:
-        raise ValueError(f"core.Segment's {len(segments)} {system} pieces hold {start} rows, the detection "
-                         f"{n_rows}: the pieces' rows cannot be told apart")
+    session_dir = Path((ingest.Ingestion & session_key).fetch1("session_dir"))
+    pieces = [placed.rows for placed in eye_schema.session_pieces(session_key, session_dir)]
+    held = pieces[-1].stop if pieces else 0
+    if held != n_rows:
+        raise ValueError(f"{session_dir}: the session's {len(pieces)} eye pieces hold {held} rows, the "
+                         f"detection {n_rows}: the pieces' rows cannot be told apart")
     return pieces
 
 
