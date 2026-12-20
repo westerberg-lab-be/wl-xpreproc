@@ -174,3 +174,33 @@ column bare fails with error 1064; DataJoint quotes it, so only raw SQL meets th
 - **Cost:** a failed run of the enum migration's copy test, whose raw inserts named the column bare (Task 1,
   2026-12-19).
 - **Rule:** backquote `system` in every raw SQL statement, as `schema/systems_enum.py` does.
+
+## U'n'Eye at 1000 a second: halved, by a filter padded with the line
+
+U'n'Eye's network was trained at 500 Hz. On the Andersson recordings, upsampled from 500 to 1000 Hz by linear
+interpolation, halving each piece back to 500 Hz kept what the network finds: it found 535 of one coder's 541 saccades
+and 544 of the other's 548, where the network on the recordings as recorded found 533 and 541; 1103 of the native
+run's 1112 saccades, with a median onset and offset 0 ms from them. Told 1000 Hz instead, the network ended each
+saccade a median 7 ms further from the coders. So wl-xeyes at 1000 a second is halved, and at any rate but 500 or
+1000 refused (2026-12-20; `tests/eye/detect/test_uneye_rate.py`). Real 1000 a second recordings will re-measure it:
+these are a 500 Hz video tracker's data, upsampled.
+
+- **`scipy.signal.decimate` pads with zeros.** Each piece's edges then ring by up to a quarter of where the eye
+  points, so what the network finds there depends on the eye's position: the same recordings 30 deg to the right lost
+  3 and 4 of the coders' saccades. `resample_poly` with decimate's own filter and `padtype="line"` does not
+  (`uneye.py::_halved`); halving `x + c` is halving `x`, plus `c`, and a test says so.
+- **A bound against the coders measures the detector, not the resampling.** The plan's rule bounded the median onset
+  and offset error against the coders at 2 ms. The network's own offset error at its own rate is 12 ms (the coders
+  code a glissade apart, and it does not), so read that way the rule refuses U'n'Eye at 500 Hz too. What resampling
+  changes is the halved run against the native one; compare that.
+- **Cost:** two measurement runs and a ruling to record (xeyes reader Task 12, 2026-12-20).
+
+## `dj.U` cannot be restricted by a list
+
+In DataJoint 2.3, `dj.U(...) & [query_a, query_b]` raises `Set U can only be restricted with a QueryExpression`: a
+list is an OR of conditions, which a universal set does not take. A table restricted by the same list is fine.
+
+- **Cost:** a daemon pass whose `DetectionQuality` stage errored, found by the xeyes paramset test (Task 12,
+  2026-12-20).
+- **Rule:** restrict a `dj.U` by one query; build the OR into that query (`schema/consensus.py::
+  DetectionQuality.key_source`).

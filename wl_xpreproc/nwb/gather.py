@@ -13,6 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
+from wl_xpreproc.contracts.paths import OPENIRIS_SYSTEM
 from wl_xpreproc.eye.span import eye_span
 from wl_xpreproc.listing import order
 from wl_xpreproc.nwb.describe import task_name
@@ -200,14 +201,15 @@ def identifier_for(activation_key: dict, session_id: str) -> str:
             f".activation-{activation_key['activation_id']}")
 
 
-def _paramsets() -> tuple[int, dict[str, int]]:
-    """The eye_validity paramset and the eye_detection paramsets a file is
-    built from: the registered defaults. Registering is idempotent."""
-    from wl_xpreproc.eye.detect.validity import DEFAULT_VALIDITY_PARAMS
+def _paramsets(eye_system: str = OPENIRIS_SYSTEM) -> tuple[int, dict[str, int]]:
+    """The eye_validity paramset and the eye_detection paramsets a file of a
+    session of `eye_system` is built from: that system's registered defaults,
+    as the stages pair them (`detect.register_default_paramsets`; xeyes
+    reader design spec amendment 15.3). Registering is idempotent."""
     from wl_xpreproc.schema import detect, paramset
 
-    detection_idx = detect.register_default_paramsets()
-    return paramset.register("eye_validity", dataclasses.asdict(DEFAULT_VALIDITY_PARAMS)), detection_idx
+    detection_idx = detect.register_default_paramsets(eye_system)
+    return paramset.register("eye_validity", detect.default_validity_params(eye_system)), detection_idx
 
 
 def readiness(activation_key: dict) -> str | None:
@@ -232,7 +234,9 @@ def readiness(activation_key: dict) -> str | None:
     # and `GET /sessions` agree.
     if not timebase.ClockReference & session_key:
         return "waiting on ClockReference: the wall-clock time of t = 0 is not stored yet"
-    validity_idx, detection_idx = _paramsets()
+    # The session's eye system as `core.Segment` records it, by which every
+    # stage paired it with its paramsets.
+    validity_idx, detection_idx = _paramsets(detect.segment_eye_system(session_key))
     detectors = ", ".join(str(idx) for idx in sorted(detection_idx.values()))
     read = {
         detect.EyeValidity: {"validity_paramset_idx": validity_idx},
@@ -740,8 +744,9 @@ def _eye(session_key: dict, session_dir: Path, blocks: BlockSet, validity_idx: i
         # and the notes name the stretch left out (`_span_notes`), so the
         # description says nothing of it (amendment 63).
         return {"no_samples": True, "outside_span": True}
-    validity_params = ValidityParams(**(paramset.ParamSet & {"paramset_type": "eye_validity",
-                                                            "paramset_idx": validity_idx}).fetch1("params"))
+    # Each duration counted in samples at the piece's rate, as the mask counted it.
+    validity_params = ValidityParams(**detect._at_piece_rate((paramset.ParamSet & {
+        "paramset_type": "eye_validity", "paramset_idx": validity_idx}).fetch1("params"), piece))
 
     gaze, pupil, calibration, validity, repairs, calibrated = {}, {}, [], {}, {}, []
     for eye in EYES:
@@ -1048,7 +1053,7 @@ def _kiosk_names(session_dir: Path) -> dict:
 
 def gather(activation_key: dict) -> Gathered:
     """One activation's data, or `Refused` with the reason (section 10)."""
-    from wl_xpreproc.schema import ingest, request, timebase
+    from wl_xpreproc.schema import detect, ingest, request, timebase
 
     key = {k: activation_key[k] for k in ("subject", "session_datetime", "montage_id", "activation_id")}
     session_key = {k: key[k] for k in ("subject", "session_datetime")}
@@ -1082,7 +1087,7 @@ def gather(activation_key: dict) -> Gathered:
     if not stored:
         raise Refused("no ClockReference row: the wall-clock time of t = 0 is not stored yet")
     clock = stored_reference(stored[0], key["session_datetime"])
-    validity_idx, detection_idx = _paramsets()
+    validity_idx, detection_idx = _paramsets(detect.segment_eye_system(session_key))
     eye = _eye(session_key, session_dir, extent, validity_idx, detection_idx, eye_span(session_key, session_dir))
     # Samples in these runs, but none inside the covered span: the notes say
     # so, and the description gains nothing (amendment 63).

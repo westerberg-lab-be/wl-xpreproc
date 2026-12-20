@@ -102,6 +102,8 @@ from pathlib import Path
 import datajoint as dj
 import numpy as np
 
+from wl_xpreproc.contracts.paths import EYE_SYSTEMS, OPENIRIS_SYSTEM
+from wl_xpreproc.eye.detect.durations import at_rate, for_xeyes, paramset_eye_system
 from wl_xpreproc.eye.detect.geometry import DEFAULT_GEOMETRY, GEOMETRIES, PER_AXIS, TRUE_ANGLE, UNSTATED_GEOMETRY
 from wl_xpreproc.eye.detect.labels import (
     Label,
@@ -264,8 +266,12 @@ class EyeValidity(dj.Computed):
         into this key_source exactly as `EyeDetection.key_source`'s own
         docstring records happening one table later. A restriction keeps
         this operand's heading and asks only whether a matching row exists.
+
+        **Each session only with its own eye system's paramsets**
+        (`_of_its_eye_system`; design spec
+        `2026-12-19-xeyes-reader-design.md` amendment 15.3): OpenIris's in
+        samples, wl-xeyes' in ms.
         """
-        from wl_xpreproc.contracts.paths import EYE_SYSTEMS
         from wl_xpreproc.schema import eye as eye_schema, ingest
 
         # Which tracker's piece `make()` reads is `eye_schema.eye_system`'s
@@ -277,7 +283,7 @@ class EyeValidity(dj.Computed):
             & eye_schema.EyeCalibration
         ) * (paramset.ParamSet & {"paramset_type": "eye_validity"}).proj(
             validity_paramset_idx="paramset_idx"
-        )
+        ) & _of_its_eye_system("eye_validity", "validity_paramset_idx")
 
     def populate(self, *args, **kwargs):
         """`AutoPopulate.populate`, refused before any job is reserved while
@@ -345,15 +351,17 @@ def _mask(table, key: dict, signal: str) -> None:
     # `eye_detection` paramset exists, and `.fetch1()` would raise on
     # the ambiguity. `key["paramset_type"]` is already `'eye_validity'`,
     # straight from this table's own `key_source`.
-    params = ValidityParams(**(paramset.ParamSet & {
+    stored = (paramset.ParamSet & {
         "paramset_type": key["paramset_type"],
         "paramset_idx": key["validity_paramset_idx"],
-    }).fetch1("params"))
+    }).fetch1("params")
     session_dir = Path((ingest.Ingestion & session_key).fetch1("session_dir"))
     segment, piece = _session_piece(session_key, session_dir)
     # `fs_hz`/`frame_gaps` describe the PIECE's own pulses, not either
     # eye's gaze -- read once per session rather than once per eye.
     fs_hz, frame_gaps = piece.fs_hz, piece.frame_gaps()
+    # Each duration counted in samples at the piece's own rate.
+    params = ValidityParams(**_at_piece_rate(stored, piece))
     # The session's own visible field, where its config recorded one
     # (design spec `2026-11-06-eye-lost-data-and-region-design.md` section 7).
     setup = (core.SessionSetup & session_key).to_dicts()
@@ -485,7 +493,10 @@ class CoarseValidity(dj.Computed):
         the registered `eye_validity` paramsets: `EyeValidity.key_source`,
         keyed on the coarse map in place of `fine`'s, for its reason (a
         refused map still reaches `make()` and gets a refused mask). Only
-        wl-xeyes sessions have a coarse map, so only they are here."""
+        wl-xeyes sessions have a coarse map, so only they are here, each with
+        wl-xeyes' own paramsets alone, as `EyeValidity` pairs it: never
+        OpenIris's in samples (design spec `2026-12-19-xeyes-reader-design.md`
+        amendment 15.3)."""
         from wl_xpreproc.contracts.paths import XEYES_SYSTEM
         from wl_xpreproc.schema import eye as eye_schema, ingest
 
@@ -496,7 +507,7 @@ class CoarseValidity(dj.Computed):
             & eye_schema.CoarseCalibration
         ) * (paramset.ParamSet & {"paramset_type": "eye_validity"}).proj(
             validity_paramset_idx="paramset_idx"
-        )
+        ) & _of_its_eye_system("eye_validity", "validity_paramset_idx")
 
     def make(self, key: dict) -> None:
         """Both eyes' coarse mask for one session and one paramset, by
@@ -687,11 +698,16 @@ class EyeDetection(dj.Computed):
         confirmed directly (this module's own live-container check, before
         this key_source was written this way) that `.populate()` then calls
         `make()` exactly once per session, not once per eye.
+
+        **Each session only with its own eye system's `eye_detection`
+        paramsets** (`_of_its_eye_system`), as `EyeValidity` pairs its
+        validity paramsets.
         """
         return (
             dj.U("subject", "session_datetime", "validity_paramset_type", "validity_paramset_idx")
             & EyeValidity.proj(validity_paramset_type="paramset_type")
-        ) * (paramset.ParamSet & {"paramset_type": "eye_detection"} & _not_unrequested())
+        ) * (paramset.ParamSet & {"paramset_type": "eye_detection"} & _not_unrequested()) & _of_its_eye_system(
+            "eye_detection", "paramset_idx")
 
     def populate(self, *args, **kwargs):
         """`AutoPopulate.populate`, refused before any job is reserved while
@@ -750,17 +766,31 @@ class EyeDetection(dj.Computed):
         # this table's own `key_source` -- restricting by `paramset_idx`
         # alone would match whatever OTHER paramset_type has also claimed
         # that raw index (routinely `eye_validity`, since both start at 0).
-        params = (paramset.ParamSet & {
+        stored = (paramset.ParamSet & {
             "paramset_type": key["paramset_type"],
             "paramset_idx": key["paramset_idx"],
         }).fetch1("params")
-        detector = get_detector(params["detector"])
+        detector = get_detector(stored["detector"])
+        session_dir = Path((ingest.Ingestion & session_key).fetch1("session_dir"))
+        segment, piece = _session_piece(session_key, session_dir)
+        fs_hz, frame_gaps = piece.fs_hz, piece.frame_gaps()
+        # A detector that reads only some rates refuses every trace of a
+        # recording at another, with its reason, before reading a sample
+        # (U'n'Eye, whose network was trained at 500 Hz: design spec
+        # `2026-12-19-xeyes-reader-design.md` section 8).
+        refused = detector.refuses_rate(piece.system, fs_hz) if detector.refuses_rate else None
+        if refused:
+            self.insert({**key, "trace": trace, "status": "refused", "reason": refused}
+                        for trace in ("left", "right", "conjunction"))
+            return
+        # Each duration counted in samples at the piece's own rate.
+        params = _at_piece_rate(stored, piece)
         # The mask was built on glitch-repaired gaze; the detector must read
         # the same gaze, so the repair runs under the mask's own params.
-        validity_params = ValidityParams(**(paramset.ParamSet & {
+        validity_params = ValidityParams(**_at_piece_rate((paramset.ParamSet & {
             "paramset_type": key["validity_paramset_type"],
             "paramset_idx": key["validity_paramset_idx"],
-        }).fetch1("params"))
+        }).fetch1("params"), piece))
         # Built ONCE, above the per-eye loop rather than inside it, because
         # the conjunction's own duration floor is read off this same object
         # (`_min_duration_samples`, below): both eyes and the intersection of
@@ -772,9 +802,6 @@ class EyeDetection(dj.Computed):
         # still measured in it.
         geometry = _geometry_of(params)
 
-        session_dir = Path((ingest.Ingestion & session_key).fetch1("session_dir"))
-        segment, piece = _session_piece(session_key, session_dir)
-        fs_hz, frame_gaps = piece.fs_hz, piece.frame_gaps()
         # The rows inside the covered span (amendment 58), the only ones the
         # mask offered: the repair and the velocities are made over them
         # alone, and a detector reads them alone. `None` under the sync box, and
@@ -2114,6 +2141,46 @@ def _session_piece(session_key: dict, session_dir: Path):
     return found
 
 
+def _at_piece_rate(params: dict, piece) -> dict:
+    """A stored paramset dict as its params class reads it: each duration in
+    ms counted in samples at `piece`'s rate (`durations.at_rate`). Raised,
+    never refused, where the paramset is another eye system's than the
+    piece's: `key_source` pairs them by `core.Segment`, so the folder has
+    changed since (`eye.single_piece`'s rule)."""
+    if paramset_eye_system(params) != piece.system:
+        raise ValueError(f"a paramset of {paramset_eye_system(params)} is paired with a {piece.system} piece")
+    return at_rate(params, piece.fs_hz)
+
+
+def _of_its_eye_system(paramset_type: str, idx_name: str) -> list:
+    """A restriction pairing each session with the `paramset_type` paramsets
+    of its own eye system alone (design spec
+    `2026-12-19-xeyes-reader-design.md` amendment 15.3): OpenIris's in
+    samples, wl-xeyes' in ms. The session's system is its `core.Segment`
+    eye pieces', read from the database, never the disk; a paramset's is
+    `durations.paramset_eye_system` of its params; `idx_name` is its index
+    in the query restricted. An OR of one condition per system with
+    paramsets, so nothing is paired where none is registered."""
+    by_system: dict[str, list[int]] = {}
+    for row in (paramset.ParamSet & {"paramset_type": paramset_type}).to_dicts():
+        by_system.setdefault(paramset_eye_system(row["params"]), []).append(int(row["paramset_idx"]))
+    return [dj.AndList([(core.Segment & {"system": system}).proj(),
+                        f"{idx_name} IN ({', '.join(str(idx) for idx in sorted(indices))})"])
+            for system, indices in sorted(by_system.items()) if system in EYE_SYSTEMS]
+
+
+def segment_eye_system(session_key: dict) -> str:
+    """The session's eye system as `core.Segment` records it, which is how
+    every `key_source` here pairs it with paramsets: the system of its eye
+    pieces, or OpenIris's where it has none, so that no stage has a key of
+    it. Raised where it has pieces of both, which landing refuses."""
+    key = {k: session_key[k] for k in pipeline.Session.primary_key}
+    systems = set((core.Segment & key & [{"system": system} for system in EYE_SYSTEMS]).to_arrays("system").tolist())
+    if len(systems) > 1:
+        raise ValueError(f"core.Segment has eye pieces of {sorted(systems)} for one session")
+    return systems.pop() if systems else OPENIRIS_SYSTEM
+
+
 def _inside(values: np.ndarray, placed: slice | None, compute) -> np.ndarray:
     """`compute(values)` over the rows inside the covered span alone, set into
     an array of the whole recording's length that is zero outside them, as
@@ -2215,9 +2282,13 @@ def _not_unrequested() -> str | dict:
     return f"paramset_idx NOT IN ({', '.join(str(int(idx)) for idx in left_out)})"
 
 
-def register_default_paramsets() -> dict[str, int]:
+def register_default_paramsets(eye_system: str = OPENIRIS_SYSTEM) -> dict[str, int]:
     """One `eye_validity` paramset and one `eye_detection` paramset per
-    registered detector, returned by detector name.
+    registered detector, returned by detector name: `eye_system`'s own
+    (`default_validity_params`, `default_detection_params`). OpenIris's are
+    exactly the dicts registered before wl-xeyes, so their hashes, and every
+    row computed from them, stand; wl-xeyes' state each duration in ms
+    (design spec `2026-12-19-xeyes-reader-design.md` amendment 15.3).
 
     One per detector that runs (`registry.running_detectors()`, which leaves
     out an opt-in detector nobody asked for: scaling design spec section 5).
@@ -2245,16 +2316,39 @@ def register_default_paramsets() -> dict[str, int]:
     prevent. The two values happen to be equal today, so the ordering is
     load-bearing without being visible in any stored row.
     """
-    from dataclasses import asdict
-
     from wl_xpreproc.eye.detect.registry import running_detectors
-    from wl_xpreproc.eye.detect.validity import DEFAULT_VALIDITY_PARAMS
 
-    paramset.register("eye_validity", asdict(DEFAULT_VALIDITY_PARAMS))
+    paramset.register("eye_validity", default_validity_params(eye_system))
     return {
-        name: paramset.register("eye_detection", _eye_detection_params(detector))
+        name: paramset.register("eye_detection", default_detection_params(detector, eye_system))
         for name, detector in running_detectors().items()
     }
+
+
+def default_validity_params(eye_system: str = OPENIRIS_SYSTEM) -> dict:
+    """`eye_system`'s default `eye_validity` paramset dict: `asdict(
+    DEFAULT_VALIDITY_PARAMS)` for OpenIris, as it always was, and the same in
+    ms for wl-xeyes (`durations.for_xeyes`)."""
+    from wl_xpreproc.eye.detect.validity import DEFAULT_VALIDITY_PARAMS
+
+    return _for_system(dataclasses.asdict(DEFAULT_VALIDITY_PARAMS), eye_system)
+
+
+def default_detection_params(detector, eye_system: str = OPENIRIS_SYSTEM) -> dict:
+    """`eye_system`'s default `eye_detection` paramset dict for `detector`:
+    `_eye_detection_params(detector)` for OpenIris, as it always was, and the
+    same in ms for wl-xeyes (`durations.for_xeyes`)."""
+    return _for_system(_eye_detection_params(detector), eye_system)
+
+
+def _for_system(params: dict, eye_system: str) -> dict:
+    from wl_xpreproc.contracts.paths import XEYES_SYSTEM
+
+    if eye_system == OPENIRIS_SYSTEM:
+        return params
+    if eye_system == XEYES_SYSTEM:
+        return for_xeyes(params)
+    raise ValueError(f"no eye system {eye_system!r}: have {EYE_SYSTEMS}")
 
 
 def register_per_axis_paramsets(names) -> dict[str, int]:

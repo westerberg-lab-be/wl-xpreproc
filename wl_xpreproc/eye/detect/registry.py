@@ -41,7 +41,7 @@ from wl_xpreproc.eye.detect.nystrom_holmqvist import (
 )
 from wl_xpreproc.eye.detect.otero_millan import DEFAULT_OM_PARAMS, detect_otero_millan
 from wl_xpreproc.eye.detect.remodnav import DEFAULT_REMODNAV_PARAMS, detect_remodnav
-from wl_xpreproc.eye.detect.uneye import DEFAULT_UNEYE_PARAMS, detect_uneye
+from wl_xpreproc.eye.detect.uneye import DEFAULT_UNEYE_PARAMS, detect_uneye, rate_refusal
 from wl_xpreproc.eye.detect.uneye import unavailable as uneye_unavailable
 
 
@@ -157,6 +157,14 @@ class Detector:
     # error quietly and every NWB waits on them for ever. None for the six
     # detectors reimplemented here.
     unavailable: Callable[[], str | None] | None = None
+    # **Why it refuses a recording of an eye system at a rate, or None**:
+    # `(eye_system, fs_hz) -> reason | None`, for a detector that reads only
+    # some rates, U'n'Eye alone, whose network was trained at 500 Hz
+    # (`uneye.rate_refusal`; design spec `2026-12-19-xeyes-reader-design.md`
+    # section 8). `schema/detect.py::EyeDetection.make` asks it before the
+    # detector runs and writes each trace refused with the reason. None for
+    # the six detectors reimplemented here, which read any rate.
+    refuses_rate: Callable[[str, float], str | None] | None = None
 
     def detect(
         self,
@@ -404,6 +412,7 @@ DETECTORS: dict[str, Detector] = {
         run=detect_uneye,
         defaults=DEFAULT_UNEYE_PARAMS,
         unavailable=uneye_unavailable,
+        refuses_rate=rate_refusal,
     ),
 }
 

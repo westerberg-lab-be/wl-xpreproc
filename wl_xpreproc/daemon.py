@@ -488,8 +488,17 @@ def register_default_paramsets() -> dict[str, dict[str, int]]:
 
     Must run AFTER `activate_all`: `paramset.register` writes to
     `paramset.ParamSet`, which is not bound to a database until then.
+
+    **`detect` registers both eye systems' defaults** (xeyes reader design
+    spec amendment 15.3): OpenIris's in samples, exactly the dicts it always
+    registered, under `"detect"`, and wl-xeyes' in ms under `"detect_xeyes"`.
+    Each session is paired with its own system's alone.
     """
-    return {name: module.register_default_paramsets() for name, module in _PARAMSET_MODULES}
+    from wl_xpreproc.contracts.paths import XEYES_SYSTEM
+
+    registered = {name: module.register_default_paramsets() for name, module in _PARAMSET_MODULES}
+    registered["detect_xeyes"] = detect.register_default_paramsets(XEYES_SYSTEM)
+    return registered
 
 
 def job_tables() -> list:
