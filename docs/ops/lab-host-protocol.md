@@ -1053,6 +1053,10 @@ Authorization: Bearer <token>
     the eye, `mouse`), `noise_deg` (the noise added to each of its samples, in degrees) and
     `stand_in_housings` (whether the light sensors' housings were stand-ins). Each part is null where
     wl-xcon's `config.json` could not be read for it, and that is flagged as a `rig_record_problem`;
+  - `eye_system`, **since 2026-12-19** (design spec `2026-12-19-xeyes-reader-design.md`): `"ohdpi"` (OpenIris)
+    or `"xeyes"` (wl-xeyes), the session's eye tracker, decided by which eye folder holds data and never by what
+    was declared. **Absent**, not null, for a session with no eye tracker. A session whose folders cannot say
+    (both hold data) has no `eye_system` and an `eye_recording_warning` flag saying why.
   - `kiosk`, **since 2026-12-13** (design spec `2026-12-13-kiosk-intake-design.md`): present only on one
     animal's lab day of a group-cage kiosk session, and **absent**, not null, from a rig session's entry.
     `session_id` is the kiosk session as wl-xcon named it, `lab_day` the lab day (`YYYY-MM-DD`, Brussels) this
@@ -1155,6 +1159,12 @@ Authorization: Bearer <token>
     names: its runs are sortable in no montage, and its area is unknown). A session in `ambiguous` lists all
     three kinds it has at once, so everything to correct is in one listing. **None of them blocks anything
     here**; a montage that is not listed is what stops a request, with its own `422`.
+    Two more, **since 2026-12-19**, about the eye tracker, neither blocking anything: `eye_recording_warning`, one
+    for each thing the eye tracker's recording noted without refusing it (a recording not closed, rows lost while
+    recording, a recording the session's `recordings.json` calls missing or empty), carrying `segment_id` (`"1/0"`,
+    recording then piece) when the note is about one piece and null when it is about the recording; and
+    `eye_cross_check_outside`, one for each wl-xeyes piece whose rows, placed by the barcodes, lie farther from the
+    piece's own promised times than one image period, carrying that piece's `segment_id`.
     **The three new fields, by flag** (since 2026-11-28), so a person can be asked to say which gap of which edge
     without anyone reading the message: an edge flag (an edge that touches more than one gap, names a gap its time
     does not touch, names a run that is not measured, or falls inside a run) carries the position's `serial` and

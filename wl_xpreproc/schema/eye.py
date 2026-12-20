@@ -279,15 +279,20 @@ def eye_system(session_key: dict) -> str | None:
     the next pass, and nothing is written meanwhile.
 
     `None` for a session that never landed (no `ingest.Ingestion` row)."""
-    from wl_xpreproc.ingest.xeyes import has_eye_data
     from wl_xpreproc.schema import ingest
 
     key = {k: session_key[k] for k in pipeline.Session.primary_key}
     landed = (ingest.Ingestion & key).to_arrays("session_dir")
     if not len(landed):
         return None
-    session_dir = Path(landed[0])
-    waived = set((ingest.LandedWithout & key).to_arrays("system").tolist())
+    return eye_system_in(Path(landed[0]), set((ingest.LandedWithout & key).to_arrays("system").tolist()))
+
+
+def eye_system_in(session_dir: Path, waived: set[str]) -> str | None:
+    """`eye_system`'s decision from what it reads: the session folder, and the systems it was landed without.
+    The listing reads those two for every session at once and decides here, so that a pass reads each table once."""
+    from wl_xpreproc.ingest.xeyes import has_eye_data
+
     found = [system for system in (XEYES_SYSTEM, OPENIRIS_SYSTEM)
              if system not in waived and has_eye_data(session_dir, system)]
     if len(found) > 1:

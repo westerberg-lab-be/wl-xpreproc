@@ -26,6 +26,7 @@ from __future__ import annotations
 import collections
 import dataclasses
 import datetime
+import re
 from pathlib import Path
 
 from wl_xpreproc.events.rigrecords import acts, change_fields
@@ -102,6 +103,18 @@ class SessionFacts:
     demo: dict | None = None
     # A kiosk animal's lab day: {session_id, lab_day, others, counts, behind}; None for a rig session (kiosk intake).
     kiosk: dict | None = None
+    # The session's eye tracker (`schema/eye.py::eye_system`: `OPENIRIS_SYSTEM`, `XEYES_SYSTEM`, or None for none).
+    eye_system: str | None = None
+    # What `eye_system` raised for it (both folders hold data, or the folder is gone but its rows are not), as
+    # words: the listing flags it and names no tracker, as it flags `rig_problems`, never crashes for every session.
+    eye_fault: str | None = None
+    # Its `core.EyeRecordingNote` rows as {code, where, text}, and the `timebase.XeyesCrossCheck` rows with
+    # `within = 0` as {segment_id, n_rows, max_residual_us, bound_us}.
+    eye_notes: list[dict] = ()
+    eye_cross_checks: list[dict] = ()
+
+
+_PIECE_ID = re.compile(r"\d+/\d+")
 
 
 def _repeats(numbers: list[int]) -> list[tuple[int, int]]:
@@ -266,7 +279,26 @@ def build_entry(facts: SessionFacts) -> dict:
     }
     if facts.kiosk is not None:
         entry["kiosk"] = facts.kiosk
+    if facts.eye_system is not None:
+        entry["eye_system"] = facts.eye_system
+    entry["flags"] = [*entry["flags"], *_eye_flags(facts)]
     return SessionEntry.model_validate(entry).model_dump(mode="json")
+
+
+def _eye_flags(facts: SessionFacts) -> list[dict]:
+    """One `eye_recording_warning` per stored note, naming its piece (`segment_id`) when its place is one, `"1/0"`
+    and not `"recording 2"`; one `eye_cross_check_outside` per piece whose placed times lie outside its bound."""
+    flags = [_flag("eye_recording_warning", f"the eye recording, {note['where']}: {note['text']}",
+                   segment_id=note["where"] if _PIECE_ID.fullmatch(note["where"]) else None)
+             for note in sorted(facts.eye_notes, key=lambda note: (note["where"], note["code"]))]
+    if facts.eye_fault is not None:
+        flags.append(_flag("eye_recording_warning", f"the eye tracker could not be told: {facts.eye_fault}"))
+    flags += [_flag("eye_cross_check_outside",
+                    f"the eye piece {check['segment_id']}: its rows lie up to {check['max_residual_us']:.0f} us from "
+                    f"where its own times put them, beyond the {check['bound_us']:.0f} us of one image",
+                    segment_id=check["segment_id"])
+              for check in sorted(facts.eye_cross_checks, key=lambda check: check["segment_id"])]
+    return flags
 
 
 def _montages(facts: SessionFacts, ordered_runs: list[dict]) -> dict:
@@ -369,7 +401,7 @@ def gather_all(keys: list[dict]) -> dict[tuple[str, datetime.datetime], SessionF
     M9)."""
     import datajoint as dj
 
-    from wl_xpreproc.schema import core, ephys, ingest, pipeline, request, timebase
+    from wl_xpreproc.schema import core, ephys, eye, ingest, pipeline, request, timebase
 
     keys = [{name: key[name] for name in ("subject", "session_datetime")} for key in keys]
     if not keys:
@@ -411,6 +443,8 @@ def gather_all(keys: list[dict]) -> dict[tuple[str, datetime.datetime], SessionF
     run_configs = _by_session((core.RunConfig & keys).to_dicts())
     demos = {_session(row): row for row in (core.SessionDemo & keys).to_dicts()}
     kiosks = _kiosk_days(ingest, keys)
+    eye_notes = _by_session((core.EyeRecordingNote & keys).proj("note_code", "note_where", "note_text").to_dicts())
+    eye_checks = _by_session((timebase.XeyesCrossCheck & keys & {"within": 0}).to_dicts())
     blocks = _by_session(core.measured_blocks(keys))
     segments = _by_session((core.Segment & keys & {"system": "spikeglx"}).to_dicts())
     strobed_runs, strobed_blocks = strobed("RUN_START", "run_number"), strobed("BLOCK_START", "block_id")
@@ -436,10 +470,17 @@ def gather_all(keys: list[dict]) -> dict[tuple[str, datetime.datetime], SessionF
     clocks = {_session(row): row["source"] for row in (timebase.SessionClock & keys).proj("source").to_dicts()}
     references = {_session(row): row for row in (timebase.ClockReference & keys).proj(
         "reference_time", "reference_source").to_dicts()}
+    waived = collections.defaultdict(set)
+    for row in (ingest.LandedWithout & keys).proj("system").to_dicts():
+        waived[_session(row)].add(row["system"])
     facts = {}
     for ingestion in (ingest.Ingestion & keys).proj("session_dir").to_dicts():
         session = _session(ingestion)
         mine = census.get(session, [])
+        try:
+            eye_kind, eye_fault = eye.eye_system_in(Path(ingestion["session_dir"]), waived[session]), None
+        except ValueError as exc:  # a faulted session is flagged; it must not stop every other's listing
+            eye_kind, eye_fault = None, str(exc)
         facts[session] = SessionFacts(
             subject=session[0],
             session_datetime=session[1],
@@ -452,6 +493,12 @@ def gather_all(keys: list[dict]) -> dict[tuple[str, datetime.datetime], SessionF
             run_configs={row["run_number"]: row for row in run_configs.get(session, [])},
             demo=demos.get(session),
             kiosk=kiosks.get(session),
+            eye_system=eye_kind,
+            eye_fault=eye_fault,
+            eye_notes=[{"code": row["note_code"], "where": row["note_where"], "text": row["note_text"]}
+                       for row in eye_notes.get(session, [])],
+            eye_cross_checks=[{name: row[name] for name in ("segment_id", "n_rows", "max_residual_us", "bound_us")}
+                              for row in eye_checks.get(session, [])],
             blocks=blocks.get(session, []),
             block_attributes=dict(attributes.get(session, {})),
             trial_counts=trials.get(session, {}),

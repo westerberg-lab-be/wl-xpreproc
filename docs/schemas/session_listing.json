@@ -227,7 +227,9 @@
             "ends_before_start",
             "position_edge_ambiguous",
             "position_edge_inside_run",
-            "probe_without_position"
+            "probe_without_position",
+            "eye_recording_warning",
+            "eye_cross_check_outside"
           ],
           "title": "Code",
           "type": "string"
@@ -1208,6 +1210,22 @@
             }
           ],
           "default": null
+        },
+        "eye_system": {
+          "anyOf": [
+            {
+              "enum": [
+                "ohdpi",
+                "xeyes"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Eye System"
         },
         "flags": {
           "items": {
