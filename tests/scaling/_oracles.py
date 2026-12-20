@@ -11,6 +11,8 @@ import numpy as np
 import pandas as pd
 import yaml
 
+from tests.eye.detect._upstream_load import upstream_loads
+
 
 # -- eye/ohdpi.py::read_columns, at 7358a93 ---------------------------------------------------------------------
 def read_columns(path: Path, columns: list[str]) -> dict[str, np.ndarray]:
@@ -188,7 +190,8 @@ def detect_uneye(gaze_deg, velocity_deg_s, available, fs_hz, params):
     runs = []
     for offset, stop in pieces:
         piece = np.asarray(gaze_deg[offset:stop], dtype=float)
-        prediction, probability = network.predict(piece[:, 0], piece[:, 1])
+        with upstream_loads():
+            prediction, probability = network.predict(piece[:, 0], piece[:, 1])
         for start, end in true_runs(prediction == 1):
             runs.append(Run(offset + int(start), offset + int(end), Label.SACCADE,
                             reliability=float(np.mean(probability[1, start:end]))))

@@ -54,7 +54,7 @@ def test_each_copied_network_has_two_classes():
 
     for name in UPSTREAM_SHA256:
         if name.startswith("training/weights_"):
-            assert torch.load(COPY / name)["c7.weight"].shape[0] == 2, name
+            assert torch.load(COPY / name, weights_only=False)["c7.weight"].shape[0] == 2, name
 
 
 def test_the_networks_ship_with_the_package():
