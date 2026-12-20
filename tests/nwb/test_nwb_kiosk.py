@@ -99,7 +99,7 @@ def test_a_kiosk_day_file_has_its_columns_and_names(kiosk_file):
     result, spec, _key, _landed = kiosk_file
     trials = read_session(result.path).trials
 
-    assert layout_of(result.path) == LAYOUT == 2
+    assert layout_of(result.path) == LAYOUT
     assert findings(result.path, load(LAYOUT)) == []
     assert list(trials["trial_id"]) == [5, 6, 7]
     assert list(trials["trial_in_animal"]) == [3, -1, 4]

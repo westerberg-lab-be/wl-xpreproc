@@ -114,7 +114,20 @@ def _columns(path: str, group: h5py.Group, spec: dict, placeholders: dict, out: 
 
 
 def _series(path: str, group: h5py.Group, spec: dict, out: list[str]) -> None:
-    """A series' data against its declared type, shape and unit."""
+    """A series' data against its declared type, shape and unit. A series
+    declared with `forms` (layout 3's pupil: OpenIris's five columns in
+    pixels, or wl-xeyes' one in mm) is held to the first form it matches,
+    and named with each form's departures where it matches none."""
+    if "forms" in spec:
+        missed = []
+        for form in spec["forms"]:
+            found: list[str] = []
+            _series(path, group, {**{k: v for k, v in spec.items() if k != "forms"}, **form}, found)
+            if not found:
+                return
+            missed.append(", ".join(line.removeprefix(f"{path}: ") for line in found))
+        out.append(f"{path}: matches none of its forms: " + "; ".join(missed))
+        return
     data = group["data"]
     if data.dtype.name != spec["dtype"]:
         out.append(f"{path}: data is {data.dtype.name}, declared {spec['dtype']}")

@@ -13,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
-from wl_xpreproc.contracts.paths import OPENIRIS_SYSTEM
+from wl_xpreproc.contracts.paths import OPENIRIS_SYSTEM, XEYES_SYSTEM
 from wl_xpreproc.eye.span import eye_span
 from wl_xpreproc.listing import order
 from wl_xpreproc.nwb.describe import task_name
@@ -82,6 +82,12 @@ class Gathered:
     # of the listing (design spec `2026-11-24-wl-works-requests-design.md`
     # section 4.5). See `_order_notes`.
     order_notes: list[str] = dataclasses.field(default_factory=list)
+    # What a wl-xeyes session's file says of its recording (design spec
+    # `2026-12-19-xeyes-reader-design.md` section 9): each piece's barcode
+    # cross-check, each `core.EyeRecordingNote`, "session over", and any of
+    # coarse's tables the file cannot hold. Empty for any other session. See
+    # `_xeyes_notes`.
+    eye_notes: list[str] = dataclasses.field(default_factory=list)
 
 
 def _run_set(activation_key: dict, session_key: dict) -> list[dict]:
@@ -240,6 +246,7 @@ def readiness(activation_key: dict) -> str | None:
     detectors = ", ".join(str(idx) for idx in sorted(detection_idx.values()))
     read = {
         detect.EyeValidity: {"validity_paramset_idx": validity_idx},
+        detect.CoarseValidity: {"validity_paramset_idx": validity_idx},
         detect.EyeDetection: f"validity_paramset_idx = {validity_idx} AND paramset_idx IN ({detectors})",
         consensus.DetectorAgreement: (f"validity_paramset_idx = {validity_idx} AND paramset_a IN ({detectors}) "
                                       f"AND paramset_b IN ({detectors})"),
@@ -247,8 +254,11 @@ def readiness(activation_key: dict) -> str | None:
     # `ProbeCensus` for every SpikeGLX segment of the session, not only the
     # montage's: a segment not yet read has no extent to place it by. A
     # session with no SpikeGLX segment has nothing to wait for.
+    # A wl-xeyes session's pieces' cross-checks, and its coarse map and mask,
+    # which only it has (each table's `key_source` holds only its sessions).
     for table in (coverage.RunCoverage, coverage.TrialCoverage, ephys.ProbeCensus, eye_schema.EyeCalibration,
-                  detect.EyeValidity, detect.EyeDetection, consensus.DetectorAgreement):
+                  detect.EyeValidity, detect.EyeDetection, consensus.DetectorAgreement, timebase.XeyesCrossCheck,
+                  eye_schema.CoarseCalibration, detect.CoarseValidity):
         pending = (table().key_source & session_key & read.get(table, {})) - table.proj()
         if len(pending):
             return (f"waiting on {table.__name__}: {len(pending)} key(s) of this session not yet computed, "
@@ -711,6 +721,120 @@ def _edges(times: np.ndarray, pieces: list) -> Edges:
     return Edges(start=times, stop=stop)
 
 
+def eye_piece_rows(segments: list[dict]) -> list[tuple[float, float, str, str]]:
+    """`eye_pieces`' rows (`nwb.eye.add_xeyes_tables`): each piece, from
+    its own `core.Segment` (`segment_id`, `start_s`, `end_s`, one sample
+    past its last), in `start_s` order, and each gap between two, `""` its
+    segment id. Pieces that meet have no gap between them."""
+    rows: list[tuple[float, float, str, str]] = []
+    for segment in sorted(segments, key=lambda row: (row["start_s"], row["segment_id"])):
+        if rows and segment["start_s"] > rows[-1][1]:
+            rows.append((rows[-1][1], segment["start_s"], "gap", ""))
+        rows.append((segment["start_s"], segment["end_s"], "piece", segment["segment_id"]))
+    return rows
+
+
+def cross_check_note(row: dict) -> str:
+    """One piece's barcode cross-check (`timebase.XeyesCrossCheck`), in
+    words: a warning, never used for timing (design spec
+    `2026-12-19-xeyes-reader-design.md` section 7.4)."""
+    said = f"eye piece {row['segment_id']}: wl-xeyes' promised times ({row['n_rows']} rows)"
+    if row["within"] is None or row["max_residual_us"] is None:
+        return f"{said} are too few to check against the barcode"
+    if row["within"]:
+        return f"{said} agree with the barcode within {row['max_residual_us'] / 1000:.3f} ms"
+    return (f"{said} differ by up to {row['max_residual_us'] / 1000:.3f} ms, beyond the bound "
+            f"{row['bound_us'] / 1000:.3f} ms: a warning, not used for timing")
+
+
+#: What the notes say of a session whose record says it is over. Who said so
+#: is never read (`eye.xeyes.session_over`), so never said.
+SESSION_OVER_NOTE = "the session's record says it is over"
+
+
+def xeyes_notes(checks: list[dict], recording_notes: list[dict], over: bool) -> list[str]:
+    """The notes of a wl-xeyes session: each piece's cross-check
+    (`cross_check_note`), each `core.EyeRecordingNote`'s text, after its
+    place where it names one, and, where `over`, `SESSION_OVER_NOTE`."""
+    notes = [cross_check_note(row) for row in checks]
+    notes += [f"wl-xeyes, {row['note_where']}: {row['note_text']}" if row["note_where"]
+              else f"wl-xeyes: {row['note_text']}" for row in recording_notes]
+    return notes + ([SESSION_OVER_NOTE] if over else [])
+
+
+def _xeyes_notes(session_key: dict, session_dir: Path) -> list[str]:
+    """`xeyes_notes` of the session: its pieces' cross-checks in `start_s`
+    order, its `core.EyeRecordingNote` rows, and whether its `xeyes/` folder
+    says it is over. Empty for a session with none of them."""
+    from wl_xpreproc.eye.xeyes import session_over
+    from wl_xpreproc.schema import core, timebase
+
+    checks = (timebase.XeyesCrossCheck * core.Segment.proj("start_s") & session_key).to_dicts(
+        order_by=("start_s", "segment_id"))
+    recording_notes = (core.EyeRecordingNote & session_key & {"system": XEYES_SYSTEM}).to_dicts(
+        order_by=("note_code", "note_where"))
+    return xeyes_notes(checks, recording_notes, session_over(session_dir / XEYES_SYSTEM))
+
+
+#: What a wl-xeyes session's file says where coarse's map is not stored, or
+#: one eye's mask: coarse is silent where fine refused for want of a placed
+#: piece (Task 11's ruling), so fine's refusal says why.
+COARSE_UNCALIBRATED_NOTE = ("wl-xeyes' coarse signal (pupil - P1) has no calibration, so the file has no "
+                            "calibration_coarse, gaze_coarse or validity_coarse: see the fine calibration's refusal")
+
+
+def coarse_unmasked_note(eye: str) -> str:
+    return (f"wl-xeyes' coarse signal (pupil - P1) of the {eye} eye has no mask, so the file has no "
+            f"validity_coarse_{eye}: see the fine mask's refusal")
+
+
+def _rows_of(pieces: list, values) -> np.ndarray:
+    """`values(piece)` of each piece, its rows end to end."""
+    found = [values(one.piece) for one in pieces]
+    return found[0] if len(found) == 1 else np.concatenate(found)
+
+
+def _xeyes(session_key: dict, pieces: list, keep: np.ndarray, edges: Edges, blocks: BlockSet, placed: list,
+           validity_idx: int) -> tuple[dict, list[str]]:
+    """What a wl-xeyes session's file adds to the eye (design spec
+    `2026-12-19-xeyes-reader-design.md` section 9), over the kept rows
+    `keep`: each eye's marks, coarse raw and through its own map, coarse's
+    calibration and mask, and the pieces; and the notes naming what of
+    coarse the database does not hold, which the file then leaves out,
+    never refusing (Task 11's ruling)."""
+    from wl_xpreproc.eye.calibration import apply_map
+    from wl_xpreproc.nwb.eye import EYES
+    from wl_xpreproc.schema import detect
+    from wl_xpreproc.schema import eye as eye_schema
+
+    notes: list[str] = []
+    marks = {eye: _rows_of(pieces, lambda piece, eye=eye: piece.marks(eye))[keep] for eye in EYES}
+    raw = {eye: _rows_of(pieces, lambda piece, eye=eye: piece.coarse(eye))[keep] for eye in EYES}
+    rows = {row["eye"]: row for row in (eye_schema.CoarseCalibration & session_key).to_dicts()}
+    calibration = None
+    gaze, validity = {}, {}
+    if not rows:
+        notes.append(COARSE_UNCALIBRATED_NOTE)
+    else:
+        calibration = [{"eye": eye, **{k: v for k, v in row.items() if k not in ("subject", "session_datetime", "eye")}}
+                       for eye, row in sorted(rows.items())]
+    for eye in EYES:
+        map_ = eye_schema._map_from_row(rows[eye]) if eye in rows else None
+        if map_ is None:
+            continue
+        gaze[eye] = apply_map(map_, raw[eye])
+        masked = detect.CoarseValidity & {**session_key, "eye": eye, "paramset_type": "eye_validity",
+                                          "validity_paramset_idx": validity_idx}
+        if not masked:
+            notes.append(coarse_unmasked_note(eye))
+            continue
+        runs = (detect.CoarseValidity.Run & masked.proj()).to_dicts()
+        validity[eye] = _runs_to_intervals([(r["run_start"], r["run_stop"], r["label"]) for r in runs
+                                            if r["label"] in MASK_LABELS], edges, blocks, placed)
+    return {"marks": marks, "coarse": {"raw": raw, "gaze": gaze}, "calibration_coarse": calibration,
+            "validity_coarse": validity, "pieces": eye_piece_rows([one.segment for one in pieces])}, notes
+
+
 def _pupil(pieces: list, eye: str) -> np.ndarray:
     """One eye's pupil columns (`EyePiece.pupil`), one row per sample, the
     pieces' end to end."""
@@ -852,11 +976,14 @@ def _eye(session_key: dict, session_dir: Path, blocks: BlockSet, validity_idx: i
     agreement = agreement_rows(
         (consensus.DetectorAgreement & {**session_key, "validity_paramset_idx": validity_idx}).to_dicts(), names)
 
-    return {"system": piece.system, "times": times[keep], "gaze": gaze, "pupil": pupil, "calibration": calibration,
-            "validity": validity, "repairs": repairs, "detections": detections, "sources": sources,
-            "agreement": agreement, "missing_eyes": [eye for eye in EYES if eye not in calibrated],
-            "usable_fraction": {eye: _usable_fraction(times[keep], validity[eye]) if eye in validity else None
-                                for eye in EYES}}
+    out = {"system": piece.system, "times": times[keep], "gaze": gaze, "pupil": pupil, "calibration": calibration,
+           "validity": validity, "repairs": repairs, "detections": detections, "sources": sources,
+           "agreement": agreement, "missing_eyes": [eye for eye in EYES if eye not in calibrated],
+           "usable_fraction": {eye: _usable_fraction(times[keep], validity[eye]) if eye in validity else None
+                               for eye in EYES}}
+    if piece.system == XEYES_SYSTEM:
+        out["xeyes"], out["notes"] = _xeyes(session_key, pieces, keep, edges, blocks, placed, validity_idx)
+    return out
 
 
 def _electrodes(config_hash: str, probe_type: str) -> list[dict]:
@@ -1230,4 +1357,5 @@ def gather(activation_key: dict) -> Gathered:
         span_notes=[*_span_notes(session_key, provenance[0]), *_copy_notes(session_key),
                     *_bridge_notes(session_key)],
         order_notes=_order_notes(key, session_key, activation["role"], run_rows),
+        eye_notes=[*_xeyes_notes(session_key, session_dir), *((eye or {}).get("notes") or [])],
     )

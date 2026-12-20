@@ -918,22 +918,29 @@ publishes:
 
   - name: nwb-session
     kind: nwb
-    at: docs/fixtures/nwb/layout-2.json
+    at: docs/fixtures/nwb/layout-3.json
     stability: provisional
     what: >-
       One file per activation: the session's record (runs, blocks, trials,
       task events, conditions, controls, parameter changes, stimuli), its eye
       (gaze, pupils, every detector's saccades and their agreement, validity)
       and its probes, on one clock, stamped with a layout number in
-      /processing/wl_xpreproc/file_identity. layout-2.json declares every
-      object layout 2 writes, with a meaning for each column; the parts it
+      /processing/wl_xpreproc/file_identity. layout-3.json declares every
+      object layout 3 writes, with a meaning for each column; the parts it
       marks covered are what wl-xeval's ask P1 reads. Layout 2 is layout 1
       with a group-cage kiosk animal's lab day: three columns of trials
       (trial_in_animal, identity_source, lab_day), rig_outcome's left and
       animal_changed (in no condition's count), and the identity's
-      kiosk_session and lab_day ('' for a rig's session). Files already
-      published stay layout 1. Units (Kilosort output) are still planned.
-      Read it through nwb-reader, not by path.
+      kiosk_session and lab_day ('' for a rig's session). Layout 3 is layout
+      2 with a wl-xeyes session's eye: the pupil in mm (pupil_mm, one
+      column), each eye's marks beside its validity table (eye_marks_{eye}),
+      coarse (pupil - P1) raw and calibrated (coarse_raw_{eye},
+      gaze_coarse_{eye}) with its own calibration_coarse and
+      validity_coarse_{eye}, and the pieces and gaps (eye_pieces); its notes
+      name each piece's barcode cross-check, the recording's notes and
+      session over. An OpenIris file is layout 2's in all but its number.
+      Files already published keep their layout. Units (Kilosort output) are
+      still planned. Read it through nwb-reader, not by path.
 
   - name: nwb-reader
     kind: python-model
@@ -956,7 +963,8 @@ publishes:
       Each layout's frozen files (v1/: nine cases, three fuzzed wl-xcon
       sessions and a reference session grafted onto synthetic sync-box
       sessions, a replacement, an eye session with every detector, a demo,
-      and one session's two montages; v2/: a kiosk animal's lab day), each
+      and one session's two montages; v2/: a kiosk animal's lab day; v3/: a
+      wl-xeyes session, fine and coarse both calibrated), each
       with expected.json, what the
       reader returned when it was frozen, and inputs.json, how it was built.
       wl-xeval's ask P2. Versioned, and never edited once published.

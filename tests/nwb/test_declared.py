@@ -175,3 +175,19 @@ def test_a_series_may_declare_more_datasets(tmp_path):
 
     assert _findings(path) == ["/series: 'reference_frame' is not part of a declared series"]
     assert findings(path, declared) == []
+
+
+def test_a_series_may_take_one_of_its_declared_forms(tmp_path):
+    """A series declared with `forms` matches where any one form does (layout 3's pupil: OpenIris's five columns
+    in pixels, or wl-xeyes' one in mm), and is named, with each form's departure, where none does."""
+    from wl_xpreproc.nwb.read_layouts.declared import findings
+
+    forms = {"kind": "series", "means": "a pupil", "forms": [
+        {"dtype": "float32", "shape": [None, 2], "unit": "degrees", "means": "the first form"},
+        {"dtype": "float32", "shape": [None, 1], "unit": "mm", "means": "the second form"}]}
+    declaration = {**DECLARATION, "objects": {**DECLARATION["objects"], "/series": forms}}
+
+    assert findings(_write(tmp_path / "a.nwb"), declaration) == []
+    assert findings(_write(tmp_path / "b.nwb", series_unit="mm"), declaration) == [
+        "/series: matches none of its forms: unit is 'mm', declared 'degrees'; "
+        "data's shape is [3, 2], declared [None, 1]"]

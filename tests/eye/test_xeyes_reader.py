@@ -375,6 +375,9 @@ def test_a_row_whose_image_did_not_come_is_unreadable_whatever_its_marks_say(tmp
     # Spec section 15.12: where no image came there are no numbers, whatever the row holds.
     assert np.isnan(piece.fine("left")[700]).all() and np.isnan(piece.coarse("left")[700]).all()
     assert not piece.loss("right").unreadable[700] and np.isfinite(piece.fine("right")[700]).all()
+    # No image measured the pupil either (Task 14's ruling, as section 15.12 for fine and coarse).
+    assert np.isfinite(piece.recording.rows["left_pupil_mm"][700])
+    assert np.isnan(piece.pupil("left")["pupil_mm"][700]) and np.isfinite(piece.pupil("right")["pupil_mm"][700])
 
 
 def test_marks_are_live_and_judged_fine_then_coarse():

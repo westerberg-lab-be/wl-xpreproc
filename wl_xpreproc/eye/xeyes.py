@@ -706,9 +706,12 @@ class XeyesPiece:
         return ("pupil_mm",)
 
     def pupil(self, eye: str) -> dict[str, np.ndarray]:
-        """The pupil's long axis, in mm, under the unprefixed key `pupil_columns` names."""
+        """The pupil's long axis, in mm, under the unprefixed key `pupil_columns` names; NaN wherever the image did
+        not come, whatever the row holds: no image measured it (as `fine` and `coarse`, section 15.12)."""
         self._holes  # noqa: B018
-        return {"pupil_mm": self._column(f"{eye}_pupil_mm").astype(np.float64)}
+        pupil = self._column(f"{eye}_pupil_mm").astype(np.float64)
+        pupil[self._column(f"{eye}_came") != 1] = np.nan
+        return {"pupil_mm": pupil}
 
     def promised(self) -> np.ndarray:
         """Which rows' `mid_ns` wl-xeyes promises, worked out over the whole recording and sliced to the piece."""

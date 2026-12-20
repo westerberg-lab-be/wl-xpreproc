@@ -26,6 +26,12 @@ Three tests hold them:
 A case is frozen once, under the layout that first had something to show by it, and every later
 writer must still rebuild it.
 
+## v3's case
+
+| case | what it is |
+|---|---|
+| `xeyes` | a synthetic wl-xeyes session at 500 images a second under the sync box, its gaze held on four dots its record names, so fine and coarse are both calibrated: the pupil in mm, each eye's marks, coarse raw and calibrated, and its one piece |
+
 ## v2's case
 
 | case | what it is |

@@ -172,7 +172,7 @@ def describe(data, *, status: str, n_critical: int, checksums: list[dict], built
             "eye_usable_fraction": (eye or {}).get("usable_fraction") or {"left": None, "right": None},
         },
         "notes": [*data.condition_notes, *data.trial_notes, *data.probe_notes, *data.span_notes,
-                  *data.order_notes],
+                  *data.eye_notes, *data.order_notes],
         "checksums": {"algorithm": "sha256", "datasets": checksums},
         **_rig_record(data.rig_record),
         # A demo, or null (the demo marking, wl-xcon's XC-502).
