@@ -642,14 +642,18 @@ def coarsened_rows(agreement_session, prefix):
         DETECTORS["otero_millan"], vocabulary=frozenset({Label.SACCADE})
     )
 
+    # Populated for this session alone: unrestricted, it reaches every other
+    # test's outstanding pair in the shared prefix, and a pair planted with
+    # no folder (as `tests/cli/test_vigor_report.py` plants them) is one
+    # `make()` rightly raises on (the xeyes reader's final review, I3).
     (consensus.DetectorAgreement & session_key).delete()
     try:
         with patch.dict(DETECTORS, {"otero_millan": narrowed}):
-            consensus.DetectorAgreement.populate()
+            consensus.DetectorAgreement.populate(session_key)
         after = (consensus.DetectorAgreement & session_key).to_dicts()
     finally:
         (consensus.DetectorAgreement & session_key).delete()
-        consensus.DetectorAgreement.populate()
+        consensus.DetectorAgreement.populate(session_key)
     return before, after
 
 
