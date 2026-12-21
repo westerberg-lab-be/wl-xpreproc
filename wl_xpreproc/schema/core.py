@@ -996,16 +996,19 @@ class Segment(dj.Computed):
 
 def insert_eye_notes(key: dict, notes: list[tuple[str, str, str]]) -> None:
     """`EyeRecordingNote` rows, each `(code, where, text)`, for the system of
-    `key`, skipping any already there. Words longer than the column are cut to
+    `key`, skipping any already there. Several notes of one code in one place
+    are one row, their words joined (`eye/xeyes.py::joined_notes`), since the
+    table is keyed by code and place; words longer than the column are cut to
     fit, as landing's are (`ingest/landing.py::record_eye_notes`): the code
     and the place are what a query reads."""
+    from wl_xpreproc.eye.xeyes import joined_notes
     from wl_xpreproc.ingest.landing import EYE_NOTE_TEXT_MAX_LEN
 
     if not notes:
         return
     EyeRecordingNote.insert(
         [{**{k: key[k] for k in AcquisitionSystem.primary_key}, "note_code": code, "note_where": where,
-          "note_text": text[:EYE_NOTE_TEXT_MAX_LEN]} for code, where, text in notes],
+          "note_text": text} for code, where, text in joined_notes(notes, EYE_NOTE_TEXT_MAX_LEN)],
         skip_duplicates=True)
 
 

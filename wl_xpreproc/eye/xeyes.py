@@ -132,6 +132,36 @@ class Note:
     text: str
 
 
+def joined_notes(notes, limit: int) -> list[tuple[str, str, str]]:
+    """`notes`, each `(code, where, text)`, as one note per code and place, in the order each first comes: the
+    texts of one code in one place joined by "; ", as many as fit `limit` characters whole, then "; and N more"
+    for the rest. One text alone is cut to fit, as a note's words always were.
+
+    `core.EyeRecordingNote` is keyed by code and place, and a recording can have several notes of a kind: one
+    per kind of loss the recorder counted, one per damaged line of `events.jsonl`. Stored one by one, all but
+    the first were skipped as duplicates, which spec section 15.13 forbids ("never silently passed over")."""
+    by_place: dict[tuple[str, str], list[str]] = {}
+    for code, where, text in notes:
+        by_place.setdefault((code, where), []).append(text)
+    return [(code, where, _joined(texts, limit)) for (code, where), texts in by_place.items()]
+
+
+def _joined(texts: list[str], limit: int) -> str:
+    if len(texts) == 1:
+        return texts[0][:limit]
+    kept: list[str] = []
+    for i, text in enumerate(texts):
+        rest = len(texts) - i - 1
+        if len("; ".join([*kept, text]) + (f"; and {rest} more" if rest else "")) > limit:
+            break
+        kept.append(text)
+    if not kept:  # not even the first fits whole beside the count: it is cut, and the rest counted
+        tail = f"; and {len(texts) - 1} more"
+        return texts[0][:limit - len(tail)] + tail
+    more = len(texts) - len(kept)
+    return "; ".join(kept) + (f"; and {more} more" if more else "")
+
+
 def whole_rows(size: int, row_bytes: int) -> tuple[int, int]:
     """How many whole rows `size` bytes hold, and how many bytes of a cut row follow them."""
     return size // row_bytes, size % row_bytes

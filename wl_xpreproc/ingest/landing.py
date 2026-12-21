@@ -406,19 +406,17 @@ EYE_NOTE_TEXT_MAX_LEN = 1024
 def record_eye_notes(key: dict, notes: list[Note], prefix: str = DEFAULT_PREFIX) -> None:
     """One `core.EyeRecordingNote` row per note `check_xeyes` gave the session `key`, under the `xeyes` system it
     holds. Called by `land_session` before Ingestion, never after it (see there). Idempotent, as landing is: a
-    re-run inserts nothing new. A note's words longer than the
+    re-run inserts nothing new. Several notes of one code in one place are one row, their words joined
+    (`eye/xeyes.py::joined_notes`), since the table is keyed by code and place. A note's words longer than the
     column are cut to fit, never refused: the code and the place are what a query reads."""
+    from wl_xpreproc.eye.xeyes import joined_notes
+
     core.activate(prefix=prefix)
     core.EyeRecordingNote.insert(
         [
-            {
-                **key,
-                "system": XEYES_SYSTEM,
-                "note_code": note.code,
-                "note_where": note.where,
-                "note_text": note.text[:EYE_NOTE_TEXT_MAX_LEN],
-            }
-            for note in notes
+            {**key, "system": XEYES_SYSTEM, "note_code": code, "note_where": where, "note_text": text}
+            for code, where, text in joined_notes(
+                [(note.code, note.where, note.text) for note in notes], EYE_NOTE_TEXT_MAX_LEN)
         ],
         skip_duplicates=True,
     )

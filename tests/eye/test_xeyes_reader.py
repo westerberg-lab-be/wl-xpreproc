@@ -981,6 +981,41 @@ def test_a_damaged_line_in_events_jsonl_is_a_note_in_wl_xeyes_words(tmp_path):
     assert len(recording.events) == len(lines) - 2
 
 
+def test_notes_of_one_kind_in_one_place_are_one_note_with_every_text():
+    """The final review's M1: `core.EyeRecordingNote` is keyed by code and place, so the recorder's three kinds
+    of loss, or two damaged lines, in one recording would keep only the first. They are joined into one."""
+    from wl_xpreproc.eye.xeyes import joined_notes
+
+    notes = [("lost_while_recording", "recording 1", "lost while recording: 3 events or settings' changes"),
+             ("events_damaged", "recording 1", "events.jsonl: line 3 is damaged"),
+             ("lost_while_recording", "recording 1", "lost while recording: 4 exchanges of times with the rig"),
+             ("lost_while_recording", "recording 2", "lost while recording: 5 words on images or samples"),
+             ("events_damaged", "recording 1", "events.jsonl: line 7 is damaged")]
+    assert joined_notes(notes, 1024) == [
+        ("lost_while_recording", "recording 1",
+         "lost while recording: 3 events or settings' changes; lost while recording: 4 exchanges of times with "
+         "the rig"),
+        ("events_damaged", "recording 1", "events.jsonl: line 3 is damaged; events.jsonl: line 7 is damaged"),
+        ("lost_while_recording", "recording 2", "lost while recording: 5 words on images or samples"),
+    ]
+
+
+def test_notes_that_do_not_fit_say_how_many_more_there_were():
+    from wl_xpreproc.eye.xeyes import joined_notes
+
+    texts = [f"events.jsonl: line {n} is damaged" for n in range(1, 101)]  # 30 to 32 characters each
+    ((code, where, text),) = joined_notes([("events_damaged", "recording 1", t) for t in texts], 200)
+    assert (code, where) == ("events_damaged", "recording 1")
+    assert len(text) <= 200
+    kept = text.split("; ")[:-1]
+    assert kept == texts[:len(kept)] and text.endswith(f"; and {100 - len(kept)} more")
+    assert len("; ".join(texts[:len(kept) + 1]) + f"; and {100 - len(kept) - 1} more") > 200
+    one = joined_notes([("cut_row", "recording 1", "x" * 300)], 200)
+    assert one == [("cut_row", "recording 1", "x" * 200)]  # one note alone is cut to fit, as it always was
+    two = joined_notes([("cut_row", "recording 1", "x" * 300), ("cut_row", "recording 1", "y")], 200)
+    assert len(two[0][2]) <= 200 and two[0][2].endswith("; and 1 more")
+
+
 def test_every_note_code_written_here_is_a_note_code():
     codes = {"not_closed", "cut_row", "events_damaged", "rows_lost", "lost_while_recording", "exposure_after_arrival"}
     assert codes <= NOTE_CODES

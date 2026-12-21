@@ -527,3 +527,30 @@ def test_notes_whose_insert_failed_land_at_the_next_scan(landing_root, monkeypat
 
     assert scan_once(root, prefix=prefix).outcomes[str(layout.dir)] is Outcome.ALREADY
     assert len(core.EyeRecordingNote & key) == 1
+
+
+def test_notes_of_one_kind_in_one_place_are_stored_whole(landing_root):
+    """The final review's M1: `core.EyeRecordingNote` is keyed by code and place, and both writers (landing's,
+    and `Segment`'s for a recording's notes) used to keep only the first note of a kind in a place."""
+    from wl_xpreproc.eye.xeyes import Note
+
+    root, prefix = landing_root
+    generate_session(root, CI_RECIPE)
+    layout = SessionLayout(root, CI_RECIPE.session_id)
+    _use_dedicated_subject(layout, "xeyesmny", CI_RECIPE.subject)
+    shutil.copytree(GOLDEN["deeper"], layout.dir / XEYES_SYSTEM)
+    assert scan_once(root, prefix=prefix).outcomes[str(layout.dir)] is Outcome.INGESTED
+    key = _landed_key(layout.dir)
+    lost = ["lost while recording: 3 events or settings' changes",
+            "lost while recording: 4 exchanges of times with the rig",
+            "lost while recording: 5 words on images or samples"]
+    landing.record_eye_notes(key, [Note("lost_while_recording", "recording 8", text) for text in lost],
+                             prefix=prefix)
+    core.insert_eye_notes({**key, "system": XEYES_SYSTEM},
+                          [("events_damaged", "recording 9", f"events.jsonl: line {n} is damaged") for n in (3, 7)])
+
+    def text(code, where):
+        return (core.EyeRecordingNote & key & {"note_code": code, "note_where": where}).fetch1("note_text")
+
+    assert text("lost_while_recording", "recording 8") == "; ".join(lost)
+    assert text("events_damaged", "recording 9") == "events.jsonl: line 3 is damaged; events.jsonl: line 7 is damaged"
