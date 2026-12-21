@@ -55,6 +55,18 @@ def _with_dots(recipe, targets, holds=()):
     return recipe, tuple(sorted((*build_timeline(recipe).code_words, *extra), key=lambda pair: pair[0]))
 
 
+def _write_recordings_json(xeyes) -> None:
+    """An `xeyes/` folder holding no recording: number 1 missing, number 2 an empty folder."""
+    (xeyes / "2").mkdir(parents=True)
+    (xeyes / "recordings.json").write_text(json.dumps({
+        "format": "xeyes-recordings", "version": 0, "session": None,
+        "recordings": [
+            {"number": 1, "state": "missing", "why": "no folder of that number"},
+            {"number": 2, "state": "empty", "why": "its program stopped before the recording began"},
+        ],
+    }), encoding="utf-8")
+
+
 class _Sessions(dict):
     report: dict
     second_report: dict
@@ -76,8 +88,10 @@ def sessions(dj_conn, prefix, tmp_path_factory):
     - `blinks`: the xeyes recipe with `BLINK_ROWS` marked as blinks in the left eye;
     - `carry_source`: an OpenIris session, fitted, that day; `carry_dest`: an xeyes session of the same animal,
       later that day, with one dot (its own fit refused), landed and populated after the first pass;
-    - `empty_xeyes`: OpenIris's session beside an `xeyes/` folder whose recordings are missing or empty, landed by
-      the watcher;
+    - `empty_xeyes`: OpenIris's session, under the sync box alone with its trials in one run, beside an `xeyes/`
+      folder whose recordings are missing or empty, landed by the watcher;
+    - `declared_empty_xeyes`: a wl-xeyes session, no OpenIris folder, whose `xeyes/` folder is that one: landed
+      with its `AcquisitionSystem` row, as a declared device that recorded nothing;
     - `vanishing`: an OpenIris session, fitted, whose folder a test then moves away;
     - `reclaimed_source`: an OpenIris session, fitted, whose folder is moved away after the first pass, as a
       reclaim leaves it; `reclaimed_dest`: an OpenIris session of the same animal, later that day, with one dot,
@@ -126,20 +140,14 @@ def sessions(dj_conn, prefix, tmp_path_factory):
     land("carry_source", *_with_dots(RECIPES["eye"], targets, HOLDS_PX), session=first)
 
     # Through the watcher: an `xeyes/` folder written before the session lands, holding no recording.
-    recipe, code_words = _with_dots(RECIPES["eye"], targets, HOLDS_PX)
+    # Under the sync box alone, its trials in one run, so it can be published (`frozen_cases.xeyes_session`).
+    base = RECIPES["eye"].model_copy(update={"systems": ("syncbox", OPENIRIS_SYSTEM), "runs": True})
+    recipe, code_words = _with_dots(base, targets, HOLDS_PX)
     recipe = recipe.model_copy(update={"subject": new_animal().subject})
     root = tmp_path_factory.mktemp("empty_xeyes")
     generate_session(root, recipe, code_words=code_words)
     session_dir = root / recipe.session_id
-    xeyes = session_dir / XEYES_SYSTEM
-    (xeyes / "2").mkdir(parents=True)
-    (xeyes / "recordings.json").write_text(json.dumps({
-        "format": "xeyes-recordings", "version": 0, "session": None,
-        "recordings": [
-            {"number": 1, "state": "missing", "why": "no folder of that number"},
-            {"number": 2, "state": "empty", "why": "its program stopped before the recording began"},
-        ],
-    }), encoding="utf-8")
+    _write_recordings_json(session_dir / XEYES_SYSTEM)
     with pytest.MonkeyPatch.context() as patch:
         # `tests/conftest.py`'s `_healthy_scratch_by_default`, which is per test and so not yet in force here.
         patch.setattr(watcher, "scratch_headroom", lambda path: (4000, True))
@@ -147,6 +155,12 @@ def sessions(dj_conn, prefix, tmp_path_factory):
     row = (ingest.Ingestion & {"session_dir": str(session_dir)}).fetch1()
     landed["empty_xeyes"] = ({name: row[name] for name in pipeline.Session.primary_key}, session_dir)
 
+    def emptied(session_dir):
+        shutil.rmtree(session_dir / XEYES_SYSTEM / "1")
+        _write_recordings_json(session_dir / XEYES_SYSTEM)
+
+    land("declared_empty_xeyes", RECIPES["xeyes"].model_copy(update={"systems": ("syncbox", XEYES_SYSTEM)}),
+         after=emptied)
     land("vanishing", *_with_dots(RECIPES["eye"], targets, HOLDS_PX))
     reclaimed = new_animal()
     reclaimed_first = reclaimed.session()
@@ -288,6 +302,45 @@ def test_an_empty_xeyes_folder_beside_openiris_data_is_openiris(sessions):
     for row in rows.values():
         assert row["calibration_source"] == "fitted", row["reason"]
     assert len(eye.EyeQuality & key) == 2
+
+
+def test_an_empty_xeyes_folder_beside_openiris_data_holds_no_session_back(sessions, prefix, tmp_path_factory):
+    """The final review's I1: the empty `xeyes/` has an `AcquisitionSystem` row and no recording, but it is no
+    failure: the session's tracker is OpenIris, so wl-xeyes is left out, its tier comes from the other systems,
+    and its file builds. Its one blocking finding is its start date, as in `test_nwb_xeyes_demo.py`: the watcher
+    dates every synthetic session at `SYNTH_EPOCH`, in the future, and nwbinspector calls that critical."""
+    from tests.schema.test_nwb_build import _montage, _request
+    from wl_xpreproc import daemon
+    from wl_xpreproc.nwb.build import build
+    from wl_xpreproc.nwb.validate import blocks
+    from wl_xpreproc.responder.jobs import accept
+    from wl_xpreproc.schema import core, timebase
+
+    key = sessions.key("empty_xeyes")
+    assert (timebase.SystemTimebase & key & {"system": XEYES_SYSTEM}).fetch1("fit_status") == "no_recording"
+    assert (timebase.TimingProvenance & key).fetch1("tier") != "D"
+    runs = [{"run_number": row["run_number"], "start_s": row["run_start_time"], "end_s": row["run_stop_time"],
+             "works_run_id": f"wr-{row['run_number']}"}
+            for row in (core.Run & key).to_dicts(order_by="run_number")]
+    assert runs
+    activation = accept(_request(key, f"{key['subject']}-empty-xeyes", _montage(runs), runs), prefix=prefix)
+    daemon.run_once(prefix=prefix)
+    result = build(activation, tmp_path_factory.mktemp("empty-xeyes-nwb"))
+    assert result.status in ("written", "invalid"), result.reason
+    assert result.path.is_file()
+    assert [finding["check"] for finding in result.findings if blocks(finding)] in (
+        [], ["check_session_start_time_future_date"])
+
+
+def test_a_declared_xeyes_that_recorded_nothing_holds_the_session_at_tier_d(sessions):
+    """The final review's I1, the other side: with no other eye tracker, a declared wl-xeyes that recorded
+    nothing is a failure, as any declared device that recorded nothing is, until a person waives it."""
+    from wl_xpreproc.schema import eye, timebase
+
+    key = sessions.key("declared_empty_xeyes")
+    assert eye.eye_system(key) is None
+    assert (timebase.SystemTimebase & key & {"system": XEYES_SYSTEM}).fetch1("fit_status") == "no_recording"
+    assert (timebase.TimingProvenance & key).fetch1("tier") == "D"
 
 
 def test_eye_quality_counts_an_xeyes_sessions_blinks(sessions):

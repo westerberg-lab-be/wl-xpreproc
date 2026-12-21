@@ -986,6 +986,18 @@ def _carried_lag(rig: str, session_datetime) -> tuple | None:
     return latest["lag_s"], latest["session_datetime"]
 
 
+def _openiris_session(session_key: dict) -> bool:
+    """True where the session's eye tracker is OpenIris (`eye.eye_system`).
+    False where it is not, or where the disk names both trackers, a fault
+    `eye_system` raises and nothing here chooses between."""
+    from wl_xpreproc.schema import eye
+
+    try:
+        return eye.eye_system(session_key) == OPENIRIS_SYSTEM
+    except ValueError:
+        return False
+
+
 @schema
 class TimingProvenance(dj.Computed):
     definition = f"""
@@ -1152,6 +1164,16 @@ class TimingProvenance(dj.Computed):
             and all(row["reason"] == segments.OUTSIDE_COVERED_SPAN
                     for row in rejected if row["system"] == fit["system"])
         } | ({fit["system"] for fit in fits if fit["fit_status"] == "unfittable"} if under_lab else set())
+        # A stray `xeyes/` folder beside OpenIris's data (the xeyes reader's
+        # final review, I1): landing gives it an `AcquisitionSystem` row, and
+        # it recorded nothing, but the session's tracker is OpenIris
+        # (`eye.eye_system`, by landing's own `has_eye_data`), so it is left
+        # out, never failed, and the tier comes from the other systems. A
+        # declared wl-xeyes that recorded nothing, with no other eye tracker,
+        # stays a failure, as any declared device that recorded nothing is.
+        if any(fit["system"] == XEYES_SYSTEM and fit["fit_status"] == "no_recording" for fit in fits) \
+                and _openiris_session(session_key):
+            left_out.add(XEYES_SYSTEM)
 
         # A timing check failed if any present system could not be fitted, or
         # if any file was rejected. Both are failures of THIS phase's own
