@@ -34,9 +34,24 @@ def cross_check(session_s: np.ndarray, mid_ns: np.ndarray, mid_error_ns: np.ndar
     x = np.asarray(session_s, dtype=np.float64)[promised]
     mid = np.asarray(mid_ns, dtype=np.int64)[promised]
     # Centred in integers first: a rig clock's nanoseconds are 1e18, past what a double holds to a microsecond.
-    y = (mid - mid[0]).astype(np.float64) * 1e-9
-    x = x - x[0]
-    slope, offset = np.polyfit(x, y, 1)
-    residual = np.abs(y - (offset + slope * x))
-    bound = np.maximum(period_s, np.asarray(mid_error_ns, dtype=np.int64)[promised].astype(np.float64) * 1e-9)
+    mid -= mid[0]
+    y = mid.astype(np.float64)
+    del mid
+    y *= 1e-9
+    x -= x[0]
+    # The least-squares line in closed form, over data centred on its means: the slope is their products'
+    # sum over x's squares', and the line passes through the means, so each residual is the centred y less
+    # the slope times the centred x. `np.polyfit` gives the same line, but builds a Vandermonde matrix and
+    # copies it for its solver: 2 to 4 GB over 43 million rows.
+    x -= x.mean()
+    y -= y.mean()
+    sxx = float(np.dot(x, x))
+    slope = float(np.dot(x, y)) / sxx if sxx > 0 else 0.0
+    x *= slope
+    y -= x
+    del x
+    residual = np.abs(y, out=y)
+    bound = np.asarray(mid_error_ns, dtype=np.int64)[promised].astype(np.float64)
+    bound *= 1e-9
+    np.maximum(bound, period_s, out=bound)
     return CrossCheck(n_rows, float(residual.max()), bool((residual <= bound).all()))
