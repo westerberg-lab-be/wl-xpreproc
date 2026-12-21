@@ -255,7 +255,7 @@ dev = [
 # GPU. **Install torch first, from the right index**, and this extra then finds
 # it: the server's container from cu126, CI and workstations from
 # https://download.pytorch.org/whl/cpu. U'n'Eye runs on the CPU wherever it
-# runs. Unpinned: it is 2020 code, measured only on torch 2.13 and 2.14, so a
+# runs. Unpinned: it is 2020 code, measured only on torch 2.13, 2.14 and 2.16, so a
 # floor would be invented.
 uneye = [
     "torch",

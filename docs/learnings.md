@@ -226,3 +226,30 @@ subtracts the missing frames, reads like it and is another thing. Pieces sized b
 - **Cost:** a review round and a fix round (xeyes reader Task 13, 2026-12-20).
 - **Rule:** an eye piece's rows come from `eye.session_pieces` (`PlacedPiece.rows`), the source every eye stage
   concatenated from. A multi-piece fixture without dropped frames cannot see this; give one a hole.
+
+## CI installs the newest torch, and torch 2.16 refuses U'n'Eye's networks
+
+CI installs torch unpinned from the CPU index (`.github/workflows/ci.yml`), so a torch release reaches CI the
+day it ships, while the local interpreters stay on the torch they were built with (2.13 and 2.14). U'n'Eye's
+networks were saved in 2020, before torch's zipfile format. Torch 2.13 and 2.14 read them under the default
+`weights_only=True`; torch 2.16 refuses them with `UnpicklingError`. Every stage that runs U'n'Eye failed with it,
+and with them the NWB builds that wait on detection: 133 tests across 15 files on 3.11, on a docs-only commit.
+
+- **Cost:** a red main on two pointer commits and a merge (2026-12-19), found only on CI, because no local
+  interpreter had torch 2.16.
+- **Rule:** read the networks with `weights_only=False`; only the package's own files are read, and
+  `test_uneye_copy.py` holds them to upstream's sha256. A test that calls upstream's `DNN.predict` directly wraps
+  it in `tests/eye/detect/_upstream_load.py::upstream_loads`, because the copied classifier stays upstream's
+  byte for byte. When CI fails in U'n'Eye or torch alone, compare CI's torch (the install step's log) with the
+  local one before anything else, and reproduce in a scratch venv holding CI's version.
+
+## A kiosk opens with an empty roster
+
+wl-xcon opens a kiosk with an empty `roster` unless the console names animals; an empty roster means any face the
+group enrolls may work (`identity.Group.may_work`, wl-xcon b4aae09e). The synthetic kiosk wrote the roster equal to
+`enrolled`, so `archive/kiosk.py::drinker_folders`, which read the roster alone, passed every test while recognising
+no drinker at a real kiosk: each drinker's folder would have kept its kiosk folder from ever being freed.
+
+- **Cost:** wl-xcon's XC-790, found by its session reading our code (2026-12-20); no test of ours could see it.
+- **Rule:** the synthetic kiosk writes the roster empty, as wl-xcon's console does. A kiosk's group is its `opened`
+  row's `enrolled` together with its `roster`; never read the roster alone.

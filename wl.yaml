@@ -392,12 +392,13 @@ status:
   # Was `c8c88b8` until the one-pass eye read's and public-visibility merge `b78f3f2` on 2026-12-12.
   # Was `b78f3f2` until the xcon-asks and manifest-demo merge `cc7eb6e` on 2026-12-13.
   # Was `cc7eb6e` until the kiosk intake's merge `0ea3c62` on 2026-12-14.
+  # Was `321ade0` until the kiosk drinker fix's merge `7e0f6f7` on 2026-12-20.
   # Quoted: an all-digit SHA is otherwise read by YAML as an integer.
-  describes: "0ea3c62"
+  describes: "7e0f6f7"
 
 learnings:
   - at: docs/learnings.md
-    topics: [ci, linux, testing, processes, nwb, fixtures, kiosk, timing, datajoint, mysql, migrations, eye]
+    topics: [ci, linux, testing, processes, nwb, fixtures, kiosk, timing, datajoint, mysql, migrations, eye, dependencies]
     what: >-
       What this repository paid to learn: Linux ps cutting command lines to
       $COLUMNS (use ps -ww), and trigonometric floats differing on CI's Linux
@@ -433,7 +434,12 @@ learnings:
       files of one session measuring their rates a last digit apart, so
       pieces share a rate within the rig clock's 1000 ppm, not by equality;
       and core.Segment.n_samples counting a dropped frame's hole, so an eye
-      piece's rows come from session_pieces, never from n_samples.
+      piece's rows come from session_pieces, never from n_samples; and
+      CI's unpinned torch reaching 2.16, which
+      refuses U'n'Eye's 2020 networks under weights_only=True while the
+      local interpreters' older torch reads them; and a kiosk opening
+      with an empty roster, which the synthetic kiosk hid by writing it
+      equal to the enrolled animals.
 
 tools:
   - name: kiosk-lane-whole-lines
@@ -482,6 +488,19 @@ third_party:
       (numba below): numba 0.67 declares numpy<2.6,>=1.22, so a numpy
       release past 2.5 waits on a numba release that admits it. The ceiling
       is numba's, and this constraint does not restate it.
+  - name: blake3
+    constraint: ">=1.0,<2"
+    why: >-
+      Every checksum the package writes or verifies: ingest's DoneMarker v1
+      sums (contracts/done.py, ingest/watcher.py), the archive's copies and
+      their verification and rehydration (archive/store.py, verify.py,
+      rehydrate.py), wl-xcon's closed-session xcon/DONE (which wl-xcon declares with the
+      same package), and the behaviour-camera sidecar, whose frozen interface
+      (spec section 4.6) already specified `checksum: <blake3>` before ingest
+      existed. Measured 2026-08-15 at 1.83 GB/s against hashlib.blake2b's
+      1.15 GB/s, so a 360 GB session verifies in about 3.3 minutes. Wheels exist
+      for cp311 and cp313, which CI runs. The bound is the one pyproject.toml
+      carries; nothing above 1.x has been checked.
   - name: scipy
     constraint: ">=1.17"
     why: >-

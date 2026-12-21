@@ -1460,7 +1460,10 @@ class TimingProvenance(dj.Computed):
         # twice is one trial (the deferred minor B7), and equal counts of
         # different numbers are no agreement (the review's M1); None where the day's lines hold
         # no trial: nothing to cross-check earns nothing, as a session with no
-        # task file earns nothing (the deferred minor B8).
+        # task file earns nothing (the deferred minor B8). A rig session whose
+        # task file lists no trial and whose codes frame none earns nothing
+        # either (`events.agreement.task_file_agreement`, the owner's ruling of
+        # 2026-12-19).
         from wl_xpreproc.contracts.kiosk import read_kiosk_day
 
         trial_count_agreement = None
@@ -1479,8 +1482,10 @@ class TimingProvenance(dj.Computed):
             except UnsupportedTaskFile:
                 trial_count_agreement = None
             else:
+                from wl_xpreproc.events.agreement import task_file_agreement
+
                 n_trials_from_codes = len(pipeline.trial.Trial & session_key)
-                trial_count_agreement = len(task_trials) == n_trials_from_codes
+                trial_count_agreement = task_file_agreement(len(task_trials), n_trials_from_codes)
 
         # -- camera_trigger_count: the bcam sidecar versus frames actually
         # received. `None` with no bcam system at all -- nothing measured, not

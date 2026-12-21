@@ -380,7 +380,7 @@ def test_a_leftovers_archive_changed_on_the_share_refuses_freeing(kiosk, prefix)
 
 def test_a_lane_animals_folder_without_its_manifest_blocks_and_is_not_archived_apart(kiosk, prefix):
     """Only a drinker by wl-xcon's own record is archived apart: an animal on
-    the session log's roster that no `lane_opened` row names, whose folder
+    the kiosk's group (its `opened` row's `enrolled`) that no `lane_opened` row names, whose folder
     holds its doses alone. An animal with a lane whose manifest is missing
     is not one: its days cannot land, so it keeps the kiosk folder, named,
     and nothing of it goes into the leftovers archive (the controller's

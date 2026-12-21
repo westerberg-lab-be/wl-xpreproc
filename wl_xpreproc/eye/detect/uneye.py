@@ -259,7 +259,11 @@ def _unet(network):
 
         from wl_xpreproc.eye.vendor.uneye.functions import UNet
 
-        weights = torch.load(network.weights_name)
+        # Upstream's networks were saved in 2020, before torch's zipfile format, and torch 2.16
+        # refuses that format under its default `weights_only=True`. The only files read here are
+        # the package's own (`UneyeParams` accepts only `NETWORKS`), held to upstream's sha256 by
+        # `tests/eye/detect/test_uneye_copy.py`, so the full unpickler reads nothing it did not ship.
+        weights = torch.load(network.weights_name, weights_only=False)
         cached = UNet(weights["c7.weight"].shape[0], network.ks, network.mp)
         cached.load_state_dict(weights)
         cached.eval()
