@@ -391,8 +391,8 @@ def _project_schemas() -> list[tuple[str, dj.Schema | None]]:
     of its own.
 
     `events` was the one entry this applied to, until the kiosk intake gave
-    it one Manual table (`KioskCut`) and so a schema; none does today. `None`
-    is returned rather
+    it one Manual table (`KioskCut`) and so a schema; `systems_enum` is the
+    one today (the xeyes reader). `None` is returned rather
     than the module being left out of this list entirely, because
     `test_every_schema_module_is_swept_for_job_tables` compares NAMES here
     against every module `pkgutil` discovers under `wl_xpreproc/schema/` —
@@ -541,7 +541,7 @@ def _any_schema_activated() -> bool:
     first.
 
     `schema_obj` is `None` for a module that declares no schema of its own
-    (none today; `events` until the kiosk intake — see `_project_schemas()`); such an entry contributes
+    (`systems_enum` today; `events` until the kiosk intake — see `_project_schemas()`); such an entry contributes
     nothing to activation state either way, so it is skipped rather than
     read.
     """
@@ -566,7 +566,7 @@ def _activated_job_tables():
     not ``coverage``/``paramset``).
 
     `schema_obj` is `None` for a module that declares no schema of its own
-    (none today; `events` until the kiosk intake — see `_project_schemas()`); it owns no `~jobs` table
+    (`systems_enum` today; `events` until the kiosk intake — see `_project_schemas()`); it owns no `~jobs` table
     either way, so it is skipped exactly like an unactivated one.
     """
     for _name, schema_obj in _project_schemas():

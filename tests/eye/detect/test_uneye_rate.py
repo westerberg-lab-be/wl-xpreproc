@@ -301,7 +301,8 @@ def _against(detected, coded, fs_hz: float) -> dict:
 def test_halving_a_1000_recording_keeps_what_the_network_finds_at_500(measured):
     """Step 1's rule, as the module docstring reads it: (b) finds the coders' saccades as (a) does, less 0.01 at
     most, with the same median timing against them to 2 ms; and (b) against (a)'s own saccades, placed at 1000,
-    finds 0.98 of them at least and times them to a median 2 ms at most."""
+    finds 0.98 of them at least and times them to a median under 2 ms: under one sample of the network's, so a
+    halved run a whole network sample off (a)'s, at the median, fails."""
     for coder in ("MN", "RA"):
         native = _against(measured["a"], measured["coded_500"][coder], 500.0)
         halved = _against(measured["b"], measured["coded_1000"][coder], 1000.0)
@@ -311,7 +312,7 @@ def test_halving_a_1000_recording_keeps_what_the_network_finds_at_500(measured):
     own = [[(2 * run.start, 2 * run.stop) for run in runs] for runs in measured["a"]]
     kept = _against(measured["b"], own, 1000.0)
     assert kept["recall"] >= 0.98, kept
-    assert kept["onset_ms"] <= 2.0 and kept["offset_ms"] <= 2.0, kept
+    assert kept["onset_ms"] < 2.0 and kept["offset_ms"] < 2.0, kept
 
 
 def test_the_network_told_1000_ends_saccades_later_and_is_never_used(measured):
