@@ -51,6 +51,31 @@ def xeyes_file(daemon_module, prefix, tmp_path_factory):
     return result, key, activation
 
 
+def test_a_session_whose_only_eye_piece_is_refused_is_held_at_tier_d(daemon_module, prefix, tmp_path_factory):
+    """The owner's ruling of 2026-12-20: a refused wl-xeyes piece holds the session at tier D, and no file is
+    built, until a person can waive the eye recording (a later branch). The piece is refused by the reader
+    itself: a good mark with no number beside it."""
+    from tests.schema.frozen_cases import xeyes_session
+    from wl_xpreproc.nwb.build import build
+    from wl_xpreproc.schema import core, pipeline, timebase
+    from wl_xpreproc.timebase import segments
+
+    session = new_animal().session()
+    key, activation = xeyes_session(daemon_module, prefix, tmp_path_factory, f"{session.subject}-xeyes-refused",
+                                    session.subject, session.session_id, session.session_datetime,
+                                    xeyes_edits=(("left_fine_x", 10, 11, float("nan")),))
+    try:
+        assert not len(core.Segment & key & {"system": XEYES_SYSTEM})
+        assert [(row["file_path"], row["reason"]) for row in
+                (core.RejectedSegment & key & {"system": XEYES_SYSTEM}).to_dicts()] == [("1/0", segments.XEYES_REFUSED)]
+        assert (timebase.TimingProvenance & key).fetch1("tier") == "D"
+        result = build(activation, tmp_path_factory.mktemp("xeyes-refused-nwb"))
+        assert (result.status, result.path, result.reason) == (
+            "refused", None, "timing tier D: no trustworthy session time")
+    finally:
+        (pipeline.Session & key).delete(prompt=False)
+
+
 def _session_dir(key) -> Path:
     from wl_xpreproc.schema import ingest
 

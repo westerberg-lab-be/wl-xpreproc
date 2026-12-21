@@ -228,13 +228,15 @@ def kiosk_day_file(daemon_module, prefix, tmp_path_factory, key_prefix, spec, an
     return key, activation, Path((ingest.Ingestion & key).fetch1("session_dir"))
 
 
-def xeyes_session(daemon_module, prefix, tmp_path_factory, key_prefix, subject, session_id, session_datetime):
+def xeyes_session(daemon_module, prefix, tmp_path_factory, key_prefix, subject, session_id, session_datetime,
+                  xeyes_edits=()):
     """A synthetic wl-xeyes session (`synth/recipe.py`'s `XEYES_RECIPE`, under
     the sync box alone, its trials in one run), its gaze held on four dots its
     record names, so both fine and coarse are calibrated
     (`tests/schema/test_xeyes_calibration.py`): landed, processed, and
     accepted as a canonical over montage 0, then a pass. Returns its key and
-    its activation."""
+    its activation. `xeyes_edits`, where given, are the recipe's
+    (`synth/recipe.py`); the frozen case has none."""
     from tests.schema.test_eye_populate import _land
     from tests.schema.test_nwb_build import _montage, _request
     from tests.schema.test_xeyes_calibration import HOLDS_PX, _true, _with_dots
@@ -244,7 +246,8 @@ def xeyes_session(daemon_module, prefix, tmp_path_factory, key_prefix, subject, 
     from wl_xpreproc.synth.recipe import RECIPES, SessionRecipe
     from wl_xpreproc.synth.session import generate_session
 
-    base = RECIPES["xeyes"].model_copy(update={"systems": ("syncbox", XEYES_SYSTEM), "runs": True})
+    base = RECIPES["xeyes"].model_copy(update={"systems": ("syncbox", XEYES_SYSTEM), "runs": True,
+                                               **({"xeyes_edits": xeyes_edits} if xeyes_edits else {})})
     recipe, code_words = _with_dots(base, [_true(hold) for hold in HOLDS_PX], HOLDS_PX)
     recipe = SessionRecipe.model_validate({**recipe.model_dump(), "subject": subject, "session_id": session_id})
     root = tmp_path_factory.mktemp(key_prefix)
