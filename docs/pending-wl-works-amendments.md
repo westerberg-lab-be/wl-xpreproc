@@ -14,10 +14,11 @@ batches are closed; their records are kept below, because
 wl-xeyes eye tracker into the pipeline beside OpenIris. **Shipped at that merge**, not before.
 
 - **`SessionEntry` gains `eye_system`:** `"ohdpi"` (OpenIris) or `"xeyes"` (wl-xeyes), present only for a session
-  with an eye tracker and **absent**, not null, otherwise. It is named from the stored rows of the session's eye
-  stream (its placed pieces, else its refused ones), never from the disk and never from what the session declared,
-  so reclaiming a session's files, or an unmounted share, never changes it. A session whose stored rows name both
-  trackers (landing refuses that) has no `eye_system` and one `eye_system_unknown` flag naming them; it is listed,
+  with an eye tracker and **absent**, not null, otherwise. It is the tracker named by the stored rows of the
+  session's eye stream, its placed pieces and its refused ones together, never from the disk and never from what
+  the session declared, so reclaiming a session's files, or an unmounted share, never changes it. A session whose
+  stored rows name two different trackers (landing refuses that), whether among its placed pieces, among its
+  refused ones, or one in each, has no `eye_system` and one `eye_system_unknown` flag naming them; it is listed,
   not left out. `session_listing.json` is re-exported (the field, and the three flag codes below).
 - **Three flag codes, none blocking anything:**
   - `eye_recording_warning`: one for each note the eye recording carries (for example a recording not closed, rows

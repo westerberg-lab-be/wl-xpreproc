@@ -1054,10 +1054,11 @@ Authorization: Bearer <token>
     `stand_in_housings` (whether the light sensors' housings were stand-ins). Each part is null where
     wl-xcon's `config.json` could not be read for it, and that is flagged as a `rig_record_problem`;
   - `eye_system`, **since 2026-12-20** (design spec `2026-12-19-xeyes-reader-design.md`): `"ohdpi"` (OpenIris)
-    or `"xeyes"` (wl-xeyes), the session's eye tracker, named from the stored rows of its eye stream (its placed
-    pieces, else its refused ones) and never from the disk, so reclaiming a session's files never changes it.
-    **Absent**, not null, for a session with no eye stream placed or refused yet. A session whose stored rows name
-    both trackers (which landing refuses) has no `eye_system` and an `eye_system_unknown` flag naming the two.
+    or `"xeyes"` (wl-xeyes), the session's eye tracker: the one tracker named by the stored rows of its eye
+    stream, its placed pieces and its refused ones together, and never from the disk, so reclaiming a session's
+    files never changes it. **Absent**, not null, for a session with no eye stream placed or refused yet. A
+    session whose stored rows name two different trackers (which landing refuses), whether among its placed
+    pieces, its refused ones or one in each, has no `eye_system` and an `eye_system_unknown` flag naming the two.
   - `kiosk`, **since 2026-12-13** (design spec `2026-12-13-kiosk-intake-design.md`): present only on one
     animal's lab day of a group-cage kiosk session, and **absent**, not null, from a rig session's entry.
     `session_id` is the kiosk session as wl-xcon named it, `lab_day` the lab day (`YYYY-MM-DD`, Brussels) this

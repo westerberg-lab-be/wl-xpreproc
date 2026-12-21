@@ -105,8 +105,9 @@ class SessionFacts:
     # A kiosk animal's lab day: {session_id, lab_day, others, counts, behind}; None for a rig session (kiosk intake).
     kiosk: dict | None = None
     # The session's eye tracker, named from stored rows only, never the disk (a reclaimed scratch folder must not
-    # move the entry): the eye systems of `core.Segment` and `core.RejectedSegment` together. None until its eye stream is
-    # first placed or refused.
+    # move the entry): the one eye system that the session's `core.Segment` and `core.RejectedSegment` rows name,
+    # both tables together, so placed and refused pieces count alike. None until its eye stream is first placed or
+    # refused, and None where those rows name two trackers, which is `eye_fault`.
     eye_system: str | None = None
     # The eye systems, as words, when the stored rows name more than one (landing refuses that): the listing flags
     # it as `eye_system_unknown` and names no tracker. Never a path.
