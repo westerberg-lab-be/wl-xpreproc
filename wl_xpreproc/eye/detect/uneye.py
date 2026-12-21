@@ -101,20 +101,22 @@ def rate_refusal(eye_system: str, fs_hz: float) -> str | None:
     """Why U'n'Eye refuses a recording of `eye_system` at `fs_hz`, or None
     (design spec `2026-12-19-xeyes-reader-design.md` section 8):
 
-    - OpenIris runs as it always did, at its own rate;
+    - OpenIris runs as it always did, at whatever rate it records, unhalved
+      and the network told that rate: it records at 500;
     - wl-xeyes at 500 a second runs as OpenIris does, and at 1000 a second
-      runs halved (`detect_uneye`), by the measurement in
+      runs halved (`detect_uneye`, for wl-xeyes alone), by the measurement in
       `tests/eye/detect/test_uneye_rate.py`;
     - wl-xeyes at any other rate is refused: the network would read it at a
       rate it was not trained on, and halving reaches 500 from 1000 alone.
 
     `schema/detect.py::EyeDetection.make` writes the reason on each trace's
-    refused row, through `registry.Detector.refuses_rate`."""
+    refused row, through `registry.Detector.refuses_rate`, and
+    `detect_uneye` raises it, so no caller runs such a recording."""
     if eye_system == OPENIRIS_SYSTEM:
         return None
     if eye_system != XEYES_SYSTEM:
         raise ValueError(f"no eye system {eye_system!r}: have {OPENIRIS_SYSTEM!r} and {XEYES_SYSTEM!r}")
-    if _halving(fs_hz) or _is_rate(fs_hz, TRAINED_HZ):
+    if _halving(eye_system, fs_hz) or _is_rate(fs_hz, TRAINED_HZ):
         return None
     return f"U'n'Eye's network was trained at {TRAINED_HZ:g} Hz; this recording is {fs_hz:g} Hz"
 
@@ -123,9 +125,10 @@ def _is_rate(fs_hz: float, rate_hz: float) -> bool:
     return abs(fs_hz - rate_hz) <= _RATE_TOLERANCE * rate_hz
 
 
-def _halving(fs_hz: float) -> bool:
-    """True where a recording at `fs_hz` is halved before the network reads it: at 1000 a second."""
-    return _is_rate(fs_hz, 2 * TRAINED_HZ)
+def _halving(eye_system: str, fs_hz: float) -> bool:
+    """True where a recording of `eye_system` at `fs_hz` is halved before the network reads it: wl-xeyes' at
+    1000 a second. Never OpenIris's, which runs as it always did."""
+    return eye_system == XEYES_SYSTEM and _is_rate(fs_hz, 2 * TRAINED_HZ)
 
 
 def _halved(piece: np.ndarray) -> np.ndarray:
@@ -151,10 +154,6 @@ def _network(params: UneyeParams, fs_hz: float):
     """U'n'Eye's classifier for `params`, held to the CPU. torch is imported
     here, not at the top: importing the registry must not need it.
 
-    **Never at twice the rate its network was trained at** (`TRAINED_HZ`):
-    `detect_uneye` halves a 1000 a second recording first, and this refuses
-    to build a network told 1000, so nothing can run it there silently.
-
     **It refuses to start where numba chose OpenMP before it ran.** torch
     brings its own OpenMP runtime, and with numba's beside it U'n'Eye's first
     convolution waits for ever, silently (design spec
@@ -165,9 +164,6 @@ def _network(params: UneyeParams, fs_hz: float):
     **Otherwise it keeps numba off OpenMP before torch loads** (amendment 8),
     so a numba kernel launched later in the process cannot choose OpenMP,
     which crashed the process once torch had loaded."""
-    if _halving(fs_hz):
-        raise ValueError(f"U'n'Eye's network was trained at {TRAINED_HZ:g} Hz and is never run at {fs_hz:g} Hz: "
-                         "detect_uneye halves such a recording first")
     import numba
 
     try:
@@ -199,6 +195,8 @@ def detect_uneye(
     available: np.ndarray,
     fs_hz: float,
     params: UneyeParams,
+    *,
+    eye_system: str = OPENIRIS_SYSTEM,
 ) -> list[Run]:
     """U'n'Eye, as the registered `DetectFn`: its `saccade` runs, half-open,
     sorted, each with its reliability (design spec section 3).
@@ -214,16 +212,21 @@ def detect_uneye(
     - **A run's reliability** is the network's mean saccade probability over
       it: 0.5 to 1 for a run the network found whole, and possibly less for
       one merged across a gap, whose samples there it called fixation.
-    - **At 1000 a second each piece is halved** (`_halved`) and the network
-      reads it at 500, the rate it was trained at (design spec
-      `2026-12-19-xeyes-reader-design.md` section 8). A run `[start, stop)`
-      it finds is `[2 start, 2 stop)` of the piece, cut at the piece's end,
-      and `MIN_PIECE_SAMPLES` is counted on the halved piece. Which rates are
-      refused is `rate_refusal`'s to say, before this is called.
+    - **A wl-xeyes recording at 1000 a second has each piece halved**
+      (`_halved`) and the network reads it at 500, the rate it was trained
+      at (design spec `2026-12-19-xeyes-reader-design.md` section 8), so it
+      is never told 1000. A run `[start, stop)` it finds is `[2 start,
+      2 stop)` of the piece, cut at the piece's end, and `MIN_PIECE_SAMPLES`
+      is counted on the halved piece. `eye_system` is the piece's
+      (`registry.Detector.takes_eye_system`); OpenIris, its default, runs as
+      it always did, at any rate. A rate `rate_refusal` refuses raises
+      `ValueError` in its words: `EyeDetection.make` asks it first.
     """
+    if refused := rate_refusal(eye_system, fs_hz):
+        raise ValueError(refused)
     usable = may_label(available)
     usable &= np.isfinite(np.asarray(gaze_deg, dtype=float)).all(axis=1)
-    factor = 2 if _halving(fs_hz) else 1
+    factor = 2 if _halving(eye_system, fs_hz) else 1
     pieces = [(int(a), int(b)) for a, b in true_runs(usable) if -(-(b - a) // factor) >= MIN_PIECE_SAMPLES]
     if not pieces:
         return []

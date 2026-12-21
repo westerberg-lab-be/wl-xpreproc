@@ -1,6 +1,7 @@
 """U'n'Eye kept to the rate its network was trained at (design spec `2026-12-19-xeyes-reader-design.md` section 8):
 a wl-xeyes recording at 1000 a second is halved to 500 before the network reads it, and its runs are placed back at
-1000; at any other rate but 500 it is refused. The network is never run at 1000 a second.
+1000; at any other rate but 500 it is refused. A wl-xeyes recording never reaches a network told 1000 a second.
+OpenIris runs as it always did, at whatever rate it records.
 
 **The measurement that decided it** (`test_halving_a_1000_recording_keeps_what_the_network_finds_at_500`), on the
 Andersson et al. (2017) recordings, 500 Hz, each coded by two people (MN and RA), upsampled to 1000 Hz by linear
@@ -81,7 +82,8 @@ def test_uneye_at_1000_is_resampled_or_refused_never_run(monkeypatch):
     gaze = np.zeros((1001, 2))
     available = all_usable(len(gaze))
     available[400:500] = Label.BLINK
-    detect_uneye(gaze, np.zeros_like(gaze), available, 1000.0, DEFAULT_UNEYE_PARAMS)
+    detect_uneye(gaze, np.zeros_like(gaze), available, 1000.0, DEFAULT_UNEYE_PARAMS,
+                 eye_system=XEYES_SYSTEM)
     assert network.rates == [500.0]
     assert network.lengths == [200, 251]
 
@@ -92,7 +94,8 @@ def test_a_run_found_at_500_is_placed_at_1000_and_kept_inside_its_piece(monkeypa
     gaze = np.zeros((1001, 2))
     available = all_usable(len(gaze))
     available[:799] = Label.INVALID
-    runs = detect_uneye(gaze, np.zeros_like(gaze), available, 1000.0, DEFAULT_UNEYE_PARAMS)
+    runs = detect_uneye(gaze, np.zeros_like(gaze), available, 1000.0, DEFAULT_UNEYE_PARAMS,
+                        eye_system=XEYES_SYSTEM)
     assert [(run.start, run.stop) for run in runs] == [(799 + 20, 799 + 40), (799 + 190, 1001)]
 
 
@@ -103,7 +106,8 @@ def test_a_piece_too_short_once_halved_is_left_unlabelled(monkeypatch):
     available = np.full(300, Label.INVALID, dtype=object)
     available[100:148] = None
     available[200:249] = None
-    detect_uneye(np.zeros((300, 2)), np.zeros((300, 2)), available, 1000.0, DEFAULT_UNEYE_PARAMS)
+    detect_uneye(np.zeros((300, 2)), np.zeros((300, 2)), available, 1000.0, DEFAULT_UNEYE_PARAMS,
+                 eye_system=XEYES_SYSTEM)
     assert network.lengths == [25]
 
 
@@ -116,11 +120,37 @@ def test_at_openiris_rate_the_network_reads_every_sample(monkeypatch):
     assert network.lengths == [300, 300]
 
 
-def test_the_network_is_never_built_at_1000():
-    from wl_xpreproc.eye.detect.uneye import _network
+def test_an_openiris_recording_at_1000_is_not_halved(monkeypatch):
+    """The final review's M2: halving is wl-xeyes' alone. An OpenIris recording at 1000 a second runs as it
+    always did, the network told its own rate and reading every sample (the design's anti-goal)."""
+    network = _Network().install(monkeypatch)
+    detect_uneye(np.zeros((300, 2)), np.zeros((300, 2)), all_usable(300), 1000.0, DEFAULT_UNEYE_PARAMS,
+                 eye_system=OPENIRIS_SYSTEM)
+    detect_uneye(np.zeros((300, 2)), np.zeros((300, 2)), all_usable(300), 1000.0, DEFAULT_UNEYE_PARAMS)
+    assert network.rates == [1000.0, 1000.0]
+    assert network.lengths == [300, 300]
 
-    with pytest.raises(ValueError, match="trained at 500 Hz"):
-        _network(DEFAULT_UNEYE_PARAMS, 1000.0)
+
+def test_the_registered_detector_is_told_the_pieces_eye_system(monkeypatch):
+    """`registry.Detector.detect` hands U'n'Eye the eye system it is given, and no other detector any."""
+    from wl_xpreproc.eye.detect.registry import DETECTORS
+
+    network = _Network().install(monkeypatch)
+    gaze = np.zeros((300, 2))
+    for eye_system in (XEYES_SYSTEM, OPENIRIS_SYSTEM):
+        DETECTORS["uneye"].detect(gaze, gaze, all_usable(300), 1000.0, DEFAULT_UNEYE_PARAMS, eye_system=eye_system)
+    assert network.rates == [500.0, 1000.0]
+    assert [name for name, detector in DETECTORS.items() if detector.takes_eye_system] == ["uneye"]
+
+
+def test_a_wl_xeyes_recording_at_a_refused_rate_is_never_run(monkeypatch):
+    """`rate_refusal` is asked before the detector runs (`EyeDetection.make`); `detect_uneye` asks it again,
+    so a wl-xeyes recording at 750 a second never reaches the network, whoever calls it."""
+    network = _Network().install(monkeypatch)
+    with pytest.raises(ValueError, match="^U'n'Eye's network was trained at 500 Hz; this recording is 750 Hz$"):
+        detect_uneye(np.zeros((300, 2)), np.zeros((300, 2)), all_usable(300), 750.0, DEFAULT_UNEYE_PARAMS,
+                     eye_system=XEYES_SYSTEM)
+    assert network.rates == []
 
 
 def test_uneye_at_750_is_refused_with_its_reason():
@@ -160,7 +190,8 @@ def test_the_network_finds_planted_saccades_at_1000_where_they_are():
     if reason := unavailable():
         pytest.skip(f"U'n'Eye cannot run here: {reason}")
     gaze, onsets = planted(AMPLITUDES_DEG, fs_hz=1000.0)
-    runs = detect_uneye(gaze, np.zeros_like(gaze), all_usable(len(gaze)), 1000.0, DEFAULT_UNEYE_PARAMS)
+    runs = detect_uneye(gaze, np.zeros_like(gaze), all_usable(len(gaze)), 1000.0, DEFAULT_UNEYE_PARAMS,
+                        eye_system=XEYES_SYSTEM)
     assert [run.label for run in runs] == [Label.SACCADE] * len(onsets)
     assert all(abs(run.start - onset) <= 10 for run, onset in zip(runs, onsets, strict=True))
 
@@ -212,7 +243,8 @@ def measured():
             up = _upsampled(gaze)
             out["a"].append(detect_uneye(gaze, np.zeros_like(gaze), _available(gaze, fs), fs, DEFAULT_UNEYE_PARAMS))
             out["b"].append(detect_uneye(up, np.zeros_like(up), _available(up, 2 * fs), 2 * fs,
-                                         DEFAULT_UNEYE_PARAMS))
+                                         DEFAULT_UNEYE_PARAMS,
+                                         eye_system=XEYES_SYSTEM))
             out["c"].append(told_1000(up, _available(up, 2 * fs), MIN_PIECE_SAMPLES))
             for coder, labels in (("MN", mn), ("RA", ra)):
                 coded = true_runs(np.asarray(labels) == SACCADE_CODE)
@@ -223,7 +255,7 @@ def measured():
 
 def _told(fs_hz: float):
     """U'n'Eye's network built as its authors' `DNN` is, told `fs_hz`, run over each usable piece: (c), which
-    production never does (`_network` refuses 1000), so built here from the copied class directly."""
+    production never does for wl-xeyes (`detect_uneye` halves it first), so built here from the copied class directly."""
     from wl_xpreproc.eye.detect.labels import may_label
     from wl_xpreproc.eye.detect.uneye import _TRAINING, _predict_windowed
     from wl_xpreproc.eye.vendor.uneye.classifier import DNN

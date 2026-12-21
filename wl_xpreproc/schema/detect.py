@@ -884,7 +884,8 @@ class EyeDetection(dj.Computed):
                 inside = slice(None) if _whole(parts, len(gaze)) and part.placed is None else part.inside
                 if inside != slice(None) and inside.stop == inside.start:
                     continue
-                found = detector.detect(gaze[inside], detected_v[inside], offered[inside], fs_hz, detector_params)
+                found = detector.detect(gaze[inside], detected_v[inside], offered[inside], fs_hz, detector_params,
+                                        eye_system=piece.system)
                 spans[eye_value] += found if inside == slice(None) else [
                     dataclasses.replace(run, start=run.start + inside.start, stop=run.stop + inside.start)
                     for run in found]
