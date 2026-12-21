@@ -476,10 +476,18 @@ def camera_holes(pulse: np.ndarray, came: np.ndarray, camera_ns: np.ndarray) -> 
     first any jump that `absent` or `rows_lost` does not explain (`XeyesPiece`), so every jump here is one
     the recorder told of. A pulse missed exactly at such a jump goes unseen.
     """
+    return _camera_levels(pulse, came, camera_ns)[0]
+
+
+def _camera_levels(pulse: np.ndarray, came: np.ndarray, camera_ns: np.ndarray) -> tuple[np.ndarray, list[int]]:
+    """`camera_holes`, and the rows whose image came but was taken onto no level: jitter, an image that
+    came back within `SETTLE_IMAGES` images. Every other row whose image came is on a level, so the holes
+    before it are known: what `piece_holes` compares between the eyes."""
     holes = np.zeros(len(pulse), dtype=np.int64)
+    jitter: list[int] = []
     seen = np.flatnonzero(np.asarray(came) == 1)  # came-0 rows have no camera_ns
     if len(seen) < 2:
-        return holes
+        return holes, jitter
     p = np.asarray(pulse)[seen].astype(np.int64)
     c = np.asarray(camera_ns)[seen].astype(np.int64)
     single = np.diff(p) == 1
@@ -496,12 +504,13 @@ def camera_holes(pulse: np.ndarray, came: np.ndarray, camera_ns: np.ndarray) -> 
         r = (c[a:b] - c[a]) / period  # images ahead of the pulse count
         r -= p[a:b]
         r += p[a]
-        _level_holes(r, seen[a:b], holes)
-    return holes
+        _level_holes(r, seen[a:b], holes, jitter)
+    return holes, jitter
 
 
-def _level_holes(r: np.ndarray, rows: np.ndarray, holes: np.ndarray) -> None:
+def _level_holes(r: np.ndarray, rows: np.ndarray, holes: np.ndarray, jitter: list[int]) -> None:
     """The rule over one stretch: `r[i]` is image i's place ahead of the pulse count, `rows[i]` its row.
+    Each row whose image is taken onto no level is added to `jitter`.
 
     The level follows its own recent values, so a period a few parts per million off adds up to no hole over
     43 million rows. `recent` holds only the last `SETTLE_IMAGES` values, since only those are read. Where
@@ -527,6 +536,7 @@ def _level_holes(r: np.ndarray, rows: np.ndarray, holes: np.ndarray) -> None:
         taken = 0
         window = r[i:i + SETTLE_IMAGES]
         if len(window) < SETTLE_IMAGES or np.abs(window - r[i]).max() > LEVEL_TOLERANCE:
+            jitter.append(int(rows[i]))
             i += 1  # comes back within SETTLE_IMAGES images: jitter
             continue
         shift = float(np.median(window)) - level
@@ -541,18 +551,79 @@ def _level_holes(r: np.ndarray, rows: np.ndarray, holes: np.ndarray) -> None:
 
 def piece_holes(rows: np.ndarray) -> np.ndarray:
     """The holes before each row of a piece, by both eyes' cameras, which must agree. An eye that saw fewer
-    than 2 images in the piece is left out."""
+    than 2 images in the piece is left out.
+
+    Each eye puts a hole before its own first image of the new level, so where one eye's image of that row
+    did not come, or came late, the eyes put one hole a row or more apart. The eyes are compared only where
+    each knows the holes before a row: the rows whose image it took onto a level (`_camera_levels`). See
+    `_agreed_holes`."""
     found = []
     for eye in EYES:
         came = rows[f"{eye}_came"]
         if np.count_nonzero(came == 1) < 2:
             continue
-        found.append(camera_holes(rows["pulse"], came, rows[f"{eye}_camera_ns"]))
+        holes, jitter = _camera_levels(rows["pulse"], came, rows[f"{eye}_camera_ns"])
+        on_level = came == 1
+        on_level[jitter] = False
+        found.append((holes, on_level))
     if not found:
         return np.zeros(len(rows), dtype=np.int64)
-    if len(found) == 2 and not np.array_equal(*found):
-        raise PieceRefused("the two eyes' cameras disagree on how many pulses no camera saw")
-    return found[0]
+    if len(found) == 1:
+        return found[0][0]
+    return _agreed_holes(*found)
+
+
+def _first(on: np.ndarray, start: int) -> int | None:
+    """The first True in `on`, as a row counted from `start`; None where there is none."""
+    return start + int(on.argmax()) if on.any() else None
+
+
+def _last(on: np.ndarray, start: int) -> int | None:
+    return start + len(on) - 1 - int(on[::-1].argmax()) if on.any() else None
+
+
+def _agreed_holes(left: tuple[np.ndarray, np.ndarray], right: tuple[np.ndarray, np.ndarray]) -> np.ndarray:
+    """One piece's holes from two eyes' `(holes, on_level)`, or refused where the eyes disagree.
+
+    An eye's holes up to a row it took onto a level are what its camera shows before that row. So at a row
+    both eyes took, the two counts must be equal; and over the rows either eye took, in order, the count
+    must never fall. The agreed holes go where that count rises: before the first row of the new level
+    either eye took, after the last row of the old level either eye took. The counts change only at the
+    eyes' own holes, which are few, so the rows are read only between them."""
+    (left_holes, left_on), (right_holes, right_on) = left, right
+    n = len(left_holes)
+    at = np.union1d(np.flatnonzero(left_holes), np.flatnonzero(right_holes))
+    left_count = np.r_[0, np.cumsum(left_holes[at])]
+    right_count = np.r_[0, np.cumsum(right_holes[at])]
+    bounds = np.r_[0, at, n].tolist()
+    agreed = np.zeros(n, dtype=np.int64)
+    before = 0  # the count at the last row either eye took
+    for j, (start, stop) in enumerate(zip(bounds[:-1], bounds[1:])):
+        if start == stop:
+            continue
+        lo_on, hi_on = left_on[start:stop], right_on[start:stop]
+        lo, hi = int(left_count[j]), int(right_count[j])
+        if lo > hi:
+            lo, hi, lo_on, hi_on = hi, lo, hi_on, lo_on
+        if lo == hi:
+            firsts = [row for row in (_first(lo_on, start), _first(hi_on, start)) if row is not None]
+            levels = [(min(firsts), lo)] if firsts else []
+        else:
+            # Between the eyes' holes they count differently: no row both took, and every row taken by the
+            # eye that counts fewer before every row taken by the eye that counts more.
+            if (lo_on & hi_on).any():
+                raise PieceRefused("the two eyes' cameras disagree on how many pulses no camera saw")
+            last_lo, first_hi = _last(lo_on, start), _first(hi_on, start)
+            if last_lo is not None and first_hi is not None and last_lo > first_hi:
+                raise PieceRefused("the two eyes' cameras disagree on how many pulses no camera saw")
+            levels = [(row, count) for row, count in ((_first(lo_on, start), lo), (first_hi, hi))
+                      if row is not None]
+        for row, count in levels:
+            if count < before:
+                raise PieceRefused("the two eyes' cameras disagree on how many pulses no camera saw")
+            agreed[row] += count - before
+            before = count
+    return agreed
 
 
 @dataclass(frozen=True)

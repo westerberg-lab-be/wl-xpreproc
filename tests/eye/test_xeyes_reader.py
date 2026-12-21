@@ -719,6 +719,106 @@ def test_an_eye_with_fewer_than_two_images_is_left_out():
     assert piece_holes(rows).tolist() == [0] * 8 + [1] + [0] * 11
 
 
+def _two_eyes(left, right, left_came=None, right_came=None) -> np.ndarray:
+    """A piece's rows from two eyes' (pulse, came, camera_ns), the pulse taken from the left; an eye's
+    came-0 rows get camera_ns 0, as wl-xeyes writes them."""
+    rows = _rows_of_eyes(len(left[0]))
+    rows["pulse"] = left[0]
+    for eye, (_, came, camera_ns), override in (("left", left, left_came), ("right", right, right_came)):
+        came = came.copy() if override is None else override
+        rows[f"{eye}_came"] = came
+        rows[f"{eye}_camera_ns"] = np.where(came == 1, camera_ns, 0)
+    return rows
+
+
+def test_a_one_eye_miss_beside_a_hole_is_one_hole():
+    """The left eye sees row 8, the first after the hole; the right eye's image of row 8 did not come, so
+    its first image of the new level is row 9. One hole, before row 8: the left eye saw where it falls."""
+    case = shifted(20, at=8, by=1)
+    right_came = case[1].copy()
+    right_came[8] = 0
+    rows = _two_eyes(case, case, right_came=right_came)
+    assert piece_holes(rows).tolist() == [0] * 8 + [1] + [0] * 11
+    rows = _two_eyes(case, case, left_came=right_came)  # the same, the other way round
+    assert piece_holes(rows).tolist() == [0] * 8 + [1] + [0] * 11
+
+
+def test_a_one_eye_miss_before_a_hole_keeps_the_hole_after_the_row_one_eye_saw():
+    """The hole is after row 8, which only the left eye saw, on the old level: it stays before row 9."""
+    case = shifted(20, at=9, by=1)
+    right_came = case[1].copy()
+    right_came[8] = 0
+    assert piece_holes(_two_eyes(case, case, right_came=right_came)).tolist() == [0] * 9 + [1] + [0] * 10
+
+
+def test_a_late_first_image_after_a_hole_is_one_hole():
+    """The right eye's first image after the hole is half a period late: alone it is jitter, so that eye
+    puts the hole before row 9, the left before row 8. One hole, before row 8."""
+    left = shifted(20, at=8, by=1)
+    right = shifted(20, at=8, by=1)
+    right[2][8] += PERIOD // 2
+    assert camera_holes(*right).tolist() == [0] * 9 + [1] + [0] * 10
+    assert piece_holes(_two_eyes(left, right)).tolist() == [0] * 8 + [1] + [0] * 11
+    assert piece_holes(_two_eyes(right, left)).tolist() == [0] * 8 + [1] + [0] * 11
+
+
+def test_a_hole_only_one_eye_saw_is_a_hole():
+    """The right eye's images stop coming before the hole: the left eye alone saw it."""
+    case = shifted(20, at=12, by=1)
+    right_came = case[1].copy()
+    right_came[10:] = 0
+    assert piece_holes(_two_eyes(case, case, right_came=right_came)).tolist() == [0] * 12 + [1] + [0] * 7
+
+
+def test_two_eyes_placing_a_hole_out_of_order_refuse_the_piece():
+    """The left eye sees row 8 on the new level; the right eye sees row 9 on the old one. Each eye's images
+    say one hole, but no single place for it fits both."""
+    left = shifted(20, at=8, by=1)
+    right = shifted(20, at=10, by=1)
+    left_came, right_came = left[1].copy(), right[1].copy()
+    left_came[9], right_came[8] = 0, 0
+    rows = _two_eyes(left, right, left_came=left_came, right_came=right_came)
+    with pytest.raises(PieceRefused, match="^the two eyes' cameras disagree on how many pulses no camera saw$"):
+        piece_holes(rows)
+
+
+def _one_eye_missing(seed: int, n: int = 600):
+    """(left, right): the left eye sees every row, with lasting shifts of 1 or 2 periods and noise, and no
+    jitter; the right eye sees the same pulses with its own noise, came-0 rows (some beside each hole) and
+    images half a period late (some the first after a hole)."""
+    rng = np.random.default_rng(20_000 + seed)
+    pulse, came, camera_ns = shifted(n, at=0, by=0)
+    holes_at = sorted(rng.choice(np.arange(20, n - 20, 10), size=int(rng.integers(1, 5)), replace=False))
+    moved = np.zeros(n)
+    for at in holes_at:
+        moved[at:] += rng.choice([1, 1, 2])
+    left = camera_ns + np.round((moved + rng.normal(0, 0.03, n)) * PERIOD).astype(np.int64)
+    right = camera_ns + np.round((moved + rng.normal(0, 0.03, n)) * PERIOD).astype(np.int64)
+    right_came = came.copy()
+    for at in holes_at:
+        choice = rng.integers(0, 3)
+        if choice == 0:
+            right_came[at] = 0                                    # the first image after the hole did not come
+        elif choice == 1:
+            right[at] += PERIOD // 2                              # it came late
+    gone = rng.choice(n, size=n // 20, replace=False)
+    right_came[gone] = 0
+    late = rng.choice(np.setdiff1d(np.arange(n), gone), size=n // 50, replace=False)
+    right[late] += PERIOD // 2
+    return (pulse, came, left), (pulse, right_came, right)
+
+
+@pytest.mark.parametrize("seed", range(30))
+def test_one_eye_missing_or_late_images_leaves_the_other_eyes_holes(seed):
+    """Against the design's body run on the eye that saw every row: the piece's holes are that eye's, with
+    the other eye's missing and late images beside them, either way round."""
+    left, right = _one_eye_missing(seed)
+    expected = _reference_camera_holes(*left)
+    assert expected.any()
+    assert piece_holes(_two_eyes(left, right)).tolist() == expected.tolist()
+    assert piece_holes(_two_eyes(right, left)).tolist() == expected.tolist()
+
+
 def test_the_goldens_have_no_camera_holes():
     for name in ("1000", "500", "killed", "deeper"):
         for recording in read_xeyes(GOLDEN[name]):
