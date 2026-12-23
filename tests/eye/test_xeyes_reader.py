@@ -1416,7 +1416,7 @@ def test_with_no_later_pair_the_note_says_the_arrivals_were_not_compared(tmp_pat
     assert recording.pieces()[0].frame_gaps() == ()
     (note,) = recording.notes()
     assert note.code == "trigger_unsure"
-    assert note.text.endswith("; no later row has both eyes' images, so their arrivals were not compared")
+    assert note.text.endswith(TOO_FEW)
 
 
 def _two_counts(tmp_path: Path, *events: dict, right=()) -> Path:
@@ -1710,3 +1710,79 @@ def test_every_golden_reads_with_its_eyes_arrivals_compared(name):
     for recording in read_xeyes(GOLDEN[name]):
         for piece in recording.pieces():
             assert len(piece.offsets()) == piece.n_rows
+
+
+# --- Too few pairs to judge by (spec section 15.17) -------------------------------------------------------
+
+
+def _delayed(folder: Path, eye: str, row: int, by: float = 0.6) -> Path:
+    rows = _rows(folder)
+    rows[f"{eye}_arrived_ns"][row] += int(by * PERIOD)
+    _write(folder, rows)
+    return folder
+
+
+def test_one_late_image_between_two_restarts_refuses_nothing(tmp_path):
+    events = [_set("left", 100, RAN_BACK), _set("right", 102, RAN_BACK)]
+    folder = _clocked(tmp_path, 300, *events, left=[(100, -7.5, None)], right=[(102, -7.5, None)])
+    assert _holes(_delayed(folder, "left", 101)) == []
+
+
+def test_one_late_image_after_a_restart_at_the_pieces_end_refuses_nothing(tmp_path):
+    folder = _clocked(tmp_path, 300, _set("left", 298, RAN_BACK), left=[(298, -7.5, None)])
+    assert _holes(_delayed(folder, "right", 299)) == []
+
+
+def test_one_late_row_between_two_jumps_refuses_nothing(tmp_path):
+    """Rows the recorder lost on both sides of row 100, which is alone in its stretch."""
+    folder = _clocked(tmp_path, 300, {"lab_ns": 0, "run": 1, "pulse": 0, "event": "rows_lost", "count": 20})
+    rows = _rows(folder)
+    for at in (100, 101):
+        rows["pulse"][at:] += 10
+        for eye in EYES:
+            rows[f"{eye}_camera_ns"][at:] += int(10 * PERIOD)
+            rows[f"{eye}_arrived_ns"][at:] += int(10 * PERIOD)
+    _write(folder, rows)
+    assert _holes(_delayed(folder, "right", 100)) == [(100, 10), (101, 10)]
+
+
+def test_a_piece_of_one_late_row_refuses_nothing(tmp_path):
+    assert _holes(_delayed(_clocked(tmp_path, 1), "right", 0)) == []
+
+
+@pytest.mark.parametrize("eye", EYES)
+def test_five_pairs_apart_refuse_and_four_do_not(tmp_path, eye):
+    """The restart's own row is left out, so the piece ends 5 rows after it, then 4."""
+    for n, refused in ((106, True), (105, False)):
+        folder = _clocked(tmp_path, n, _set(eye, 100, RAN_BACK), **{eye: [(100, -7.5, None)]}, name=str(n))
+        rows = _rows(folder)
+        rows[f"{eye}_arrived_ns"][100:] += int(PERIOD)
+        _write(folder, rows)
+        if refused:
+            with pytest.raises(PieceRefused, match=f"^after the {eye} eye's comparison starts again at pulse 100 " + APART):
+                _holes(folder)
+        else:
+            assert _holes(folder) == []
+
+
+TOO_FEW = ("; fewer than 5 rows from there to where a comparison next begins have both eyes' images, so their arrivals "
+           "were not compared")
+
+
+@pytest.mark.parametrize(("restart", "told"), [(405, True), (406, False)])
+def test_a_silences_note_is_judged_by_the_rows_that_were_compared(tmp_path, restart, told):
+    """The right eye's restart ends the silence's rows, 401 to `restart`; that pairs follow later says nothing."""
+    gone = {"left": range(100, 400), "right": range(100, 400)}
+    recording = open_recording(_clocked(tmp_path, 600, _unsure("left", 400, ARRIVALS_TAKEN),
+                                        _set("right", restart, RAN_BACK), gone=gone, right=[(restart, -7.5, None)]))
+    assert recording.pieces()[0].frame_gaps() == ()
+    assert recording.notes()[0].text.endswith(TOO_FEW) == told
+
+
+def test_a_silences_note_in_a_refused_piece_says_the_arrivals_were_not_compared(tmp_path):
+    gone = {"left": range(100, 400), "right": range(100, 400)}
+    recording = open_recording(_clocked(tmp_path, 600, _unsure("left", 400, ARRIVALS_TAKEN), gone=gone,
+                                        right=[(500, -7.5, None)]))
+    with pytest.raises(PieceRefused, match="and stays"):
+        recording.pieces()[0].offsets()
+    assert recording.notes()[0].text.endswith("; the piece is refused, so their arrivals were not compared")

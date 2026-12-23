@@ -32,6 +32,7 @@ import json
 import re
 from bisect import bisect_left, bisect_right
 from collections import deque
+from collections.abc import Iterator
 from dataclasses import dataclass
 from enum import IntEnum
 from functools import cached_property
@@ -97,6 +98,10 @@ SILENCE_WHYS = frozenset({
 SILENCE_PERIODS = 250
 # After a silence the tracker could not place by the clock, the two eyes' arrivals are compared over this many rows.
 ARRIVAL_ROWS = 32
+# Fewer rows than this are not judged. The least difference stands for the eyes only while one of the rows is on
+# time: an image comes late now and then, and among one or two rows, as between two restarts close together or at a
+# piece's end, that one image alone would refuse a sound recording.
+ARRIVAL_PAIRS = 5
 
 
 class Mark(IntEnum):
@@ -554,8 +559,8 @@ class Recording:
         if line.event == "camera_clock_set" and line.starts_again:
             return (f"{text}; that eye is compared anew from there, unless its next images are back on the old "
                     "level")
-        if line.of_silence and not self._pieces[line.piece].a_pair_follows(line):
-            return f"{text}; no later row has both eyes' images, so their arrivals were not compared"
+        if line.of_silence and (why := self._pieces[line.piece].not_compared(line)):
+            return f"{text}; {why}"
         return text
 
     def _exposures_after_arrival(self) -> tuple[int, int] | None:
@@ -1086,12 +1091,8 @@ class XeyesPiece:
                 return row
         return -1
 
-    def a_pair_follows(self, line: ClockLine) -> bool:
-        """Whether a later row than the images `line` speaks of holds both eyes' images."""
-        return self._last_pair > self._run_ends(line)
-
-    def _comparisons(self, eyes: dict[str, _Levels]) -> list[tuple[int, int, str]]:
-        """Where the eyes' arrivals are compared, `(start, stop, words)` in order: from the piece's first row, after
+    def _comparisons(self, eyes: dict[str, _Levels]) -> list[tuple[int, int, int, str]]:
+        """Where the eyes' arrivals are compared, `(row it begins from, start, stop, words)` in order: from the piece's first row, after
         each jump in the pulses, after each image where an eye's comparison starts again by the file's word, and
         after each silence. An image that starts a comparison again, or follows a silence, is left out. Each ends
         where the next footing begins, whose own comparison goes on from there."""
@@ -1111,25 +1112,49 @@ class XeyesPiece:
                 found[row] = (row + 1, f"after the silence before pulse {line.pulse}" if count == 1 else
                               f"after the silence in the images from pulse {line.pulse} on (count {count})")
         stops = [*begins, self.n_rows]
-        return [(start, stops[bisect_right(begins, row)], words) for row, (start, words) in sorted(found.items())]
+        return [(row, start, stops[bisect_right(begins, row)], words) for row, (start, words) in sorted(found.items())]
+
+    def _arrivals(self, eyes: dict[str, _Levels]) -> Iterator[tuple[int, str, int]]:
+        """Of each of `_comparisons` that has `ARRIVAL_PAIRS` rows or more to judge by: the row it begins from, its
+        words, and the least difference between the two eyes' `arrived_ns` over its rows, in ns."""
+        arrived = [self._column(f"{eye}_arrived_ns") for eye in EYES]
+        pairs, past = np.zeros(0, dtype=np.int64), 0  # the last rows found, and up to where they are all there are
+        for begins, start, stop, words in self._comparisons(eyes):
+            if not (len(pairs) and pairs[0] >= start >= past):  # else no pair lies between: the same rows
+                pairs, past = self._pairs(start, self._last_pair + 1), start
+            rows = pairs[:np.searchsorted(pairs, stop)]
+            if len(rows) >= ARRIVAL_PAIRS:
+                yield begins, words, int(np.abs(arrived[0][rows].astype(np.int64)
+                                                - arrived[1][rows].astype(np.int64)).min())
 
     def _check_arrivals(self, eyes: dict[str, _Levels]) -> None:
         """The two eyes must stand on one trigger wherever a comparison of the cameras' clocks begins, for there no
         clock can say it: their images arrive within half a period of each other (spec section 15.17). Of each
         comparison's rows the least difference is judged, since an image comes late and never early."""
         period_ns = 1e9 / self.recording.rate_hz
-        arrived = [self._column(f"{eye}_arrived_ns") for eye in EYES]
-        pairs, past = np.zeros(0, dtype=np.int64), 0  # the last rows found, and up to where they are all there are
-        for start, stop, words in self._comparisons(eyes):
-            if not (len(pairs) and pairs[0] >= start >= past):  # else no pair lies between: the same rows
-                pairs, past = self._pairs(start, self._last_pair + 1), start
-            rows = pairs[:np.searchsorted(pairs, stop)]
-            if not len(rows):
-                continue
-            apart = int(np.abs(arrived[0][rows].astype(np.int64) - arrived[1][rows].astype(np.int64)).min())
+        for _, words, apart in self._arrivals(eyes):
             if apart > period_ns / 2:
                 raise PieceRefused(f"{words} the two eyes' images come {apart / period_ns:.2f} periods apart at the "
                                    "least: the eyes stand on different triggers")
+
+    @cached_property
+    def _compared_from(self) -> frozenset[int] | None:
+        """The rows from which the eyes' arrivals were compared; None where the piece is refused before they are."""
+        try:
+            self._check_pulses()
+            eyes = _eyes_levels(self.recording.rows[self.rows], self._clock_said())
+        except PieceRefused:
+            return None
+        return frozenset(begins for begins, _, _ in self._arrivals(eyes))
+
+    def not_compared(self, line: ClockLine) -> str | None:
+        """Why the eyes' arrivals were not compared after the silence `line` speaks of; None where they were."""
+        if self._compared_from is None:
+            return "the piece is refused, so their arrivals were not compared"
+        if self._run_ends(line) in self._compared_from:
+            return None
+        return (f"fewer than {ARRIVAL_PAIRS} rows from there to where a comparison next begins have both eyes' images, "
+                "so their arrivals were not compared")
 
     def _check_pulses(self) -> None:
         """Pulses that go back, or jump where no `absent` and no lost rows explain it."""

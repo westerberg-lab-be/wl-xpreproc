@@ -420,7 +420,10 @@ contract's "Which pulse an image is", its events table, and "The rig's time, and
     comparison again, or follows a silence, is left out, since it is the one that may have come late; where the event speaks of
     several images in a row, the rows after the last of them are compared. The least absolute difference must be within half a
     period, else the piece is refused, and the refusal says where. Where another footing begins sooner, the rows end there.
-    Fewer rows are used as they are. With none, nothing is compared, and a silence's note says so. The least is taken because
+    Fewer than 32 rows are used as they are, but **with fewer than 5 nothing is judged**: one image that comes late would
+    then refuse a sound recording. A silence's note says so where its own rows were too few. What this leaves unseen is an
+    eye on another trigger where a comparison begins and the next one begins, or the piece ends, before 5 such rows. If
+    it lasts into the next comparison's rows, that one shows it. The least is taken because
     an image can come late and never early; so where one eye stands a trigger off, a single image of the other among
     those rows that comes late by nearly a whole period lets it pass.
     - **A camera that misses its first triggers** is refused by this. Its count starts at its first image, so
@@ -445,11 +448,11 @@ contract's "Which pulse an image is", its events table, and "The rig's time, and
     - **What the clocks do not show, the arrivals do.** A pulse missed between an eye's last image on one footing and its first
       on the next is not seen by that eye's clock. If the other eye also started again before the two met, neither
       clock sees it; and where one eye's pulses are wrong from the image where its clock was set, the new baseline
-      takes them as they are. In each case the eyes then stand on different triggers, and their arrivals say so (15.17): the
-      piece is refused. **What stays hidden:** a pulse both eyes missed exactly where both start again, since both then stand
+      takes them as they are. The eyes then stand on different triggers. Their arrivals show it, and the piece is
+      refused, unless there are fewer than 5 rows to judge by or an image that came late hides it (15.17). **What stays hidden:** a pulse both eyes missed exactly where both start again, since both then stand
       on the same wrong trigger. It is counted by nobody, and only the barcodes' residuals can show it.
-      Also hidden is a clock set forward by a whole number of periods that wl-xeyes took for missed triggers, or one that
-      hid a real miss, where it wrote no event: no comparison begins there, so no arrivals are compared, though they
-      would show the eyes apart from there on.
+      Also hidden is a clock set, forward or back, where wl-xeyes wrote no event: one set forward by a whole number of
+      periods that it took for missed triggers, or one set back a period at a trigger the camera also missed. No comparison
+      begins there, so no arrivals are compared, though they would show the eyes apart from there on.
     - A clock set forward by a whole number of periods within a count's first 32 images, or that many after another set,
       looks exactly like missed pulses. If the other eye does not show them, the piece is refused.
