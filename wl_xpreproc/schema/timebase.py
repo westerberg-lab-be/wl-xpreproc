@@ -20,7 +20,8 @@ from typing import TYPE_CHECKING
 
 import datajoint as dj
 
-from wl_xpreproc.contracts.paths import OPENIRIS_SYSTEM, XEYES_SYSTEM
+from wl_xpreproc.contracts.paths import EYE_SYSTEMS, OPENIRIS_SYSTEM, XEYES_SYSTEM
+from wl_xpreproc.eye import waiver
 from wl_xpreproc.schema import DEFAULT_PREFIX, core, pipeline
 
 if TYPE_CHECKING:
@@ -591,7 +592,13 @@ class SystemTimebase(dj.Computed):
                 "session_dir"
             )
         )
-        scans, refused = segments.scan_system_and_refusals(key["system"], session_dir / key["system"])
+        if key["system"] == XEYES_SYSTEM and waiver.folder_refusal(key, session_dir) is not None:
+            # A person published the session without this folder, which cannot
+            # be read as a whole (design spec `2026-12-23-eye-waiver-design.md`):
+            # no piece in it is used, though one could be read alone.
+            scans, refused = [], []
+        else:
+            scans, refused = segments.scan_system_and_refusals(key["system"], session_dir / key["system"])
         row = {**key, "time_source": "barcode", "n_barcodes_decoded": 0,
                "n_barcodes_matched": 0}
 

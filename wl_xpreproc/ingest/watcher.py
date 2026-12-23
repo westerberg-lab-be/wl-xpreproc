@@ -44,6 +44,7 @@ from wl_xpreproc.cli.doctor import scratch_headroom
 from wl_xpreproc.contracts.kiosk import KIOSK_ANIMALS_DIRNAME
 from wl_xpreproc.contracts.manifest import SCHEMA_VERSION, SessionManifest
 from wl_xpreproc.contracts.paths import MANIFEST_FILENAME, OPENIRIS_SYSTEM, XEYES_SYSTEM, SessionLayout
+from wl_xpreproc.eye.waiver import folder_waived
 from wl_xpreproc.ingest import landing
 from wl_xpreproc.ingest.discover import discover_topology
 from wl_xpreproc.ingest.kiosk import (
@@ -555,6 +556,14 @@ def _evaluate_session(
             )
             return Outcome.QUARANTINED
         refusal, eye_notes = check_xeyes(layout.system_dir(XEYES_SYSTEM), str(manifest.session_id))
+        if refusal is not None and refusal.reason == "xeyes_unreadable" and folder_waived(
+                session_key, session_dir, refusal.words):
+            # A person published the session without this folder, in these
+            # words (`wlxpp waive-eye`; design spec
+            # `2026-12-23-eye-waiver-design.md` section 3). It lands with its
+            # files verified, as they are archived; every later stage reads
+            # the folder as no data (`eye/waiver.py::folder_refusal`).
+            refusal = None
         if refusal is not None:
             landing.quarantine(
                 str(session_dir),
