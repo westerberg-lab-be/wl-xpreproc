@@ -13,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
-from wl_xpreproc.contracts.paths import OPENIRIS_SYSTEM, XEYES_SYSTEM
+from wl_xpreproc.contracts.paths import EYE_SYSTEMS, OPENIRIS_SYSTEM, XEYES_SYSTEM
 from wl_xpreproc.eye.span import eye_span
 from wl_xpreproc.listing import order
 from wl_xpreproc.nwb.describe import task_name
@@ -85,8 +85,9 @@ class Gathered:
     # What a wl-xeyes session's file says of its recording (design spec
     # `2026-12-19-xeyes-reader-design.md` section 9): each piece's barcode
     # cross-check, each `core.EyeRecordingNote`, "session over", and any of
-    # coarse's tables the file cannot hold. Empty for any other session. See
-    # `_xeyes_notes`.
+    # coarse's tables the file cannot hold. See `_xeyes_notes`. And, for either
+    # tracker, each eye fault a person waived (`_waiver_notes`). Empty for any
+    # other session.
     eye_notes: list[str] = dataclasses.field(default_factory=list)
 
 
@@ -767,6 +768,14 @@ def xeyes_notes(checks: list[dict], recording_notes: list[dict], over: bool) -> 
     return notes + ([SESSION_OVER_NOTE] if over else [])
 
 
+def _waiver_notes(session_key: dict) -> list[str]:
+    """Each eye fault a person waived, in words, without the person's name or
+    reason (`eye/waiver.py::left_out`). Empty for a session with no waiver."""
+    from wl_xpreproc.eye import waiver
+
+    return [waiver.left_out(row) for rows in waiver.in_force([session_key]).values() for row in rows]
+
+
 def _xeyes_notes(session_key: dict, session_dir: Path) -> list[str]:
     """`xeyes_notes` of the session: its pieces' cross-checks in `start_s`
     order, its `core.EyeRecordingNote` rows, and whether its `xeyes/` folder
@@ -1236,7 +1245,7 @@ def _kiosk_names(session_dir: Path) -> dict:
 
 def gather(activation_key: dict) -> Gathered:
     """One activation's data, or `Refused` with the reason (section 10)."""
-    from wl_xpreproc.schema import detect, ingest, request, timebase
+    from wl_xpreproc.schema import core, detect, ingest, request, timebase
 
     key = {k: activation_key[k] for k in ("subject", "session_datetime", "montage_id", "activation_id")}
     session_key = {k: key[k] for k in ("subject", "session_datetime")}
@@ -1286,6 +1295,15 @@ def gather(activation_key: dict) -> Gathered:
         description += " No calibration for the " + " and ".join(eye["missing_eyes"]) + " eye, so its gaze is absent."
     if no_eye_samples:
         description += " The eye recording has no sample in these runs, so the file has no eye data."
+    # What a person published the session without (design spec
+    # `2026-12-23-eye-waiver-design.md` section 6). Named here, not by
+    # `_xeyes_notes`, which is silent where no piece was accepted.
+    waiver_notes = _waiver_notes(session_key)
+    if waiver_notes:
+        placed_eye = len(core.Segment & session_key & [{"system": system} for system in EYE_SYSTEMS])
+        description += (" Part of the eye recording was refused and a person waived it: the notes name it."
+                        if placed_eye else
+                        " The eye recording was refused and a person waived it, so the file has no eye data.")
     if activation["role"] == "canonical":
         description += _shared_groups_sentence(key["montage_id"], stored_montages)
     requested_by, payload = (request.Request & {"idempotency_key": activation["request_key"]}).fetch1(
@@ -1309,8 +1327,6 @@ def gather(activation_key: dict) -> Gathered:
     directions = frozenset().union(*run_directions.values())
     # Every trial of the session, so a rig line is said to join nothing only
     # where none of them has its number (the older minors' final review, C1).
-    from wl_xpreproc.schema import core
-
     session_trial_ids = {int(row["trial_id"]) for row in core.measured_trials(session_key)}
     conditions, condition_notes, rig_tables = _conditions(trials, events, run_out, record, directions, run_directions,
                                                           session_trial_ids)
@@ -1370,5 +1386,5 @@ def gather(activation_key: dict) -> Gathered:
         span_notes=[*_span_notes(session_key, provenance[0]), *_copy_notes(session_key),
                     *_bridge_notes(session_key)],
         order_notes=_order_notes(key, session_key, activation["role"], run_rows),
-        eye_notes=[*_xeyes_notes(session_key, session_dir), *((eye or {}).get("notes") or [])],
+        eye_notes=[*waiver_notes, *_xeyes_notes(session_key, session_dir), *((eye or {}).get("notes") or [])],
     )

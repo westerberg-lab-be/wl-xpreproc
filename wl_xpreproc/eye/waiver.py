@@ -17,7 +17,7 @@ import collections
 from pathlib import Path
 from typing import NamedTuple
 
-from wl_xpreproc.contracts.paths import EYE_SYSTEMS, XEYES_SYSTEM
+from wl_xpreproc.contracts.paths import EYE_SYSTEMS, OPENIRIS_SYSTEM, XEYES_SYSTEM
 
 PIECE_REFUSED = "piece_refused"          # wl-xeyes' reader refused the piece
 TIMING_REJECTED = "timing_rejected"      # the piece could not be placed in session time
@@ -26,6 +26,7 @@ FOLDER_UNREADABLE = "folder_unreadable"  # landing cannot read wl-xeyes' folder
 FAULTS = (PIECE_REFUSED, TIMING_REJECTED, NO_RECORDING, FOLDER_UNREADABLE)
 
 NO_RECORDING_WORDS = "the eye tracker's folder holds no recording"
+TRACKERS = {OPENIRIS_SYSTEM: "OpenIris", XEYES_SYSTEM: "wl-xeyes"}
 # `ingest.EyeWaiver.words`, and `core.EyeRecordingNote.note_text`.
 WORDS_MAX_LEN = 1024
 
@@ -120,3 +121,13 @@ def in_force(keys: list[dict]) -> dict[tuple, list[dict]]:
         if current:
             found[(subject, session_datetime)] = list(current.values())
     return found
+
+
+def left_out(row: dict) -> str:
+    """One `ingest.EyeWaiver` row in words, for the listing and the NWB file:
+    what is left out, why it was refused, and that a person waived it and
+    when. Never who, nor their reason: both leave the lab."""
+    what = f"piece {row['piece']}" if row["piece"] else "recording"
+    why = f"rejected for its timing, {row['words']}" if row["fault"] == TIMING_REJECTED else row["words"]
+    return (f"{TRACKERS[row['system']]} {what} is left out: {why}; a person waived it on "
+            f"{row['recorded_at']:%Y-%m-%d}")
