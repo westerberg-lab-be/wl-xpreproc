@@ -32,7 +32,58 @@ file and the listing. A session holds one tracker's data or the other's, never b
 | 13 | Several pieces in one session, for both trackers: each timed and detected alone, agreement scored per piece, overlapping pieces refused. | `a4ae8b7e`, `ccbea562`, `f56e0294` |
 | 14 | The published file at layout 3: each eye's marks, `coarse` raw and calibrated, the pupil in mm, the pieces and gaps, the cross-check and notes; frozen as `docs/fixtures/nwb/v3/`'s `xeyes` case. | `032a4ccb`, `f1a53ae2`, `70eebf63`, `c7963b44`, `ef45ca73`, `409ac29d`, `fec7b2b3`, `7c21f3a8` |
 | 15 | The listing names the session's eye tracker, from stored rows only. | `a95f7db5`, `0141169f` |
-| 16 | A wl-xeyes session end to end, at 500 and 1000 a second (`tests/schema/test_nwb_xeyes_demo.py`); this handoff. | `bbc98f97`, this commit |
+| 16 | A wl-xeyes session end to end, at 500 and 1000 a second (`tests/schema/test_nwb_xeyes_demo.py`); this handoff. | `bbc98f97`, `23666bee` |
+| final | main merged in; the final review's fixes (below). | see "The final fix pass" |
+
+## The final fix pass
+
+The final whole-branch review said "ready with fixes" (0 Critical, 4 Important, 9 Minor). Main was merged in first,
+then each fix went in test first, one commit each.
+
+- **main merged** (`7733878c`, main at `42462ecd`: the empty-rig, torch 2.16, kiosk drinker and blake3 merges).
+  `wl.yaml` and `docs/learnings.md` conflicted: both sides' learnings kept, main's `describes` and blake3 entry kept.
+  `uneye.py`'s `weights_only=False` and `timebase.py`'s `task_file_agreement` merged by themselves. `wl-check`
+  clean.
+- **I1, an empty `xeyes/` beside OpenIris data held the session at D.** Landing gives such a folder an
+  `AcquisitionSystem` row, so `SystemTimebase` wrote `no_recording` for it and the tier was D, with no file. Ruled:
+  a stray `xeyes/` beside OpenIris data is no failure: the session's tracker is OpenIris (`eye.eye_system`, by
+  `has_eye_data`), so `TimingProvenance` leaves wl-xeyes out and the tier comes from the other systems. A
+  **declared** wl-xeyes that recorded nothing, with no other eye tracker, stays D, as any declared device that
+  recorded nothing does; the waiver branch makes it waivable. Tests: `test_xeyes_calibration.py`'s
+  `empty_xeyes` session (now under the sync box alone, its trials in one run) is not D and its file builds;
+  `declared_empty_xeyes` is D. `65fc4666`.
+- **I2, one missed pulse placed a row apart by the two eyes refused the piece.** Each eye put the hole before its
+  own first image of the new level, so a one-eye miss (`came` 0 in one eye) or a late first image put it a row
+  apart, and `piece_holes`' equality refused. Now each eye's holes are known at the rows it took onto a level; the
+  counts must agree at rows both took and never fall over the rows either took; the hole goes before the first
+  row of the new level either eye took. A real disagreement still refuses. Tested on `shifted()` and a property
+  test against the design's body (`_reference_camera_holes`) with one eye's images missing or late, 30 seeds,
+  both ways round. `piece_holes` stays pure; Task 17's per-eye `camera_clock_set` rows go beside `came`.
+  `9153e093`.
+- **I3, the suite's two errors.** `test_vigor_report.py` now deletes its folder-less detection pair once its line
+  is read, and `coarsened_rows` populates its own session only. `test_vigor_report.py` then
+  `test_consensus_populate.py`: 2 errors before on 3.11 and 3.13, 25 passed after on each. `81cade5e`.
+- **I4, the tier D test.** A wl-xeyes session whose only piece the reader refuses is a `RejectedSegment`
+  `xeyes_refused`, tier D, and `build` refuses it "timing tier D: no trustworthy session time"
+  (`tests/nwb/test_nwb_xeyes.py`); a mutation that never fails the timing check turns it to C and the test fails.
+  `cb780269`.
+- **M1, several notes of one kind in one place kept only the first.** `eye/xeyes.py::joined_notes` joins them into
+  one row within `note_text`'s 1024 characters, and says how many more there were when they do not fit. Both
+  writers use it; the table's key is unchanged. `d93c0e0c`.
+- **M2, U'n'Eye's halving is wl-xeyes' alone.** `detect_uneye` takes `eye_system` (OpenIris by default);
+  `registry.Detector.takes_eye_system` marks U'n'Eye and `EyeDetection` passes the piece's. An OpenIris recording
+  at 1000 runs as it always did, unhalved. `detect_uneye` raises `rate_refusal`'s words itself. `6fbd1e7b`.
+- **M3, the cross-check's memory.** The line is fitted in closed form over centred data: 3 copies of the rows at
+  the peak against `np.polyfit`'s 9 (about 1 GB against 3 GB at 43 million rows), residuals equal to 1e-9.
+  `c37f33b0`.
+- **M7, the listing contract docs** say what the code does: the tracker both tables' rows name together, and two
+  different trackers anywhere in them is `eye_system_unknown`. `571cbe92`.
+- **Small:** U'n'Eye's halved-against-native bound is `< 2.0` ms; `daemon.py`'s "none today" comments name
+  `systems_enum`. `a0f54371`.
+
+**For the waiver branch (the reviewer's note):** a wl-xeyes piece that is short or carries no barcode, from any
+reopen of the recorder, is a `RejectedSegment` and so holds the session at tier D, with no file, until the waiver
+exists. That is the owner's 2026-12-20 rule working as ruled, and it will happen to real sessions.
 
 ## Task 1's proof on a live schema
 
@@ -111,8 +162,8 @@ will hold. Task 17 fills `V1_CASES` and every one of them runs.
 
 | Feature | Tests |
 |---|---|
-| `absent` | `tests/test_xeyes_fixtures.py:57`, `tests/eye/test_xeyes_reader.py:965`, `tests/timebase/test_xeyes_pieces_v1.py:108` |
-| `restarts` | `tests/eye/test_xeyes_reader.py:983`, `tests/timebase/test_xeyes_pieces_v1.py:80` |
+| `absent` | `tests/test_xeyes_fixtures.py:57`, `tests/eye/test_xeyes_reader.py:1100`, `tests/timebase/test_xeyes_pieces_v1.py:108` |
+| `restarts` | `tests/eye/test_xeyes_reader.py:1118`, `tests/timebase/test_xeyes_pieces_v1.py:80` |
 | `barcode_unknown` (a header barcode of 2) | `tests/eye/test_xeyes_reader.py:434`, `tests/timebase/test_xeyes_extraction.py:153` |
 | `two_long_pieces` (two pieces of 2 s or more, each with a barcode) | `tests/schema/test_multi_piece.py:329`, `tests/timebase/test_xeyes_pieces_v1.py:55` |
 | `session_over` | no test uses it now (deeper has a `session_over` line, so its plain case runs ungated, spec 15.11); Task 17 gates a recorded-past-`session_over` case or drops the key |
@@ -213,7 +264,7 @@ From the tasks and their reviews:
 
 ## Deferred minors
 
-- **T1:** stale "none today" comments in `daemon.py`; `systems_enum` poses as a schema module with a no-op
+- **T1:** ~~stale "none today" comments in `daemon.py`~~ (fixed in the final pass); `systems_enum` poses as a schema module with a no-op
   `activate`; `test_core`'s message says `SYSTEMS` while printing `SCHEMA_SYSTEMS`; `behind` queried twice; the CLI
   prints a raw traceback on `SchemaBehind`/`ValueError`; the docstring overstates why foreign-key checks are off;
   `reclaim-kiosk` is guarded though its default is a dry run.
@@ -231,13 +282,11 @@ From the tasks and their reviews:
 - **T6:** derived values read after edits; edit values not checked against column dtype; the `opened` event lacks
   `hours_left`; no test pins cross-clock relations; lamp/settings/video_kept rows differ from the template
   (brief-mandated); a clock test hard-codes 500_000 for `EXPOSURE_NS/2`.
-- **T7:** tier D for a refused piece is unpinned by a test (**the requester asked 2026-12-20 for this test; it is
-  for the final fix pass**); `insert_eye_notes` duplicates `landing.record_eye_notes`, with an upward import;
+- **T7:** ~~tier D for a refused piece is unpinned by a test~~ (pinned in the final pass, I4); `insert_eye_notes` duplicates `landing.record_eye_notes`, with an upward import;
   `EyeRecordingNote`'s "written once at landing" comment is now false; a `rate_off` note can outlive a re-fit;
   `bridges` imports a private `_numbered`; notes of an all-refused recording are not stored (spec 7.1 wants session
   warnings); an all-refused system is re-extracted and re-warned every pass.
-- **T8:** `np.polyfit` on 43M rows builds a Vandermonde and an SVD (GBs; use the closed form on centred data); a
-  comment overstates the rig clock's ns magnitude; no long-piece precision test; the daemon test's error check is
+- **T8:** ~~`np.polyfit` on 43M rows~~ (closed form in the final pass, M3); a comment overstates the rig clock's ns magnitude; no long-piece precision test; the daemon test's error check is
   weak.
 - **T9:** the `eye_system` docstring says a raise retries next pass (it parks the job); xeyes wording branches
   untested; `eye_piece` reopens the recording per piece; `OhdpiPiece` properties re-call `read_ohdpi`.
@@ -248,8 +297,8 @@ From the tasks and their reviews:
   is `P4_LOST`); untested: coarse other-tracker raise, coarse gone-folder raise, a refused coarse map giving a
   refused `CoarseValidity`; `_mask`/`_repaired_gaze` signal typed `str`, not `gaze.Signal`; a test module imports
   another.
-- **T12:** the measurement's own-run bound `<= 2.0 ms` admits one network sample (tighten to `< 2.0`);
-  `detect_uneye`'s own guard covers only ~1000 Hz (assert `rate_refusal` inside); per-axis paramsets are OpenIris
+- **T12:** ~~the own-run bound `<= 2.0 ms`~~ and ~~`detect_uneye`'s own guard~~ (both fixed in the final pass);
+  per-axis paramsets are OpenIris
   only and the CLI agreement report doesn't tell systems apart; the refused-U'n'Eye test must stay last;
   `gather` imports a private `detect._at_piece_rate`; `test_rate_rules`' mask comparison is tautological.
 - **T13:** no test proves `make()` runs each step per piece; a two-piece file test duplicates a multi-piece test at
@@ -261,16 +310,21 @@ From the tasks and their reviews:
   serials in all strings; the root `@nwb_version` exclusion could pin to the installed pynwb's version; the hold
   fixture's instantaneous jumps give 8 lost stretches (ramp them); freeze layout 3 only under 3.11 (core stamp
   differs); `_montages` probe serial from a per-process counter.
-- **T15 (for the contract doc in the final pass):** both docs say "placed pieces, else refused" but the code takes the
-  union (both = fault); `entry.py:294` is over 100 characters; `SessionEntry.eye_system` carries
+- **T15:** ~~both docs say "placed pieces, else refused"~~ (fixed in the final pass, M7); `entry.py:294` is over 100 characters; `SessionEntry.eye_system` carries
   `type: ignore[valid-type]`.
+
+- **Final review, deferred:** M5, each stage re-validates `live.bin` (`_holes`, the marks check) on its own pass:
+  **measure one 43-million-row synthetic pass before the first real 12-hour session**, and cache `_holes` per file
+  if it dominates. M9, **a hole within the last 4 images of a stretch is unseen**: `SETTLE_IMAGES` (5) images must
+  hold the new level, so a pulse missed in a stretch's last 4 images, before a jump or the piece's end, is no hole.
+  `extract_xeyes`' `ValueError` is not caught (unreachable today).
 
 ## Open, for the requester
 
 1. **Task 17 waits on wl-xeyes' version-1 goldens.** The merge waits on Task 17.
-2. **The tier D test** for a refused xeyes piece (asked 2026-12-20) goes in the final fix pass.
-3. **The layout number**: whichever of this branch and the eye-maps branch merges second renumbers to 4.
-4. **The two suite errors** below, for the final fix pass.
+2. **The layout number**: whichever of this branch and the eye-maps branch merges second renumbers to 4.
+3. **The waiver** of a refused or empty eye recording (the owner's 2026-12-20 ruling) is a follow-up branch; until
+   it exists, a refused wl-xeyes piece, and a declared wl-xeyes that recorded nothing, hold the session at D.
 
 ## The suite (Task 16, the final review's gate)
 
