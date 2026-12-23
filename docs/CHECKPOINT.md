@@ -2024,9 +2024,11 @@ else. 1c-5 was the piece chosen to be productive while the box was in transit, s
 again. What is still unblocked, and why, is in
 `handoffs/2026-08-23-next-session-phase-2b-is-hardware-blocked.md`.
 
-**The NI cards are ordered** (2026-08-23), closing the item that stood here as the longest-lead
-purchase on §12's list. **The compute machine is bought or on order** as of the same date, which is
-what makes the P6000 spike runnable — it gates nothing else in Phase 2b.
+**CORRECTED 2026-12-23: no NI card has been ordered, and no server is in hand or on order** (the lab
+owner, that day). This paragraph said since 2026-08-23 that the NI cards were ordered and the compute
+machine was bought or on order. The cards are still the longest-lead purchase on §12's list: buying
+starts in January 2027 and NI quotes 12-13 weeks, so no real NI recording before about April 2027. The
+P6000 spike waits for the compute machine, and gates nothing else in Phase 2b.
 
 ---
 
