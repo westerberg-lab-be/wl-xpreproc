@@ -1,6 +1,6 @@
 # Waiving a refused eye recording
 
-Date: 2026-12-23. Status: draft for review; nothing is built.
+Date: 2026-12-23. Status: accepted by the coordinating session with one change (ruling W1, section 1).
 
 ## 1. The ruling, and what is mine
 
@@ -9,6 +9,11 @@ The requester ruled on refused eye recordings: **hold the session, but allow a w
 recorded nothing can be waived too.
 
 Everything marked **(choice)** below is the designer's, not the requester's.
+
+**Ruling W1 (the coordinating session, 2026-12-23; not the requester's words).** The waiver also covers an eye piece
+rejected for its timing (no barcode, too short, an unfitted clock), from wl-xeyes or OpenIris. The point of the
+requester's ruling is that a bad eye piece must not hold good neural data with no way out, and a short piece after a
+tracker restart is the likeliest case of all. The first draft left these out.
 
 ## 2. What happens today
 
@@ -29,18 +34,24 @@ A waiver says: *publish this session without this eye data*. It covers exactly t
 | Fault | What the waiver leaves out |
 |---|---|
 | a refused piece (`xeyes_refused`) | that piece; the accepted pieces stay |
-| a declared wl-xeyes that recorded nothing | the eye tracker |
+| a piece rejected for its timing, from wl-xeyes or OpenIris (W1) | that piece; the accepted pieces stay |
+| an eye tracker that recorded nothing | the eye tracker |
 | a folder that can't be read (`xeyes_unreadable`) | the eye tracker; the session then lands |
 
 - One command waives all the session's current eye faults, and stores one row for each **(choice)**. Naming pieces one by
   one adds nothing: a single unwaived piece still holds the session.
-- Each row keeps the piece and the reader's words. The waiver covers that piece only while it is refused in the same
-  words **(choice)**. Another piece, or another fault in the same piece, holds the session again.
+- Each row keeps the piece and the reader's words, or, for a piece rejected for its timing, the stored reason
+  (`too_short`, `no_barcode`, `unfitted_system` and so on). The waiver covers that piece only while it is refused in
+  the same words **(choice)**. Another piece, or another fault in the same piece, holds the session again.
+
+- "Recorded nothing" covers either tracker **(choice)**: the review named wl-xeyes, and OpenIris's folder holds a
+  session in just the same way.
+- A piece that is already left out without failing the session is no fault, and is not waived: one outside the span the
+  NI covered, and every piece under lab time.
 
 Not covered **(choice)**:
 
-- **Eye pieces rejected for their timing** (no barcode, too short, an unfitted clock), from wl-xeyes or OpenIris. Those
-  are timing failures, not refusals of the recording.
+- **Any other system's rejected file.** A waiver reads and excuses the eye trackers' rows alone.
 - **`two_eye_trackers`**. A waiver would have to choose which tracker is the real one.
 - **`xeyes_session_mismatch`**. The folder names another session, so it may be that session's data. Move it to where it
   belongs.
@@ -70,17 +81,18 @@ It refuses, and stores nothing, when:
 
 | Field | |
 |---|---|
-| `subject`, `session_datetime`, `system`, `piece` | the key; `piece` is empty for a fault of the whole tracker |
-| `fault` | `piece_refused`, `no_recording` or `folder_unreadable` |
+| `subject`, `session_datetime`, `system`, `piece`, `recorded_at` | the key; `piece` is empty for a fault of the whole tracker |
+| `fault` | `piece_refused`, `timing_rejected`, `no_recording` or `folder_unreadable` |
 | `words` | what the reader said when it was waived |
-| `actor`, `reason`, `recorded_at`, `session_dir` | as in `LandedWithout`, same types and lengths |
+| `actor`, `reason`, `session_dir` | as in `LandedWithout`, same types and lengths, as `recorded_at` is |
 
 - It names no parent, because it can be written before the session lands, and `delete --from-stage` must not remove a
   person's decision.
 - It is separate from `LandedWithout` **(choice)**. That table means "this system's files never arrived", and the
   archive leaves such a system out of its checks. Here the files did arrive, and must still be archived and verified.
-- If a waived piece later fails in other words, a second waiver is a new decision. The first must stay readable, so the
-  key also needs `recorded_at` or a number. The builder chooses which.
+- If a waived piece later fails in other words, a second waiver is a new decision, and the first stays readable:
+  `recorded_at` is in the key. It can't collide in use. One command writes one row for each piece, and a fault already
+  covered is never written again, so two rows for one piece need the piece to be refused anew within one second.
 
 ## 5. The tier
 
@@ -89,9 +101,8 @@ comes from the rest of the session's evidence, by the rules that exist.
 
 - A waiver never sets a tier. A session with another failure is still D, and the command says so and names it.
 - `n_rejected_segments` still counts the waived pieces, and their `RejectedSegment` and `EyeRecordingNote` rows stay.
-- The timing row is stored once, so the command replaces it. The old row must never be missing on its own: whether a
-  session "has been timed" is read from it (`timebase/clock.py`). So the old row goes and the new one arrives in one
-  transaction.
+- The timing row is stored once, so the command works it out again and updates it in place. It must never be missing:
+  whether a session "has been timed" is read from it (`timebase/clock.py`).
 - An NWB row that was refused **for tier D** is removed, so the daemon builds the file on its next pass. A row refused
   for any other reason is left alone, and so is a written file.
 - The waiver is stored first. If the command dies after that, running it again finishes the work and adds no second row.
@@ -112,13 +123,14 @@ comes from the rest of the session's evidence, by the rules that exist.
   person. The tier, `rejected_segments` and the existing eye warnings stay as they are.
 - wl.works must be told of the new flag code before it is sent.
 - The daily report names each waiver with who, when and why, beside the sessions landed without a system.
-- A held session's line in the daily report names the command, so the way out can be found.
+- The daily report lists each landed session that an eye fault holds at tier D, and names the command there and on an
+  `xeyes_unreadable` quarantine, so the way out can be found.
 
 ## 8. If things change later
 
 | Change | Result |
 |---|---|
-| A newer reader accepts the piece | The waiver covers nothing and stays as history. The piece is used once the session's eye stages are run again. |
+| A newer reader accepts the piece | The waiver covers nothing and stays as history. The piece is used once the eye stages run again. |
 | The files change and the piece is refused in other words | Not covered; the session holds when its timing is next worked out. |
 | Another piece is refused | The same. |
 | A file is already published | It is not rewritten or withdrawn because of either. |
@@ -129,7 +141,7 @@ none.
 ## 9. What it must never do
 
 - Let any sample of a refused piece be used, for gaze, calibration, detection or the cross-check.
-- Excuse another system's failure, lost code words, a failed eye-copy check, or lab time's hold for unplaced devices.
+- Excuse another system's failure or its `RejectedSegment` rows (W1), lost code words, a failed eye-copy check, or lab time's hold for unplaced devices.
 - Be given by the pipeline, by a setting, or for sessions to come.
 - Leave the refused files out of the archive. They are raw data: archived, verified and counted before scratch is freed.
 - Change or delete a raw file.
@@ -140,8 +152,10 @@ none.
    piece, and a file holding only the good pieces.
 2. Every piece refused, and a tracker that recorded nothing: a file with no eye data that says why.
 3. An unreadable folder: quarantined, then landed, timed and published without eye data.
-4. The same waiver with a second fault (a rejected SpikeGLX file, lost code words, an unplaced lab-time device): still D.
-5. A piece rejected for its timing: the command refuses.
+4. The same waiver with a second fault (another system not fitted, lost code words): still D, and the command names it.
+   A lab-time session held for its unplaced devices: the command refuses, as it has no eye fault.
+5. An eye piece rejected for its timing, from each tracker, is waived. A SpikeGLX or RHS file rejected for its timing
+   still holds the session.
 6. `two_eye_trackers` and `xeyes_session_mismatch`: the command refuses, and says what to do.
 7. A second piece refused later, and the same piece refused in other words: held again.
 8. A piece accepted later: used, with the waiver row still there.
