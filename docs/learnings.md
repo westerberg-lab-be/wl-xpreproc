@@ -152,6 +152,81 @@ layout. Guard test 4 (`tests/schema/test_nwb_frozen_rebuild.py`) compares the ta
 - **Rule:** before re-freezing for a notes change, check whether the change reaches the `.nwb` at all. A notes-only
   change reaches the description alone.
 
+## A key-copied enum column has no comment
+
+DataJoint 2.3 keeps a core type's declared type in the column's comment, as `:enum(...):<the attribute's comment>`,
+but only on the table that declares the attribute. A child that takes the column through a foreign key gets an
+empty comment, not its parent's: on a declared schema, `core.AcquisitionSystem.system` carries `:enum(...):` and
+`core.Segment.system` carries nothing.
+
+- **Cost:** the xeyes reader's enum migration was planned to rewrite every copy's comment; the first run of its
+  copy test showed nine of the twelve columns it widens, every key-copied `system`, with empty comments (Task 1,
+  2026-12-19).
+- **Rule:** a migration rewrites `:enum(...):` only where a comment has it and leaves an empty one empty, and is
+  proven by comparing every table's `SHOW CREATE TABLE` with a freshly declared schema
+  (`tests/schema/test_systems_enum.py`).
+
+## `system` is a reserved word in MySQL 8
+
+`SYSTEM` is a reserved word in MySQL 8 (the suite's 8.0 server). A hand-written statement that names the `system`
+column bare fails with error 1064; DataJoint quotes it, so only raw SQL meets this.
+
+- **Cost:** a failed run of the enum migration's copy test, whose raw inserts named the column bare (Task 1,
+  2026-12-19).
+- **Rule:** backquote `system` in every raw SQL statement, as `schema/systems_enum.py` does.
+
+## U'n'Eye at 1000 a second: halved, by a filter padded with the line
+
+U'n'Eye's network was trained at 500 Hz. On the Andersson recordings, upsampled from 500 to 1000 Hz by linear
+interpolation, halving each piece back to 500 Hz kept what the network finds: it found 535 of one coder's 541 saccades
+and 544 of the other's 548, where the network on the recordings as recorded found 533 and 541; 1103 of the native
+run's 1112 saccades, with a median onset and offset 0 ms from them. Told 1000 Hz instead, the network ended each
+saccade a median 7 ms further from the coders. So wl-xeyes at 1000 a second is halved, and at any rate but 500 or
+1000 refused (2026-12-20; `tests/eye/detect/test_uneye_rate.py`). Real 1000 a second recordings will re-measure it:
+these are a 500 Hz video tracker's data, upsampled.
+
+- **`scipy.signal.decimate` pads with zeros.** Each piece's edges then ring by up to a quarter of where the eye
+  points, so what the network finds there depends on the eye's position: the same recordings 30 deg to the right lost
+  3 and 4 of the coders' saccades. `resample_poly` with decimate's own filter and `padtype="line"` does not
+  (`uneye.py::_halved`); halving `x + c` is halving `x`, plus `c`, and a test says so.
+- **A bound against the coders measures the detector, not the resampling.** The plan's rule bounded the median onset
+  and offset error against the coders at 2 ms. The network's own offset error at its own rate is 12 ms (the coders
+  code a glissade apart, and it does not), so read that way the rule refuses U'n'Eye at 500 Hz too. What resampling
+  changes is the halved run against the native one; compare that.
+- **Cost:** two measurement runs and a ruling to record (xeyes reader Task 12, 2026-12-20).
+
+## `dj.U` cannot be restricted by a list
+
+In DataJoint 2.3, `dj.U(...) & [query_a, query_b]` raises `Set U can only be restricted with a QueryExpression`: a
+list is an OR of conditions, which a universal set does not take. A table restricted by the same list is fine.
+
+- **Cost:** a daemon pass whose `DetectionQuality` stage errored, found by the xeyes paramset test (Task 12,
+  2026-12-20).
+- **Rule:** restrict a `dj.U` by one query; build the OR into that query (`schema/consensus.py::
+  DetectionQuality.key_source`).
+
+## Two OpenIris files of one session are not at one rate, to the last digit
+
+An OpenIris file's `fs_hz` is measured off its own `Seconds` column, so the two files of one session, one setting,
+differ in their last digits (both print as 500 Hz). A session's pieces compared for one rate by equality were refused
+"at different rates" with each named at 500 Hz.
+
+- **Cost:** a GREEN run of the multi-piece tests that refused every stage (xeyes reader Task 13, 2026-12-20).
+- **Rule:** pieces share a rate when each lies within the rig clock's 1000 ppm of the first
+  (`schema/eye.py::PIECE_RATE_TOLERANCE`), as U'n'Eye reads a stated rate. A refusal that names two equal-looking
+  rates is this.
+
+## `core.Segment.n_samples` is not an eye piece's row count
+
+An eye piece's `core.Segment.n_samples` is its extracted trace's length, `offsets[-1] + 1`: a dropped OpenIris
+frame, or a wl-xeyes absent pulse, is a sample there and no row in the file. `timebase.copy_identity`'s tuple, which
+subtracts the missing frames, reads like it and is another thing. Pieces sized by `n_samples` made
+`DetectorAgreement` refuse every session with a hole, one piece included, while a split session without one passed.
+
+- **Cost:** a review round and a fix round (xeyes reader Task 13, 2026-12-20).
+- **Rule:** an eye piece's rows come from `eye.session_pieces` (`PlacedPiece.rows`), the source every eye stage
+  concatenated from. A multi-piece fixture without dropped frames cannot see this; give one a hole.
+
 ## CI installs the newest torch, and torch 2.16 refuses U'n'Eye's networks
 
 CI installs torch unpinned from the CPU index (`.github/workflows/ci.yml`), so a torch release reaches CI the

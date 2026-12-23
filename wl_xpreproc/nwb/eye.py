@@ -10,6 +10,7 @@ from pynwb.behavior import EyeTracking, PupilTracking, SpatialSeries
 from pynwb.core import DynamicTable
 from pynwb.epoch import TimeIntervals
 
+from wl_xpreproc.contracts.paths import OPENIRIS_SYSTEM, XEYES_SYSTEM
 from wl_xpreproc.eye.detect.geometry import eccentricity_polar_deg
 from wl_xpreproc.nwb.columns import column, continuous
 
@@ -23,23 +24,53 @@ CALIBRATION_FIELDS = (
 )
 
 
+# Each tracker's pupil series, as it states the pupil: its description and
+# its unit. OpenIris's words are those every file has carried.
+PUPIL_SERIES = {
+    OPENIRIS_SYSTEM: ("OpenIris's " + ", ".join(PUPIL_COLUMNS) + " columns: pixels, and degrees for the angle; "
+                      "uncalibrated.", "pixels"),
+    XEYES_SYSTEM: ("wl-xeyes' pupil_mm column: the pupil's long axis in millimetres, wl-xeyes' own measure, not "
+                   "checked here; NaN where no image came.", "mm"),
+}
+
+#: wl-xeyes' marks (its contract's "How to read a row"), each signal's, as the columns of `eye_marks_{eye}` give them.
+MARK_TABLE = "0 good, 1 blink, 2 P1 lost, 3 P4 lost, 4 pupil lost, 5 late, 6 not believable, 7 no image"
+#: Each column of `eye_marks_{eye}` after `timestamp`, in `XeyesPiece.marks`' order, and what it is.
+MARK_COLUMNS = (
+    ("live_fine", "The fine (P1 - P4) mark wl-xeyes sent live"),
+    ("judged_fine", "The fine (P1 - P4) mark the image itself gave, also where it came too late to send"),
+    ("live_coarse", "The coarse (pupil - P1) mark wl-xeyes sent live"),
+    ("judged_coarse", "The coarse (pupil - P1) mark the image itself gave, also where it came too late to send"),
+)
+
+
 def behavior_module(nwb: NWBFile):
     if "behavior" not in nwb.processing:
         nwb.create_processing_module(name="behavior", description="The eye, as recorded and as the validity mask judged it.")
     return nwb.processing["behavior"]
 
 
-def add_eye_series(nwb: NWBFile, times: np.ndarray, gaze: dict, pupil: dict) -> None:
+def add_eye_series(nwb: NWBFile, times: np.ndarray, gaze: dict, pupil: dict, system: str,
+                   coarse: dict | None = None) -> None:
     """Gaze and pupil for each eye, on one shared `timestamps` dataset.
 
     `times` is session seconds per kept sample (section 4.3: explicit, never
     a nominal rate, since the ohDPI rate is measured and nothing is
     resampled). `gaze[eye]` is `(n, 2)` degrees in the calibrated frame, the
     glitch-repaired gaze every stored detection was made from, or None for
-    an eye with no calibration (section 10). `pupil[eye]` is `(n, 5)`,
-    OpenIris's `PUPIL_COLUMNS`, uncalibrated. Each gazed eye also gets
+    an eye with no calibration (section 10). `pupil[eye]` is the pupil as
+    the tracker `system` states it: `(n, 5)`, OpenIris's `PUPIL_COLUMNS` in
+    the camera's pixels, or `(n, 1)`, wl-xeyes' `pupil_mm` in millimetres;
+    its series names the tracker and the unit (`PUPIL_SERIES`). Each gazed eye also gets
     `gaze_polar_{eye}`, the same gaze's true eccentricity and polar angle
-    (design spec `2026-10-30-true-angle-saccades-design.md` section 8)."""
+    (design spec `2026-10-30-true-angle-saccades-design.md` section 8).
+
+    `coarse`, for a wl-xeyes session only, is `{"raw": {eye: (n, 2) pixels},
+    "gaze": {eye: (n, 2) degrees or None}}`: wl-xeyes' coarse (pupil - P1) as
+    it wrote it, and through its own map (design spec
+    `2026-12-19-xeyes-reader-design.md` section 9), `coarse_raw_{eye}` and
+    `gaze_coarse_{eye}` beside the gaze, on the same timestamps."""
+    pupil_description, pupil_unit = PUPIL_SERIES[system]
     module = behavior_module(nwb)
     shared = None
     gaze_series, pupil_series = [], []
@@ -75,15 +106,23 @@ def add_eye_series(nwb: NWBFile, times: np.ndarray, gaze: dict, pupil: dict) -> 
             reference_frame="Eccentricity from straight ahead, then polar angle counterclockwise from rightward.",
             unit="degrees",
         ))
+    for name, values, unit, frame, description in _coarse_series(coarse or {}):
+        series = SpatialSeries(
+            name=name, description=description, data=continuous(np.asarray(values, dtype=np.float32)),
+            timestamps=shared if shared is not None else continuous(np.asarray(times, dtype=np.float64)),
+            reference_frame=frame, unit=unit)
+        if shared is None:
+            shared = series
+        gaze_series.append(series)
     for eye in EYES:
         if pupil.get(eye) is None:
             continue
         series = TimeSeries(
             name=f"pupil_{eye}",
-            description="OpenIris's " + ", ".join(PUPIL_COLUMNS) + " columns: pixels, and degrees for the angle; uncalibrated.",
+            description=pupil_description,
             data=continuous(np.asarray(pupil[eye], dtype=np.float32)),
             timestamps=shared if shared is not None else continuous(np.asarray(times, dtype=np.float64)),
-            unit="pixels",
+            unit=pupil_unit,
         )
         if shared is None:
             shared = series
@@ -94,6 +133,26 @@ def add_eye_series(nwb: NWBFile, times: np.ndarray, gaze: dict, pupil: dict) -> 
         module.add(PupilTracking(time_series=pupil_series))
 
 
+def _coarse_series(coarse: dict):
+    """`(name, values, unit, reference_frame, description)` of each of
+    wl-xeyes' coarse series, raw then calibrated, left then right."""
+    for eye in EYES:
+        if coarse.get("raw", {}).get(eye) is not None:
+            yield (f"coarse_raw_{eye}", coarse["raw"][eye], "pixels",
+                   "The camera's pixels, x to the image's right and y down, as wl-xeyes wrote them.",
+                   f"wl-xeyes' coarse signal for the {eye} eye, pupil - P1, in camera pixels: its live number where "
+                   "its live mark is good, else the late one where its judged mark is, else NaN (eye_marks_"
+                   f"{eye}); uncalibrated.")
+    for eye in EYES:
+        if coarse.get("gaze", {}).get(eye) is not None:
+            yield (f"gaze_coarse_{eye}", coarse["gaze"][eye], "degrees",
+                   "Degrees of visual angle per axis in the calibrated frame, x rightward and y upward, as gaze_"
+                   f"{eye}'s.",
+                   f"coarse_raw_{eye} through its own map (calibration_coarse), fitted from the same dots as the "
+                   f"fine map: degrees, not glitch-repaired; validity_coarse_{eye} marks what its mask withheld. "
+                   "Detection and the consensus read fine alone.")
+
+
 def add_eye_tables(nwb: NWBFile, calibration: list[dict], validity: dict, repairs: dict) -> None:
     """`eye_calibration` (one row per calibrated eye), and per eye the
     stretches the mask withheld (`eye_validity_{eye}`, with their label) and
@@ -101,16 +160,9 @@ def add_eye_tables(nwb: NWBFile, calibration: list[dict], validity: dict, repair
     `(start_s, stop_s[, label])`."""
     module = behavior_module(nwb)
     if calibration:
-        rows = sorted(calibration, key=lambda row: row["eye"])
-        module.add(DynamicTable(
-            name="eye_calibration",
-            description="EyeCalibration: each eye's calibration map and its quality (NaN where not applicable).",
-            columns=[column("eye", "left or right.", [r["eye"] for r in rows]),
-                     *[column(field, field.replace("_", " ") + ".",
-                              [(np.nan if r.get(field) is None else r[field]) if field not in ("calibration_source", "calibration_model", "reason")
-                               else (r.get(field) or "") for r in rows])
-                       for field in CALIBRATION_FIELDS]],
-        ))
+        module.add(_calibration_table(
+            "eye_calibration", "EyeCalibration: each eye's calibration map and its quality (NaN where not applicable).",
+            calibration))
     for eye in EYES:
         if eye in validity:
             runs = sorted(validity[eye])
@@ -131,3 +183,85 @@ def add_eye_tables(nwb: NWBFile, calibration: list[dict], validity: dict, repair
                 columns=[column("start_time", "Start, session seconds.", [r[0] for r in runs]),
                          column("stop_time", "Stop, session seconds.", [r[1] for r in runs])],
             ))
+
+
+def _calibration_table(name: str, description: str, calibration: list[dict]) -> DynamicTable:
+    """One row per eye of `calibration`, each `CALIBRATION_FIELDS`."""
+    rows = sorted(calibration, key=lambda row: row["eye"])
+    return DynamicTable(
+        name=name,
+        description=description,
+        columns=[column("eye", "left or right.", [r["eye"] for r in rows]),
+                 *[column(field, field.replace("_", " ") + ".",
+                          [(np.nan if r.get(field) is None else r[field]) if field not in ("calibration_source", "calibration_model", "reason")
+                           else (r.get(field) or "") for r in rows])
+                   for field in CALIBRATION_FIELDS]],
+    )
+
+
+def add_xeyes_tables(nwb: NWBFile, times: np.ndarray, marks: dict, calibration: list[dict] | None,
+                     validity: dict, pieces: list[tuple]) -> None:
+    """What a wl-xeyes session's file adds to the eye's tables (design spec
+    `2026-12-19-xeyes-reader-design.md` section 9), in `behavior`:
+
+    - `eye_marks_{eye}`, beside `eye_validity_{eye}`: one row per gaze sample,
+      its session seconds (`times`, the gaze's own) and `marks[eye]`, `(n, 4)`
+      uint8, `XeyesPiece.marks`' four columns (`MARK_COLUMNS`);
+    - `calibration_coarse`, coarse's map per eye, `CALIBRATION_FIELDS`, where
+      `calibration` is not None;
+    - `validity_coarse_{eye}`, the stretches coarse's mask withheld, each
+      `(start_s, stop_s, label)`;
+    - `eye_pieces`, each piece and each gap between two, each
+      `(start_s, stop_s, kind, segment_id)` (`gather.eye_piece_rows`)."""
+    from hdmf.common import ElementIdentifiers
+
+    from wl_xpreproc.nwb.columns import compressed
+
+    module = behavior_module(nwb)
+    stamps = np.asarray(times, dtype=np.float64)
+    for eye in EYES:
+        if marks.get(eye) is None:
+            continue
+        values = np.asarray(marks[eye], dtype=np.uint8)
+        module.add(DynamicTable(
+            name=f"eye_marks_{eye}",
+            description=(f"wl-xeyes' marks of the {eye} eye, live and judged, one row per gaze sample, beside "
+                         f"eye_validity_{eye}: what each sample's image said, as wl-xeyes wrote it. Fine (P1 - P4) "
+                         "is the gaze; coarse (pupil - P1) is coarse_raw. A row whose image never came is 7."),
+            id=ElementIdentifiers(name="id", data=compressed(np.arange(len(stamps), dtype=np.int64))),
+            columns=[column("timestamp", f"The sample's session seconds: gaze_{eye}'s and pupil_{eye}'s timestamps, "
+                                         "row for row.", stamps),
+                     *[column(name, f"{what}: {MARK_TABLE}.", values[:, k])
+                       for k, (name, what) in enumerate(MARK_COLUMNS)]],
+        ))
+    if calibration is not None:
+        module.add(_calibration_table(
+            "calibration_coarse",
+            ("CoarseCalibration: each eye's map of wl-xeyes' coarse signal (pupil - P1) to degrees, fitted from the "
+             "same dots as eye_calibration's, and its quality (NaN where not applicable)."),
+            calibration))
+    for eye in EYES:
+        if eye in validity:
+            runs = sorted(validity[eye])
+            module.add(TimeIntervals(
+                name=f"validity_coarse_{eye}",
+                description=(f"Stretches of the {eye} eye's coarse signal (pupil - P1) its own mask marked, with the "
+                             "mask's label: a blink or an invalid stretch is withheld, a lost one is carried, not "
+                             "withheld. Read by nothing downstream: detection reads fine alone."),
+                columns=[column("start_time", "Start, session seconds.", [r[0] for r in runs]),
+                         column("stop_time", "Stop, session seconds.", [r[1] for r in runs]),
+                         column("label", "blink, invalid or lost.", [r[2] for r in runs])],
+            ))
+    if pieces:
+        module.add(TimeIntervals(
+            name="eye_pieces",
+            description=("wl-xeyes' pieces of the session, each a recording's rows with one count of restarts, and "
+                         "each gap between two, in session seconds, from each piece's own placement (core.Segment). "
+                         "Every eye series holds the pieces' samples end to end; a gap has none."),
+            columns=[column("start_time", "Start, session seconds: a piece's first sample.", [r[0] for r in pieces]),
+                     column("stop_time", "Stop, session seconds: one sample past a piece's last.",
+                            [r[1] for r in pieces]),
+                     column("kind", "piece or gap.", [r[2] for r in pieces]),
+                     column("segment_id", "A piece's <recording>/<restarts>, as core.Segment names it; '' for a gap.",
+                            [r[3] for r in pieces])],
+        ))

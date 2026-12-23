@@ -32,6 +32,7 @@ CASES: dict[str, dict] = {
     "two-montages-m2": {"kind": "montages", "subject": "frzmont1", "session_id": "2024-02-03_01", "montage_id": 2},
     "kiosk-day": {"kind": "kiosk", "animals": ["frzkioa", "frzkiob"], "drinker": "frzkioc", "first_day": "2024-02-05",
                   "animal": "frzkiob", "lab_day": "2024-02-06", "staff_control": True, "layout": 2},
+    "xeyes": {"kind": "xeyes", "subject": "frzxey01", "session_id": "2024-02-04_01", "layout": 3},
 }
 
 
@@ -56,6 +57,10 @@ KINDS = {
              "and a control staff made on the lane. Landed by the scan as written, with no task file: its sync "
              "box is its one full-code record, cross-checked against the animal's trial lines for the day (tier "
              "C); built canonical over montage 0",
+    "xeyes": "a synthetic wl-xeyes session at 500 images a second (wl_xpreproc/synth/xeyes.py; synth/recipe.py's "
+             "XEYES_RECIPE under the sync box alone, its trials in one run), its gaze held on four dots its record "
+             "names (tests/schema/test_xeyes_calibration.py's), so fine and coarse are both calibrated; landed and "
+             "built canonical over montage 0",
 }
 
 
@@ -223,6 +228,40 @@ def kiosk_day_file(daemon_module, prefix, tmp_path_factory, key_prefix, spec, an
     return key, activation, Path((ingest.Ingestion & key).fetch1("session_dir"))
 
 
+def xeyes_session(daemon_module, prefix, tmp_path_factory, key_prefix, subject, session_id, session_datetime,
+                  xeyes_edits=()):
+    """A synthetic wl-xeyes session (`synth/recipe.py`'s `XEYES_RECIPE`, under
+    the sync box alone, its trials in one run), its gaze held on four dots its
+    record names, so both fine and coarse are calibrated
+    (`tests/schema/test_xeyes_calibration.py`): landed, processed, and
+    accepted as a canonical over montage 0, then a pass. Returns its key and
+    its activation. `xeyes_edits`, where given, are the recipe's
+    (`synth/recipe.py`); the frozen case has none."""
+    from tests.schema.test_eye_populate import _land
+    from tests.schema.test_nwb_build import _montage, _request
+    from tests.schema.test_xeyes_calibration import HOLDS_PX, _true, _with_dots
+    from wl_xpreproc.contracts.paths import XEYES_SYSTEM
+    from wl_xpreproc.responder.jobs import accept
+    from wl_xpreproc.schema import core
+    from wl_xpreproc.synth.recipe import RECIPES, SessionRecipe
+    from wl_xpreproc.synth.session import generate_session
+
+    base = RECIPES["xeyes"].model_copy(update={"systems": ("syncbox", XEYES_SYSTEM), "runs": True,
+                                               **({"xeyes_edits": xeyes_edits} if xeyes_edits else {})})
+    recipe, code_words = _with_dots(base, [_true(hold) for hold in HOLDS_PX], HOLDS_PX)
+    recipe = SessionRecipe.model_validate({**recipe.model_dump(), "subject": subject, "session_id": session_id})
+    root = tmp_path_factory.mktemp(key_prefix)
+    generate_session(root, recipe, code_words=code_words)
+    key = _land(root, recipe, session_datetime, acquisition_systems=recipe.systems)
+    daemon_module.run_once(prefix=prefix)
+    runs = [{"run_number": row["run_number"], "start_s": row["run_start_time"], "end_s": row["run_stop_time"],
+             "works_run_id": f"wr-{row['run_number']}"}
+            for row in (core.Run & key).to_dicts(order_by="run_number")]
+    activation = accept(_request(key, key_prefix, _montage(runs), runs), prefix=prefix)
+    daemon_module.run_once(prefix=prefix)
+    return key, activation
+
+
 def _demo(daemon_module, prefix, tmp_path_factory, case, spec):
     from tests.schema.test_nwb_probes import _canonical, _position_each_probe
     from tests.schema.test_spikeglx_restart import _session
@@ -275,6 +314,9 @@ def build_cases(daemon_module, prefix, tmp_path_factory, names, source_of) -> di
             key, activation = _eye(daemon_module, prefix, tmp_path_factory, case, spec)
         elif kind == "demo":
             key, activation = _demo(daemon_module, prefix, tmp_path_factory, case, spec)
+        elif kind == "xeyes":
+            key, activation = xeyes_session(daemon_module, prefix, tmp_path_factory, f"frozen-{case}",
+                                            spec["subject"], spec["session_id"], _day(spec["session_id"]))
         elif kind == "kiosk":
             first, second = spec["animals"]
             kiosk = kiosk_spec(first, second, spec["drinker"], datetime.date.fromisoformat(spec["first_day"]))

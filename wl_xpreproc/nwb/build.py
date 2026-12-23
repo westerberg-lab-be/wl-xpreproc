@@ -9,7 +9,7 @@ from pathlib import Path
 
 from wl_xpreproc.nwb.checksums import dataset_checksums
 from wl_xpreproc.nwb.describe import describe
-from wl_xpreproc.nwb.eye import add_eye_series, add_eye_tables
+from wl_xpreproc.nwb.eye import add_eye_series, add_eye_tables, add_xeyes_tables
 from wl_xpreproc.nwb.eye_events import add_agreement, add_detections, add_sources
 from wl_xpreproc.nwb.gather import Refused, gather, readiness
 from wl_xpreproc.nwb.identity import add_file_identity, identity_row
@@ -78,8 +78,13 @@ def build(activation_key: dict, nwb_root: Path) -> BuildResult:
         add_rig_record(nwb, data.rig_record)
     add_rig_tables(nwb, data.rig_tables)
     if data.eye is not None:
-        add_eye_series(nwb, data.eye["times"], data.eye["gaze"], data.eye["pupil"])
+        xeyes = data.eye.get("xeyes")
+        add_eye_series(nwb, data.eye["times"], data.eye["gaze"], data.eye["pupil"], data.eye["system"],
+                       coarse=None if xeyes is None else xeyes["coarse"])
         add_eye_tables(nwb, data.eye["calibration"], data.eye["validity"], data.eye["repairs"])
+        if xeyes is not None:
+            add_xeyes_tables(nwb, data.eye["times"], xeyes["marks"], xeyes["calibration_coarse"],
+                             xeyes["validity_coarse"], xeyes["pieces"])
         add_detections(nwb, data.eye["detections"])
         add_sources(nwb, data.eye["sources"])
         add_agreement(nwb, data.eye["agreement"])

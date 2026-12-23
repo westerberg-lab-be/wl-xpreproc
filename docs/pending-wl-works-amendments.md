@@ -1,9 +1,39 @@
 # Amendments to wl-works
 
-**Twenty-six are outstanding: two opened 2026-08-22, one 2026-09-28, one 2026-09-29, two 2026-09-30, one 2026-10-01, one 2026-10-05, one 2026-10-14, one 2026-10-18, one 2026-11-07, one 2026-11-20, two 2026-11-24, two 2026-11-28, one 2026-11-29, one 2026-11-30, one 2026-12-01, one 2026-12-02, two 2026-12-03, two 2026-12-05, one 2026-12-07, one 2026-12-14.** The earlier two
+**Twenty-seven are outstanding: one opened 2026-12-20, two opened 2026-08-22, one 2026-09-28, one 2026-09-29, two 2026-09-30, one 2026-10-01, one 2026-10-05, one 2026-10-14, one 2026-10-18, one 2026-11-07, one 2026-11-20, two 2026-11-24, two 2026-11-28, one 2026-11-29, one 2026-11-30, one 2026-12-01, one 2026-12-02, two 2026-12-03, two 2026-12-05, one 2026-12-07, one 2026-12-14.** The earlier two
 batches are closed; their records are kept below, because
 [`specs/2026-08-12-wl-preproc-design.md`](superpowers/specs/2026-08-12-wl-preproc-design.md)
 §14 items 10–11 point at it and a reference that dead-ends teaches nothing.
+
+---
+
+# OPEN — the listing names each session's eye tracker, and warns of eye faults
+
+**Added by the wl-xeyes reader (2026-12-20).** Opened with
+[`specs/2026-12-19-xeyes-reader-design.md`](superpowers/specs/2026-12-19-xeyes-reader-design.md), which takes the
+wl-xeyes eye tracker into the pipeline beside OpenIris. **Shipped at that merge**, not before.
+
+- **`SessionEntry` gains `eye_system`:** `"ohdpi"` (OpenIris) or `"xeyes"` (wl-xeyes), present only for a session
+  with an eye tracker and **absent**, not null, otherwise. It is the tracker named by the stored rows of the
+  session's eye stream, its placed pieces and its refused ones together, never from the disk and never from what
+  the session declared, so reclaiming a session's files, or an unmounted share, never changes it. A session whose
+  stored rows name two different trackers (landing refuses that), whether among its placed pieces, among its
+  refused ones, or one in each, has no `eye_system` and one `eye_system_unknown` flag naming them; it is listed,
+  not left out. `session_listing.json` is re-exported (the field, and the three flag codes below).
+- **Three flag codes, none blocking anything:**
+  - `eye_recording_warning`: one for each note the eye recording carries (for example a recording not closed, rows
+    cut or lost while recording, a recording `recordings.json` calls missing or empty). Its `segment_id` is the
+    piece (`"1/0"`, recording then piece) when the note is about one piece, and null when it is about the recording.
+  - `eye_cross_check_outside`: one for each wl-xeyes piece whose rows, placed by the barcodes, lie farther from the
+    piece's own promised times than the larger of one image period and the piece's own timestamp error. Its
+    `segment_id` is that piece. It is a warning about the recording's timing, never a refusal and never an input to
+    the tier.
+  - `eye_system_unknown`: the fault above.
+- **Each OpenIris session's entry gains `eye_system: "ohdpi"` once:** at deploy for a session whose eye stream is
+  already placed or refused, otherwise when it first is. Its digest moves then, and the session reappears in
+  `GET /sessions`. Nothing moves it again. A session with no eye tracker keeps its entry and its digest.
+- **A wl-xeyes session's NWB file is at layout 3**, as every file this build writes. A second branch, the one eye
+  map per dot rerun, also claims layout 3: whichever merges second renumbers, and this paragraph is corrected then.
 
 ---
 

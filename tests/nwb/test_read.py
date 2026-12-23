@@ -481,8 +481,11 @@ def test_a_branch_reads_what_its_declaration_covers(layout):
         assert optional == {c: s["kind"] for c, s in objects[key].get("optional_datasets", {}).items()}, key
     pupil = objects["/processing/behavior/PupilTracking/pupil_{eye}"]
     assert pupil["covered"]
-    assert (v1.PUPIL_DTYPE, len(v1.PUPIL_COLUMNS), v1.PUPIL_UNIT) == (pupil["dtype"], pupil["shape"][1],
-                                                                      pupil["unit"])
+    # Each form the pupil may take (layout 3's: OpenIris's, or wl-xeyes' in mm), as the branch reads it.
+    forms = pupil.get("forms", [pupil])
+    assert getattr(branch, "PUPIL_FORMS", v1.PUPIL_FORMS) == tuple(
+        (form["dtype"], form["shape"][1], form["unit"]) for form in forms)
+    assert v1.PUPIL_FORMS == ((v1.PUPIL_DTYPE, len(v1.PUPIL_COLUMNS), v1.PUPIL_UNIT),)
     placeholders = declaration["placeholders"]
     assert "|".join(v1.DETECTORS) == placeholders["detector"]
     assert "|".join(v1.TRACES) == placeholders["trace"]

@@ -319,3 +319,35 @@ def test_fixational_drift_is_one_random_walk_shared_by_both_eyes(tmp_path):
     steps = np.diff(walks["Left"], axis=0)
     assert np.std(steps) == pytest.approx(FIXATIONAL_DRIFT_PX_PER_SQRT_FRAME, rel=0.05)
     assert FIXATIONAL_DRIFT_PX_PER_SQRT_FRAME == 0.4 * 6.0
+
+
+def test_a_split_writes_two_files_the_second_a_second_after(tmp_path):
+    """`eye_split_at_s` (xeyes reader design section 9): the recording in two files, the first ending at the split
+    and the second starting one second after it, both counting the camera's frames as one file does. Every row of
+    each is the unsplit file's own row, and both files' barcodes decode."""
+    recipe = RECIPES["eye"]
+    truth = build_timeline(recipe)
+    whole_dir, split_dir = tmp_path / "whole", tmp_path / "split"
+    whole_dir.mkdir()
+    split_dir.mkdir()
+    whole = write_ohdpi(whole_dir, recipe, truth).read_text().splitlines()
+    split = recipe.model_copy(update={"eye_split_at_s": 6.0})
+    first = write_ohdpi(split_dir, split, truth)
+    assert sorted(path.name for path in split_dir.iterdir()) == ["OpenIris-synthetic-2.txt", first.name]
+    texts = [path.read_text().splitlines() for path in (first, split_dir / "OpenIris-synthetic-2.txt")]
+    stop, resume = (int((at + OHDPI_PRE_ROLL_S) * OHDPI_FPS) for at in (6.0, 7.0))
+    assert texts[0] == whole[: 1 + stop]
+    assert texts[1] == whole[:1] + whole[1 + resume:]
+    for path in (first, split_dir / "OpenIris-synthetic-2.txt"):
+        word = read_columns(path, [SYNC_WORD_COLUMN])[SYNC_WORD_COLUMN].astype(np.int64)
+        assert decode_edges(edges_from_samples(((word >> SYNC_BIT_INDEX) & 1).tolist(), OHDPI_FPS))
+
+
+def test_a_split_must_leave_both_files_inside_the_session():
+    from wl_xpreproc.synth.recipe import SessionRecipe
+
+    for split_at in (0.0, RECIPES["eye"].duration_s - 1.0):
+        with pytest.raises(ValueError, match="eye_split_at_s must leave both files inside the session"):
+            SessionRecipe.model_validate({**RECIPES["eye"].model_dump(), "eye_split_at_s": split_at})
+    with pytest.raises(ValueError, match="eye_split_at_s splits OpenIris's recording"):
+        SessionRecipe.model_validate({**RECIPES["xeyes"].model_dump(), "eye_split_at_s": 6.0})

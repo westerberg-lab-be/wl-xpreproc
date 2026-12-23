@@ -31,8 +31,9 @@ def test_unknown_system_rejected():
         layout().system_dir("telepathy")
 
 
-def test_systems_are_the_spec_five():
-    assert SYSTEMS == ("syncbox", "spikeglx", "rhs", "ohdpi", "bcam")
+def test_systems_are_the_spec_five_and_xeyes():
+    assert SYSTEMS == ("syncbox", "spikeglx", "rhs", "ohdpi", "bcam", "xeyes")
+    assert "xeyes" in SYSTEMS
 
 
 # --- The experiment controller's log directory ------------------------------

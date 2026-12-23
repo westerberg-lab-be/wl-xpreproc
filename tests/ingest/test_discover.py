@@ -8,13 +8,15 @@ as coverage rather than as a refusal here.
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import pytest
 from wl_sync.session import SessionId
 
+from tests.xeyes_goldens import GOLDEN
 from wl_xpreproc.contracts.manifest import SessionManifest
-from wl_xpreproc.contracts.paths import SYSTEMS, SessionLayout
+from wl_xpreproc.contracts.paths import SYSTEMS, XEYES_SYSTEM, SessionLayout
 from wl_xpreproc.ingest.discover import SystemState, discover_topology, systems_with_data
 from wl_xpreproc.synth.recipe import CI_RECIPE
 from wl_xpreproc.synth.session import generate_session
@@ -213,3 +215,15 @@ def test_a_system_landed_without_is_waived_and_given_no_row(session):
     topology = discover_topology(layout, manifest, waived={"syncbox"})
     assert topology["syncbox"] is SystemState.WAIVED
     assert "syncbox" not in systems_with_data(topology)
+
+
+def test_an_xeyes_folder_is_present_when_declared_and_undeclared_when_not(session):
+    """wl-xeyes' folder, with its `DONE`, is a system like any other (design spec
+    2026-12-19-xeyes-reader-design.md section 6)."""
+    layout, manifest = session
+    shutil.copytree(GOLDEN["deeper"], layout.system_dir(XEYES_SYSTEM))
+    declared = manifest.model_copy(update={"expected_systems": [*manifest.expected_systems, XEYES_SYSTEM]})
+
+    assert discover_topology(layout, declared)[XEYES_SYSTEM] is SystemState.PRESENT
+    assert discover_topology(layout, manifest)[XEYES_SYSTEM] is SystemState.UNDECLARED
+    assert XEYES_SYSTEM in systems_with_data(discover_topology(layout, manifest))

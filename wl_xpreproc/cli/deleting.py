@@ -49,6 +49,7 @@ _PARENTS: dict[str, tuple[str, ...]] = {
     "Activation": ("Montage", "Request"),
     "Segment": ("AcquisitionSystem",),
     "RejectedSegment": ("AcquisitionSystem",),
+    "EyeRecordingNote": ("AcquisitionSystem",),
     "TrialCoverage": ("AcquisitionSystem",),
     # wl.works' asserted runs and the run sets of an activation (design spec
     # `2026-10-01-session-listing-and-run-requests-design.md` section 3.3).
@@ -92,6 +93,7 @@ def _tables() -> dict:
         "Activation": request.Activation,
         "Segment": core.Segment,
         "RejectedSegment": core.RejectedSegment,
+        "EyeRecordingNote": core.EyeRecordingNote,
         "TrialCoverage": coverage.TrialCoverage,
         "RunAssertion": core.RunAssertion,
         "RunCoverage": coverage.RunCoverage,

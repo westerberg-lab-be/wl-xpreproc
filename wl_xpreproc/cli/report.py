@@ -1647,6 +1647,7 @@ def _copy_rows(ingested_keys: set, prefix: str = DEFAULT_PREFIX) -> tuple[list[d
     its lag; and every row of the rigs they name that placed with a lag
     measured, for `_copy_lines` to compare against. Windowed as the other
     per-session lists are: a refusal is a fact of its session."""
+    from wl_xpreproc.contracts.paths import OPENIRIS_SYSTEM
     from wl_xpreproc.schema import ingest, timebase
 
     timebase.activate(prefix=prefix)
@@ -1654,10 +1655,10 @@ def _copy_rows(ingested_keys: set, prefix: str = DEFAULT_PREFIX) -> tuple[list[d
         return [], []
     sessions = [{"subject": subject, "session_datetime": at} for subject, at in ingested_keys]
     system = timebase.SystemTimebase.proj("nominal_rate_hz", "fit_status", "time_source", "n_barcodes_matched")
-    rows = ((timebase.SystemTimebase.Copy & sessions & {"system": "ohdpi"}) * system
+    rows = ((timebase.SystemTimebase.Copy & sessions & {"system": OPENIRIS_SYSTEM}) * system
             * ingest.Ingestion.proj("session_dir")).to_dicts(order_by=["subject", "session_datetime"])
     rigs = [{"rig": rig} for rig in sorted({row["rig"] for row in rows if row["rig"]})]
-    history = [] if not rigs else ((timebase.SystemTimebase.Copy & rigs & {"system": "ohdpi", "outcome": "placed"})
+    history = [] if not rigs else ((timebase.SystemTimebase.Copy & rigs & {"system": OPENIRIS_SYSTEM, "outcome": "placed"})
                                    * system * ingest.Ingestion.proj("session_dir")).to_dicts()
     return rows, history
 

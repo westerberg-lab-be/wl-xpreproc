@@ -1,0 +1,12 @@
+{"lab_ns":1797000006000000000,"run":0,"pulse":0,"event":"opened","video":"full","hours_left":{"full":4010016.6971589443,"condensed":14519936.129350219}}
+{"lab_ns":1797000006000000000,"run":0,"pulse":0,"event":"lab_clock","state":"synchronized","offset_ns":-1500,"error_ns":40000,"most_ns":900000}
+{"lab_ns":1797000006000000000,"run":0,"pulse":0,"event":"camera_temperature","eye":"left","sensor_c":30.0,"board_c":null,"powered_s":0.0}
+{"lab_ns":1797000006000000000,"run":0,"pulse":0,"event":"camera_temperature","eye":"right","sensor_c":30.0,"board_c":null,"powered_s":0.0}
+{"lab_ns":1797000006000000000,"run":0,"pulse":0,"event":"eye_box","pulses":0,"left_exposures":0,"right_exposures":0,"mismatches":0}
+{"lab_ns":1797000006000000000,"run":2,"pulse":0,"event":"run","why":"the recording began"}
+{"lab_ns":1797000006000000000,"run":2,"pulse":0,"event":"video_stopped","why":"shortened, to keep the example small","left_from":1,"right_from":1}
+{"lab_ns":1797000006040000000,"run":2,"pulse":20,"event":"patches_stopped","why":"shortened, to keep the example small","from_row":20}
+{"lab_ns":1797000007004000000,"run":2,"pulse":502,"event":"eye_box","pulses":222,"left_exposures":222,"right_exposures":222,"mismatches":0}
+{"lab_ns":1797000008008000000,"run":2,"pulse":1004,"event":"eye_box","pulses":724,"left_exposures":724,"right_exposures":724,"mismatches":0}
+{"lab_ns":1797000008198000000,"run":2,"pulse":1099,"event":"session_over","who":"console"}
+{"lab_ns":1797000008198000000,"run":2,"pulse":1099,"event":"closed"}

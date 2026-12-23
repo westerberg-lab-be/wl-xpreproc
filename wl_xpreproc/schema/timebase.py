@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 
 import datajoint as dj
 
+from wl_xpreproc.contracts.paths import OPENIRIS_SYSTEM, XEYES_SYSTEM
 from wl_xpreproc.schema import DEFAULT_PREFIX, core, pipeline
 
 if TYPE_CHECKING:
@@ -59,9 +60,11 @@ _KEEPS_TIME = {"syncbox": "syncbox", "nidq": "spikeglx"}
 # The systems carrying the sync box's barcodes that, under the NI's clock, are
 # fitted by them against the NI's own (part 3b-3; design spec
 # `2026-10-18-training-records-and-backup-clock-design.md`, amendment 56): the
-# box itself, from its `B` records, the eye tracker and the cameras. SpikeGLX
-# keeps the identity map and Intan its strobes, so neither is here.
-_BY_THE_NIS_BARCODES = frozenset({"syncbox", "ohdpi", "bcam"})
+# box itself, from its `B` records, the eye trackers and the cameras. SpikeGLX
+# keeps the identity map and Intan its strobes, so neither is here. wl-xeyes
+# is placed by its barcodes alone, never by an analog copy (design spec
+# `2026-12-19-xeyes-reader-design.md` sections 7.2 and 7.3).
+_BY_THE_NIS_BARCODES = frozenset({"syncbox", OPENIRIS_SYSTEM, "bcam", XEYES_SYSTEM})
 
 # 'A', 'B', 'C' or 'D' -- 'pending' retired -- or 'N', where the NI kept time
 # and its codes hold every run (part 3b-1). Design spec section 8: tier D was
@@ -588,9 +591,17 @@ class SystemTimebase(dj.Computed):
                 "session_dir"
             )
         )
-        scans = segments.scan_system(key["system"], session_dir / key["system"])
+        scans, refused = segments.scan_system_and_refusals(key["system"], session_dir / key["system"])
         row = {**key, "time_source": "barcode", "n_barcodes_decoded": 0,
                "n_barcodes_matched": 0}
+
+        if not scans and refused:
+            # Every wl-xeyes piece was refused (the plan's ruling C18): the
+            # recording is there, so this is not `no_recording`, and
+            # `Segment.make` must still reach it to name each refusal. No
+            # scan states a rate, so the first recording's `live.json` does.
+            self.insert1({**row, "fit_status": "unfittable", "nominal_rate_hz": _live_json_rate(refused[0].path)})
+            return
 
         if not scans:
             # Device absence never blocks ingest (1c-2's rule) -- but an
@@ -630,6 +641,8 @@ class SystemTimebase(dj.Computed):
         # rate. On every system but ohdpi, and on any ohdpi recording with no
         # gaps, this is identical to the raw decode.
         decoded = [barcode for scan in scans for barcode in scan.barcodes]
+        # wl-xeyes' is its first accepted piece's, which is `live.json`'s
+        # `rate_hz` (`eye/xeyes.py::XeyesPiece.fs_hz`).
         nominal_rate_hz = scans[0].stream.fs_hz
         row["n_barcodes_decoded"] = len(decoded)
 
@@ -665,11 +678,17 @@ class SystemTimebase(dj.Computed):
         # The eye tracker under the NI, by its analog copy (amendments 77-80).
         # One eye file only: a session with more keeps 3b-3's rules, and no
         # copy is looked for (amendment 77's builder's call).
-        if clock.source == "nidq" and key["system"] == "ohdpi" and len(scans) == 1:
+        # OpenIris only: wl-xeyes' voltage copy comes later, and its piece is
+        # placed by barcode alone (design spec
+        # `2026-12-19-xeyes-reader-design.md` section 7.3).
+        if clock.source == "nidq" and key["system"] == OPENIRIS_SYSTEM and len(scans) == 1:
             self._make_by_copy(key, row, scans[0], session_dir, clock, reference, nominal_rate_hz)
             return
 
-        self.insert1(self._by_barcodes(row, scans, clock, reference, nominal_rate_hz)[0])
+        fitted = self._by_barcodes(row, scans, clock, reference, nominal_rate_hz)[0]
+        self.insert1(fitted)
+        if key["system"] == XEYES_SYSTEM:
+            _note_rate_off(fitted)
 
     def _by_barcodes(self, row: dict, scans: list, clock, reference: dict, nominal_rate_hz: float) -> tuple:
         """The row the barcode path gives, and its rate fit, or None where the
@@ -821,6 +840,34 @@ class SystemTimebase(dj.Computed):
         )
 
 
+def _live_json_rate(piece: Path) -> float | None:
+    """The `rate_hz` of the `live.json` beside a wl-xeyes piece's virtual path
+    (`<xeyes>/<n>/<r>`), or None where it cannot be read: a refused
+    recording's `live.json` may be the reason it was refused."""
+    import json
+
+    try:
+        return float(json.loads((piece.parent / "live.json").read_text(encoding="utf-8"))["rate_hz"])
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+
+
+def _note_rate_off(row: dict) -> None:
+    """A warning, never a refusal (design spec
+    `2026-12-19-xeyes-reader-design.md` section 15.4): where a fitted
+    wl-xeyes rate is further from `live.json`'s `rate_hz` than the rig
+    clock's limit, `events/rigtiming.py::RIG_CLOCK_DRIFT_LIMIT_PPM`, one
+    `core.EyeRecordingNote` `rate_off` says both rates and how far apart they
+    are, where `""`: the session's, not one recording's. The fit stands."""
+    from wl_xpreproc.events.rigtiming import RIG_CLOCK_DRIFT_LIMIT_PPM
+
+    if row["fit_status"] != "fitted" or abs(row["drift_ppm"]) <= RIG_CLOCK_DRIFT_LIMIT_PPM:
+        return
+    text = (f"the fitted rate, {row['fitted_rate_hz']:.3f} a second, is {row['drift_ppm']:+.0f} ppm from "
+            f"live.json's rate_hz, {row['nominal_rate_hz']:g} a second: more than {RIG_CLOCK_DRIFT_LIMIT_PPM} ppm")
+    core.insert_eye_notes(row, [("rate_off", "", text)])
+
+
 def copy_identity(scan, session_dir: Path) -> tuple[str, int, int]:
     """The eye file a copy's placement belongs to, as `SystemTimebase.Copy`
     records it and `Segment.make` checks it (fix round 2): its path within the
@@ -937,6 +984,18 @@ def _carried_lag(rig: str, session_datetime) -> tuple | None:
         return None
     latest = max(good, key=lambda row: (row["session_datetime"], row["subject"]))
     return latest["lag_s"], latest["session_datetime"]
+
+
+def _openiris_session(session_key: dict) -> bool:
+    """True where the session's eye tracker is OpenIris (`eye.eye_system`).
+    False where it is not, or where the disk names both trackers, a fault
+    `eye_system` raises and nothing here chooses between."""
+    from wl_xpreproc.schema import eye
+
+    try:
+        return eye.eye_system(session_key) == OPENIRIS_SYSTEM
+    except ValueError:
+        return False
 
 
 @schema
@@ -1105,6 +1164,16 @@ class TimingProvenance(dj.Computed):
             and all(row["reason"] == segments.OUTSIDE_COVERED_SPAN
                     for row in rejected if row["system"] == fit["system"])
         } | ({fit["system"] for fit in fits if fit["fit_status"] == "unfittable"} if under_lab else set())
+        # A stray `xeyes/` folder beside OpenIris's data (the xeyes reader's
+        # final review, I1): landing gives it an `AcquisitionSystem` row, and
+        # it recorded nothing, but the session's tracker is OpenIris
+        # (`eye.eye_system`, by landing's own `has_eye_data`), so it is left
+        # out, never failed, and the tier comes from the other systems. A
+        # declared wl-xeyes that recorded nothing, with no other eye tracker,
+        # stays a failure, as any declared device that recorded nothing is.
+        if any(fit["system"] == XEYES_SYSTEM and fit["fit_status"] == "no_recording" for fit in fits) \
+                and _openiris_session(session_key):
+            left_out.add(XEYES_SYSTEM)
 
         # A timing check failed if any present system could not be fitted, or
         # if any file was rejected. Both are failures of THIS phase's own
@@ -1653,6 +1722,47 @@ def backfill_session_clocks() -> int:
     SessionClock.insert([{**key, "source": "syncbox", "reason": BACKFILL_REASON} for key in sessions],
                         allow_direct_insert=True, skip_duplicates=True)
     return len(sessions)
+
+
+@schema
+class XeyesCrossCheck(dj.Computed):
+    definition = """
+    # Each placed wl-xeyes piece's own promised times against where the barcode put its rows (design spec
+    # `2026-12-19-xeyes-reader-design.md` section 7.4). A row outside the bound is a warning, never a refusal and
+    # never a tier input. Key: (subject, session_datetime, system, segment_id).
+    -> core.Segment
+    ---
+    n_rows               : int unsigned
+    max_residual_us=null : double
+    bound_us             : double     # one image period
+    within=null          : bool
+    """
+
+    @property
+    def key_source(self):
+        return core.Segment & {"system": XEYES_SYSTEM}
+
+    def make(self, key: dict) -> None:
+        """Fit the piece's promised `mid_ns` to its placed times (`timebase/cross_check.py`). A piece's rows
+        are read in arrays: it can be 43 million of them."""
+        from wl_xpreproc.eye.xeyes import open_recording
+        from wl_xpreproc.schema import eye as eye_schema
+        from wl_xpreproc.schema import ingest
+        from wl_xpreproc.timebase.cross_check import cross_check
+
+        session_dir = Path((ingest.Ingestion & {k: key[k] for k in pipeline.Session.primary_key}).fetch1("session_dir"))
+        segment = (core.Segment & key).fetch1()
+        recording_number = segment["segment_id"].partition("/")[0]
+        (piece,) = [p for p in open_recording(session_dir / XEYES_SYSTEM / recording_number).pieces()
+                    if p.segment_id == segment["segment_id"]]
+        period_s = 1.0 / piece.fs_hz
+        result = cross_check(eye_schema.row_session_times(segment, piece.offsets()), piece.mid_ns(),
+                             piece.mid_error_ns(), piece.promised(), period_s)
+        self.insert1({
+            **key, "n_rows": result.n_rows,
+            "max_residual_us": None if result.max_residual_s is None else result.max_residual_s * 1e6,
+            "bound_us": period_s * 1e6, "within": result.within,
+        })
 
 
 def activate(prefix: str = DEFAULT_PREFIX) -> None:

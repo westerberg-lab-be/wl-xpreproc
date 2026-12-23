@@ -781,8 +781,9 @@ def test_a_saccade_across_a_dropped_frame_is_one_saccade_flagged_with_its_lost_s
 
     key = dropped_frame_session
     gap = _DROPPED_FRAME_ROW - 1
+    # OpenIris's own: the daemon registers wl-xeyes' defaults, in ms, beside them.
     ek = [row["paramset_idx"] for row in (paramset.ParamSet & {"paramset_type": "eye_detection"}).to_dicts()
-          if row["params"]["detector"] == "engbert_kliegl"]
+          if row["params"]["detector"] == "engbert_kliegl" and "eye_system" not in row["params"]]
     for trace in ("left", "right", "conjunction"):
         runs = (detect.EyeDetection.Run & key & {"paramset_idx": ek[0], "trace": trace}
                 & f"run_start <= {gap + 2} AND run_stop > {gap - 1}").to_dicts()
@@ -1523,6 +1524,7 @@ def _stored_inputs(session_key, eye_value):
     from wl_xpreproc.eye.detect.velocity import local_velocity
     from wl_xpreproc.eye.gaze import gaze_trace
     from wl_xpreproc.eye.ohdpi import read_ohdpi
+    from wl_xpreproc.eye.piece import OhdpiPiece
     from wl_xpreproc.schema import core, detect, ingest
     from wl_xpreproc.schema import eye as eye_schema
 
@@ -1533,7 +1535,7 @@ def _stored_inputs(session_key, eye_value):
     map_ = eye_schema._map_from_row(
         (eye_schema.EyeCalibration & {**session_key, "eye": eye_value}).fetch1()
     )
-    gaze = gaze_trace(path, {"left": "Left", "right": "Right"}[eye_value], map_)
+    gaze = gaze_trace(OhdpiPiece(path), eye_value, map_)
     available = labels_from_runs(
         [Run(r["run_start"], r["run_stop"], Label(r["label"]))
          for r in (detect.EyeValidity.Run & {**session_key, "eye": eye_value}).to_dicts(
@@ -5367,8 +5369,9 @@ def test_a_two_eye_saccade_across_a_dropped_frame_is_measured_on_its_eyes_measur
 
     key = dropped_frame_session
     gap = _DROPPED_FRAME_ROW - 1
+    # OpenIris's own: the daemon registers wl-xeyes' defaults, in ms, beside them.
     (ek,) = [row["paramset_idx"] for row in (paramset.ParamSet & {"paramset_type": "eye_detection"}).to_dicts()
-             if row["params"]["detector"] == "engbert_kliegl"]
+             if row["params"]["detector"] == "engbert_kliegl" and "eye_system" not in row["params"]]
 
     def run(trace):
         (row,) = (detect.EyeDetection.Run & key & {"paramset_idx": ek, "trace": trace}
@@ -5401,8 +5404,9 @@ def test_a_flagged_saccade_is_left_out_of_each_fit_and_the_report_says_so(droppe
     from wl_xpreproc.schema import detect, main_sequence, paramset
 
     key = dropped_frame_session
+    # OpenIris's own: the daemon registers wl-xeyes' defaults, in ms, beside them.
     (ek,) = [row["paramset_idx"] for row in (paramset.ParamSet & {"paramset_type": "eye_detection"}).to_dicts()
-             if row["params"]["detector"] == "engbert_kliegl"]
+             if row["params"]["detector"] == "engbert_kliegl" and "eye_system" not in row["params"]]
     runs = (detect.EyeDetection.Run & key & {"paramset_idx": ek, "trace": "left"}
             & 'label in ("saccade", "microsaccade")').to_dicts(order_by="run_index")
 

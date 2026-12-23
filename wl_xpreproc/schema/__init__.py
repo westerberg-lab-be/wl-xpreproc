@@ -19,4 +19,16 @@ names against the spec so this is enforced by something executable.
 
 DEFAULT_PREFIX = "wlxpp_"
 
-__all__: list[str] = ["DEFAULT_PREFIX"]
+
+def with_comment(definition: str, old: str, new: str) -> str:
+    """A table `definition` with its comment line `old` replaced by `new`, for
+    a table declared by another's text: its first comment line is its MySQL
+    table comment, fixed when the table is first declared. Raised where `old`
+    is not there exactly once, so a reworded comment cannot silently leave
+    both tables saying the same."""
+    if definition.count(old) != 1:
+        raise ValueError(f"the definition's comment {old!r} is not there exactly once")
+    return definition.replace(old, new)
+
+
+__all__: list[str] = ["DEFAULT_PREFIX", "with_comment"]

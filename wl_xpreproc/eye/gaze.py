@@ -1,7 +1,11 @@
 """Canonical gaze, exposed as a computation and never as a stored array.
 
-Gaze is a pure function of two durable things: the raw ohDPI `.txt` and a
-calibration map (design spec section 5). Caching ~38 MB per session of
+Gaze is a pure function of two durable things: the tracker's raw recording
+(OpenIris's `.txt`, or a wl-xeyes piece) and a calibration map (design spec
+section 5). `gaze_trace`, `tracking_loss_fraction` and `hold_inputs` read an
+`eye.piece.EyePiece`, whichever tracker it is, and nothing else: an OpenIris
+file is read as `eye.piece.OhdpiPiece(path)`. Only `purkinje_vector` is
+OpenIris's own. Caching ~38 MB per session of
 derived arrays would bloat the nightly MySQL dump that the parent spec makes
 a first-class component, add a second storage path beside the archival one,
 and -- worst -- create the possibility of a stored trace disagreeing with the
@@ -14,11 +18,15 @@ points is milliseconds.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 
 from wl_xpreproc.eye.calibration import CalibrationMap, apply_map
-from wl_xpreproc.eye.ohdpi import TrackerLoss, read_columns, read_tracker_loss
+from wl_xpreproc.eye.ohdpi import TrackerLoss, read_columns
+
+if TYPE_CHECKING:
+    from wl_xpreproc.eye.piece import EyePiece
 
 # Where the tracker lost the eye is `ohdpi.TrackerLoss`'s rule (design spec
 # `2026-10-11-eye-loss-design.md`): a pupil not found, `DataQuality` below
@@ -62,15 +70,45 @@ def purkinje_vector(path: Path, eye: str) -> np.ndarray:
     ])
 
 
-def gaze_trace(path: Path, eye: str, map_: CalibrationMap) -> np.ndarray:
-    """Degrees of visual angle for one eye: `map_` applied to its Purkinje vector."""
-    return apply_map(map_, purkinje_vector(path, eye))
+# The two signals a wl-xeyes piece calibrates (design spec
+# `2026-12-19-xeyes-reader-design.md` section 8): `fine`, P1 - P4, the one
+# every tracker has and the one detection reads; and `coarse`, pupil - P1,
+# wl-xeyes' alone, with its own map and mask.
+Signal = Literal["fine", "coarse"]
+SIGNALS: tuple[Signal, ...] = ("fine", "coarse")
 
 
-def tracking_loss_fraction(path: Path, eye: str) -> float:
-    """Fraction of frames the tracker lost or that cannot be read, by
-    `ohdpi.TrackerLoss`'s rule."""
-    loss = read_tracker_loss(path, eye)
+def signal_of(piece: EyePiece, eye: str, signal: Signal = "fine") -> np.ndarray:
+    """One eye's `signal` from `piece`, in its pixels, shape (n_rows, 2).
+    `coarse` is a wl-xeyes piece's alone."""
+    if signal == "fine":
+        return piece.fine(eye)
+    if signal == "coarse":
+        return piece.coarse(eye)
+    raise ValueError(f"no signal {signal!r}: one of {SIGNALS}")
+
+
+def loss_of(piece: EyePiece, eye: str, signal: Signal = "fine") -> TrackerLoss:
+    """Where `signal` is unusable, by the piece's own table: `loss` for
+    `fine`, `coarse_loss` for `coarse` (wl-xeyes' judged coarse mark)."""
+    if signal == "fine":
+        return piece.loss(eye)
+    if signal == "coarse":
+        return piece.coarse_loss(eye)
+    raise ValueError(f"no signal {signal!r}: one of {SIGNALS}")
+
+
+def gaze_trace(piece: EyePiece, eye: str, map_: CalibrationMap, signal: Signal = "fine") -> np.ndarray:
+    """Degrees of visual angle for one eye: `map_` applied to the piece's
+    `signal`, `fine` (P1 - P4) unless named."""
+    return apply_map(map_, signal_of(piece, eye, signal))
+
+
+def tracking_loss_fraction(piece: EyePiece, eye: str) -> float:
+    """Fraction of samples the tracker lost or that cannot be read, by the
+    piece's `loss`: `ohdpi.TrackerLoss`'s rule for OpenIris, wl-xeyes' judged
+    marks for wl-xeyes."""
+    loss = piece.loss(eye)
     return float(np.mean(loss.lost | loss.unreadable))
 
 
@@ -93,13 +131,24 @@ def measured_rows(loss: TrackerLoss, pad_before: int, pad_after: int) -> np.ndar
     return ~unmeasured
 
 
-def hold_inputs(path: Path, eye: str, pad_before: int, pad_after: int) -> tuple[np.ndarray, np.ndarray]:
-    """One eye's Purkinje vector and its measured rows (`measured_rows`),
-    from one parse of the file: the loss rule's columns are read first, and
-    hold the four the vector needs, which `ohdpi.read_columns` then serves
-    without parsing again."""
-    measured = measured_rows(read_tracker_loss(path, eye), pad_before, pad_after)
-    return purkinje_vector(path, eye), measured
+def hold_inputs(
+    piece: EyePiece, eye: str, pad_before: int, pad_after: int, signal: Signal = "fine"
+) -> tuple[np.ndarray, np.ndarray]:
+    """One eye's `signal` and its measured rows (`measured_rows`). For
+    OpenIris, from one parse of the file: the loss rule's columns are read
+    first, and hold the four the vector needs, which `ohdpi.read_columns`
+    then serves without parsing again.
+
+    **`coarse` is measured only where both of its marks, live and judged, are
+    0** (design spec `2026-12-19-xeyes-reader-design.md` section 8): its dots
+    take no late image, which its mask, by `fine`'s table, does use."""
+    measured = measured_rows(loss_of(piece, eye, signal), pad_before, pad_after)
+    if signal == "coarse":
+        from wl_xpreproc.eye.xeyes import Mark
+
+        marks = piece.marks(eye)  # live fine, judged fine, live coarse, judged coarse
+        measured &= (marks[:, 2] == Mark.GOOD) & (marks[:, 3] == Mark.GOOD)
+    return signal_of(piece, eye, signal), measured
 
 
 def hold_point(trace: np.ndarray, measured: np.ndarray, lo: int, hi: int) -> np.ndarray | None:

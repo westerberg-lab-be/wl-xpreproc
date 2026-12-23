@@ -17,7 +17,7 @@ import pathlib
 
 import datajoint as dj
 
-from wl_xpreproc.contracts.paths import SYSTEMS
+from wl_xpreproc.contracts.paths import SYSTEMS, XEYES_SYSTEM
 from wl_xpreproc.schema import DEFAULT_PREFIX, pipeline
 
 schema = dj.Schema()
@@ -685,6 +685,11 @@ class Segment(dj.Computed):
         a file the clock cannot place has no extent in session time to record.
         An implementation that wants to invent a placeholder has found the rule,
         not a limitation.
+
+        A wl-xeyes piece the reader refused is neither (the plan's ruling
+        C18): it has no scan, and is written apart, under every clock, by
+        `_write_refused`. The notes of each recording whose pieces were
+        scanned are stored beside them (`_write_recording_notes`).
         """
         from wl_xpreproc.schema import ingest, timebase
         from wl_xpreproc.timebase import bridges, segments
@@ -699,7 +704,10 @@ class Segment(dj.Computed):
             (ingest.Ingestion & session_key).fetch1("session_dir")
         )
         system_dir = session_dir / key["system"]
-        scans = segments.scan_system(key["system"], system_dir)
+        scans, refused = segments.scan_system_and_refusals(key["system"], system_dir)
+        self._write_refused(key, system_dir, refused)
+        if key["system"] == XEYES_SYSTEM:
+            self._write_recording_notes(key, scans)
         if not scans:
             return
         # The key compares case-insensitively (MySQL's default collation), so
@@ -907,6 +915,34 @@ class Segment(dj.Computed):
         RejectedSegment.insert(rejected, skip_duplicates=True)
 
     @staticmethod
+    def _write_refused(key: dict, system_dir: pathlib.Path, refused: list) -> None:
+        """Each refused wl-xeyes piece (`segments.RefusedPiece`): a
+        `RejectedSegment` `xeyes_refused` at its `"n/r"`, its words logged,
+        and an `EyeRecordingNote` `piece_refused` where it is, in those words.
+        Idempotent: a piece refused again on a later pass adds nothing."""
+        from wl_xpreproc.timebase import segments
+
+        if not refused:
+            return
+        where = [piece.path.relative_to(system_dir).as_posix() for piece in refused]
+        for at, piece in zip(where, refused, strict=True):
+            logger.warning("%s: piece %s is refused: %s", system_dir, at, piece.words)
+        RejectedSegment.insert([{**key, "file_path": at, "reason": segments.XEYES_REFUSED} for at in where],
+                               skip_duplicates=True)
+        insert_eye_notes(key, [("piece_refused", at, piece.words) for at, piece in zip(where, refused, strict=True)])
+
+    @staticmethod
+    def _write_recording_notes(key: dict, scans: list) -> None:
+        """Every note of each recording whose pieces were scanned, as its
+        reader gives them (`eye/xeyes.py::Recording.notes`). A piece's path is
+        virtual, `<xeyes>/<n>/<r>`, so its recording is its parent folder."""
+        from wl_xpreproc.eye.xeyes import open_recording
+
+        folders = list(dict.fromkeys(scan.path.parent for scan in scans))
+        insert_eye_notes(key, [(note.code, note.where, note.text)
+                               for folder in folders for note in open_recording(folder).notes()])
+
+    @staticmethod
     def _place_by_copy(key: dict, file_path: str, scan, reference: dict, rate, copy: dict | None,
                        identity: tuple[str, int, int]) -> tuple[bool, dict]:
         """`(True, row)`, the eye file's `Segment` row, placed as
@@ -958,6 +994,24 @@ class Segment(dj.Computed):
         }
 
 
+def insert_eye_notes(key: dict, notes: list[tuple[str, str, str]]) -> None:
+    """`EyeRecordingNote` rows, each `(code, where, text)`, for the system of
+    `key`, skipping any already there. Several notes of one code in one place
+    are one row, their words joined (`eye/xeyes.py::joined_notes`), since the
+    table is keyed by code and place; words longer than the column are cut to
+    fit, as landing's are (`ingest/landing.py::record_eye_notes`): the code
+    and the place are what a query reads."""
+    from wl_xpreproc.eye.xeyes import joined_notes
+    from wl_xpreproc.ingest.landing import EYE_NOTE_TEXT_MAX_LEN
+
+    if not notes:
+        return
+    EyeRecordingNote.insert(
+        [{**{k: key[k] for k in AcquisitionSystem.primary_key}, "note_code": code, "note_where": where,
+          "note_text": text} for code, where, text in joined_notes(notes, EYE_NOTE_TEXT_MAX_LEN)],
+        skip_duplicates=True)
+
+
 @schema
 class RejectedSegment(dj.Manual):
     definition = """
@@ -968,6 +1022,23 @@ class RejectedSegment(dj.Manual):
     file_path : varchar(255)
     ---
     reason : varchar(255)
+    """
+
+
+@schema
+class EyeRecordingNote(dj.Manual):
+    definition = """
+    # What landing found in a session's wl-xeyes folder that is noted, never
+    # refused: a recording started by hand (a null session), a recording
+    # `recordings.json` calls missing or empty (design spec
+    # 2026-12-19-xeyes-reader-design.md section 6). Written once, when the
+    # session lands. Key: (subject, session_datetime, system, note_code,
+    # note_where).
+    -> AcquisitionSystem
+    note_code  : varchar(32)    # eye.xeyes.NOTE_CODES
+    note_where : varchar(64)    # "recording 2", or a piece "1/0"
+    ---
+    note_text  : varchar(1024)
     """
 
 

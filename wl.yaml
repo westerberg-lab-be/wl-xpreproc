@@ -400,7 +400,7 @@ status:
 
 learnings:
   - at: docs/learnings.md
-    topics: [ci, linux, testing, processes, nwb, fixtures, kiosk, timing, dependencies]
+    topics: [ci, linux, testing, processes, nwb, fixtures, kiosk, timing, datajoint, mysql, migrations, eye, dependencies]
     what: >-
       What this repository paid to learn: Linux ps cutting command lines to
       $COLUMNS (use ps -ww), and trigonometric floats differing on CI's Linux
@@ -421,7 +421,23 @@ learnings:
       join before its cut sees the decode error, so a test sends it
       malformed into both the card and the log; and the NWB file's notes
       living in its published description, not the .nwb, so a notes change
-      moves no frozen file; CI's unpinned torch reaching 2.16, which
+      moves no frozen file; DataJoint 2.3 giving a key-copied child an empty
+      column comment rather than its parent's :enum(...):, so an enum
+      migration rewrites the comment only where it has one; and system being
+      a reserved word in MySQL 8, so raw SQL backquotes it; U'n'Eye at 1000
+      a second halved to its network's 500 Hz, measured on the Andersson
+      recordings upsampled (recall 0.989 and 0.993 against 0.985 and 0.987
+      native, timing unchanged; told 1000 Hz it ends saccades 7 ms later),
+      ruled resample, to be re-measured on real 1000 a second recordings,
+      with scipy's decimate padding by zeros so its result moved with where
+      the eye points (pad by the line), and a 2 ms bound against the coders
+      that the network fails at its own rate (compare against the native
+      run); and dj.U refusing a list as its restriction; and two OpenIris
+      files of one session measuring their rates a last digit apart, so
+      pieces share a rate within the rig clock's 1000 ppm, not by equality;
+      and core.Segment.n_samples counting a dropped frame's hole, so an eye
+      piece's rows come from session_pieces, never from n_samples; and
+      CI's unpinned torch reaching 2.16, which
       refuses U'n'Eye's 2020 networks under weights_only=True while the
       local interpreters' older torch reads them; and a kiosk opening
       with an empty roster, which the synthetic kiosk hid by writing it
@@ -926,22 +942,29 @@ publishes:
 
   - name: nwb-session
     kind: nwb
-    at: docs/fixtures/nwb/layout-2.json
+    at: docs/fixtures/nwb/layout-3.json
     stability: provisional
     what: >-
       One file per activation: the session's record (runs, blocks, trials,
       task events, conditions, controls, parameter changes, stimuli), its eye
       (gaze, pupils, every detector's saccades and their agreement, validity)
       and its probes, on one clock, stamped with a layout number in
-      /processing/wl_xpreproc/file_identity. layout-2.json declares every
-      object layout 2 writes, with a meaning for each column; the parts it
+      /processing/wl_xpreproc/file_identity. layout-3.json declares every
+      object layout 3 writes, with a meaning for each column; the parts it
       marks covered are what wl-xeval's ask P1 reads. Layout 2 is layout 1
       with a group-cage kiosk animal's lab day: three columns of trials
       (trial_in_animal, identity_source, lab_day), rig_outcome's left and
       animal_changed (in no condition's count), and the identity's
-      kiosk_session and lab_day ('' for a rig's session). Files already
-      published stay layout 1. Units (Kilosort output) are still planned.
-      Read it through nwb-reader, not by path.
+      kiosk_session and lab_day ('' for a rig's session). Layout 3 is layout
+      2 with a wl-xeyes session's eye: the pupil in mm (pupil_mm, one
+      column), each eye's marks beside its validity table (eye_marks_{eye}),
+      coarse (pupil - P1) raw and calibrated (coarse_raw_{eye},
+      gaze_coarse_{eye}) with its own calibration_coarse and
+      validity_coarse_{eye}, and the pieces and gaps (eye_pieces); its notes
+      name each piece's barcode cross-check, the recording's notes and
+      session over. An OpenIris file is layout 2's in all but its number.
+      Files already published keep their layout. Units (Kilosort output) are
+      still planned. Read it through nwb-reader, not by path.
 
   - name: nwb-reader
     kind: python-model
@@ -964,7 +987,8 @@ publishes:
       Each layout's frozen files (v1/: nine cases, three fuzzed wl-xcon
       sessions and a reference session grafted onto synthetic sync-box
       sessions, a replacement, an eye session with every detector, a demo,
-      and one session's two montages; v2/: a kiosk animal's lab day), each
+      and one session's two montages; v2/: a kiosk animal's lab day; v3/: a
+      wl-xeyes session, fine and coarse both calibrated), each
       with expected.json, what the
       reader returned when it was frozen, and inputs.json, how it was built.
       wl-xeval's ask P2. Versioned, and never edited once published.
@@ -1018,3 +1042,11 @@ consumes:
       PAYLOAD_WORD_COUNTS rather than importing it. New task events are
       requested there and never added here. When wl-xtasks ships a package this
       becomes a `requires` edge with a commit pin, the way wl-sync already is.
+  - name: xeyes-files
+    why: >-
+      The xeyes-files format wl-xeyes writes (live.json, live.bin,
+      events.jsonl, exchanges.bin, settings.jsonl, per recording) is what the
+      eye-tracker reader reads. tests/fixtures/xeyes/ holds wl-xeyes' own
+      goldens of version 1, the frozen one, copied unedited at
+      7660a049f72deb92f1192e6775c30e1d0941f5c9 (see its PROVENANCE.md). The
+      reader accepts version 1 and no other.

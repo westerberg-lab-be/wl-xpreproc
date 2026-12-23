@@ -1,0 +1,18 @@
+{
+ "about": "a synthetic wl-xeyes session at 500 images a second (wl_xpreproc/synth/xeyes.py; synth/recipe.py's XEYES_RECIPE under the sync box alone, its trials in one run), its gaze held on four dots its record names (tests/schema/test_xeyes_calibration.py's), so fine and coarse are both calibrated; landed and built canonical over montage 0",
+ "activation_id": 0,
+ "case": "xeyes",
+ "frozen_on": "2026-12-20",
+ "layout": 3,
+ "montage_id": "0",
+ "session_datetime": "2024-02-04T09:00:00+00:00",
+ "spec": {
+  "kind": "xeyes",
+  "layout": 3,
+  "session_id": "2024-02-04_01",
+  "subject": "frzxey01"
+ },
+ "subject": "frzxey01",
+ "supersedes_activation_id": null,
+ "wl_xpreproc_commit": "409ac29dd738b7f1cb4c7d322648cd18a062ffe8"
+}

@@ -92,6 +92,23 @@ def tcp_port(value: str) -> int:
     return port
 
 
+def _behind(prefix: str) -> str | None:
+    """`refusing to run: ...` when the database under `prefix` lacks an enum
+    member this code writes, naming the statements and the command that
+    widen it (`schema/systems_enum.py`); None when it is not behind. Every
+    command that writes to the pipeline's databases asks before its first
+    read or write of them (design spec 2026-12-19-xeyes-reader-design.md
+    section 6). Imported here: `schemas export` pays for no DataJoint
+    import."""
+    from wl_xpreproc.schema import systems_enum
+
+    try:
+        systems_enum.require_widened(prefix)
+    except systems_enum.SchemaBehind as behind:
+        return f"refusing to run: {behind}"
+    return None
+
+
 def _session_key_from_dir(session_dir: Path) -> dict:
     """`(subject, session_datetime)` for the session at `session_dir`, read
     from its own manifest.
@@ -233,6 +250,11 @@ def main(argv: list[str] | None = None) -> int:
     schemas_sub = schemas.add_subparsers(dest="action", required=True)
     export = schemas_sub.add_parser("export", help="write JSON Schema for every contract")
     export.add_argument("--out", default="docs/schemas", type=Path)
+    widen_p = schemas_sub.add_parser(
+        "widen-systems", help="name, or with --apply run, the statements that give the database's enums xeyes"
+    )
+    widen_p.add_argument("--prefix", default=DEFAULT_PREFIX)
+    widen_p.add_argument("--apply", action="store_true")
 
     synth = subparsers.add_parser("synth", help="synthetic session tools")
     synth_sub = synth.add_subparsers(dest="action", required=True)
@@ -503,6 +525,23 @@ def main(argv: list[str] | None = None) -> int:
             print(path)
         return 0
 
+    if args.group == "schemas" and args.action == "widen-systems":
+        # Imported here: `schemas export` pays for no DataJoint import.
+        from wl_xpreproc.schema import systems_enum
+
+        pending = systems_enum.statements(args.prefix)
+        if not pending:
+            print("nothing to widen")
+            return 0
+        if not args.apply:
+            for statement in pending:
+                print(f"{statement};")
+            return 0
+        widened = systems_enum.widen(args.prefix)
+        print(f"widened {widened} column{'' if widened == 1 else 's'}; restart every process that holds the "
+              "pipeline open: DataJoint reads a table's columns once per process")
+        return 0
+
     if args.group == "synth" and args.action == "generate":
         # Imported lazily: the generator pulls in NumPy, and `wlxpp schemas
         # export` has no reason to pay for it.
@@ -553,6 +592,9 @@ def main(argv: list[str] | None = None) -> int:
         if reason:
             print(f"refusing: {reason}.")
             return 2
+        if refusal := _behind(args.prefix):
+            print(refusal)
+            return 1
 
         session_dir = Path(args.session)
         # Key first, before `archive_session` runs: the NAS publish path
@@ -635,6 +677,9 @@ def main(argv: list[str] | None = None) -> int:
                 f"`wlxpp rehydrate --session {session_dir} --nas-root <mount>` brings "
                 "a reclaimed session back."
             )
+            return 1
+        if refusal := _behind(args.prefix):
+            print(refusal)
             return 1
         key = _session_key_from_dir(session_dir)
         # `_expected_digests` (package-internal, underscored) rather than a
@@ -730,6 +775,9 @@ def main(argv: list[str] | None = None) -> int:
         from wl_xpreproc.archive.scratch import Refused, scratch_state
 
         kiosk_dir = Path(args.kiosk)
+        if refusal := _behind(args.prefix):
+            print(refusal)
+            return 1
         blockers = kiosk_blockers(kiosk_dir, prefix=args.prefix)
         print(f"reclaim preview for kiosk folder {kiosk_dir}:")
         for blocker in blockers:
@@ -771,6 +819,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         from wl_xpreproc.archive.scratch import Refused, scratch_state
 
+        if refusal := _behind(args.prefix):
+            print(refusal)
+            return 1
         try:
             outcome = rehydrate_session(
                 Path(args.session),
@@ -820,6 +871,9 @@ def main(argv: list[str] | None = None) -> int:
         # section 5, decision 10: one command, recorded with who and why.
         from wl_xpreproc.ingest.without import Refused, land_without
 
+        if refusal := _behind(args.prefix):
+            print(refusal)
+            return 1
         try:
             outcome = land_without(Path(args.session), args.system, actor=args.actor, reason=args.reason,
                                    prefix=args.prefix)
@@ -833,6 +887,9 @@ def main(argv: list[str] | None = None) -> int:
         from wl_xpreproc.ingest import landing
         from wl_xpreproc.schema import archive as archive_schema
 
+        if refusal := _behind(args.prefix):
+            print(refusal)
+            return 1
         session_dir = Path(args.session)
         if session_dir.is_dir():
             key = _session_key_from_dir(session_dir)
@@ -876,6 +933,9 @@ def main(argv: list[str] | None = None) -> int:
         from wl_xpreproc.daemon import activate_all
         from wl_xpreproc.schema import timebase
 
+        if refusal := _behind(args.prefix):
+            print(refusal)
+            return 1
         activate_all(prefix=args.prefix)
         count = timebase.backfill_session_clocks()
         print(f"{count} session{'' if count == 1 else 's'} given the sync box's clock (amendment 48's back-fill)")
@@ -905,6 +965,9 @@ def main(argv: list[str] | None = None) -> int:
         from wl_xpreproc.nwb.lock import Busy, exclusive
         from wl_xpreproc.schema import request as request_schema
 
+        if refusal := _behind(args.prefix):
+            print(refusal)
+            return 1
         activate_all(prefix=args.prefix)
         # Under the daemon's NWB lock (`nwb/lock.py`): a build beside a pass
         # would record the same activation twice.
@@ -988,12 +1051,20 @@ def main(argv: list[str] | None = None) -> int:
 
             behaviour_config = BehaviourConfig(root=args.behaviour_root, timeout_s=args.behaviour_timeout,
                                                slow=shares.get("slow"), fast=shares.get("fast"))
-        report = run_once(
-            prefix=args.prefix, nas_root=args.nas_root, host=args.host, share=args.share,
-            nwb_root=args.nwb_root, nwb_slow=shares.get("slow"), nwb_fast=shares.get("fast"),
-            auto_reclaim=args.auto_reclaim,
-            behaviour=behaviour_config, auto_analyse=args.auto_analyse,
-        )
+        from wl_xpreproc.schema.systems_enum import SchemaBehind
+
+        # `run_once` asks first itself (`schema/systems_enum.py`); its refusal
+        # is printed as this command's, not as a traceback.
+        try:
+            report = run_once(
+                prefix=args.prefix, nas_root=args.nas_root, host=args.host, share=args.share,
+                nwb_root=args.nwb_root, nwb_slow=shares.get("slow"), nwb_fast=shares.get("fast"),
+                auto_reclaim=args.auto_reclaim,
+                behaviour=behaviour_config, auto_analyse=args.auto_analyse,
+            )
+        except SchemaBehind as behind:
+            print(f"refusing to run: {behind}")
+            return 1
         print(f"populated: {report['populated']}")
         print(f"stale jobs reaped: {report['stale_jobs_reaped']}")
         print(f"freed sessions skipped: {report['freed_skipped']}")
@@ -1053,6 +1124,9 @@ def main(argv: list[str] | None = None) -> int:
         activation = {"subject": args.subject,
                       "session_datetime": when,
                       "montage_id": args.montage_id, "activation_id": args.activation_id}
+        if refusal := _behind(args.prefix):
+            print(refusal)
+            return 1
         try:
             job_id = rerun(activation, prefix=args.prefix)
         except ValueError as exc:
@@ -1075,8 +1149,16 @@ def main(argv: list[str] | None = None) -> int:
         # Found by running the full suite after adding this branch: every CLI
         # guardrail test failed with exactly that traceback.
         from wl_xpreproc.ingest.watcher import Outcome, scan_once
+        from wl_xpreproc.schema.systems_enum import SchemaBehind
 
-        result = scan_once(Path(args.root), prefix=args.prefix, verify=not args.no_verify)
+        # `scan_once` asks itself, before its first read or write of the
+        # database (`schema/systems_enum.py`); its refusal is printed as this
+        # command's, not as a traceback.
+        try:
+            result = scan_once(Path(args.root), prefix=args.prefix, verify=not args.no_verify)
+        except SchemaBehind as behind:
+            print(f"refusing to run: {behind}")
+            return 1
         # Outcomes are printed FIRST, unconditionally, before root_error is
         # even inspected: a mid-walk fault (root.iterdir()'s own next() call
         # raising after already yielding some children -- see

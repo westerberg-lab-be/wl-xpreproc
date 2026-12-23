@@ -6,7 +6,7 @@ from wl_sync.barcode import BIT_SLOT_US, decode_edges
 
 from wl_xpreproc.synth.recipe import RECIPES
 from wl_xpreproc.synth.session import generate_session
-from wl_xpreproc.contracts.paths import SYSTEMS
+from wl_xpreproc.contracts.paths import SYSTEMS, XEYES_SYSTEM
 from wl_xpreproc.timebase.extract import (
     EXTRACTORS,
     BitStream,
@@ -383,6 +383,8 @@ def test_decode_reliability_is_measured_on_every_system(tmp_path: Path, capsys):
         ("ci", (("syncbox", "syncbox/seg-000.log"), ("bcam", "bcam/frames.yaml"))),
         ("stim", (("rhs", "rhs"),)),
         ("eye", (("ohdpi", f"ohdpi/{FILENAME}"), ("spikeglx", None))),
+        # One piece of the one recording: `<xeyes>/<number>/<restarts>` (`find_recordings`).
+        ("xeyes", ((XEYES_SYSTEM, f"{XEYES_SYSTEM}/1/0"),)),
     ):
         root = tmp_path / profile
         root.mkdir()
@@ -418,11 +420,17 @@ def test_every_system_can_find_its_own_recordings(tmp_path: Path):
     """Discovery is per-system knowledge, and a system that finds nothing looks
     exactly like a system that was not recording. So this asserts each one
     finds precisely the recording the generator wrote — on the profile that
-    carries all five at once."""
-    generate_session(tmp_path, RECIPES["drift"])
-    session_dir = next(p for p in tmp_path.iterdir() if p.is_dir())
+    carries all five at once. xeyes is a second eye tracker, which no session
+    holds beside OpenIris, so it has its own session from its own profile."""
+    sessions = {}
+    for profile in ("drift", "xeyes"):
+        root = tmp_path / profile
+        generate_session(root, RECIPES[profile])
+        sessions[profile] = next(p for p in root.iterdir() if p.is_dir())
+    assert XEYES_SYSTEM not in RECIPES["drift"].systems
 
     for system in SYSTEMS:
+        session_dir = sessions["xeyes" if system == XEYES_SYSTEM else "drift"]
         found = find_recordings(system, session_dir / system)
         assert len(found) == 1, f"{system}: found {[p.name for p in found]}"
         # And what was found is what the extractor can actually open.

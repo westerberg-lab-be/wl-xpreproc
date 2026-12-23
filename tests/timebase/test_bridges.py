@@ -308,8 +308,11 @@ def test_the_report_and_the_nwb_notes_word_each_bridge_from_one_constant():
 
     assert bridges.BRIDGE_SOURCES == {
         bridges.THROUGH_NIDQ: "the NI's barcodes", bridges.THROUGH_INTAN: "Intan's barcodes",
-        bridges.THROUGH_OHDPI: "the eye tracker's barcodes", bridges.THROUGH_BCAM: "the behaviour camera's barcodes",
-        bridges.THROUGH_TASK_PC: "the task PC's coded moments"}
+        bridges.THROUGH_OHDPI: "the eye tracker's barcodes", bridges.THROUGH_XEYES: "the eye tracker's barcodes",
+        bridges.THROUGH_BCAM: "the behaviour camera's barcodes", bridges.THROUGH_TASK_PC: "the task PC's coded moments"}
+    # R2's order, wl-xeyes after OpenIris: a session holds one eye tracker or the other (spec section 6).
+    assert [through for _system, through in bridges._DEVICE_SYSTEMS] == [
+        bridges.THROUGH_INTAN, bridges.THROUGH_OHDPI, bridges.THROUGH_XEYES, bridges.THROUGH_BCAM]
     assert report.BRIDGE_SOURCES is bridges.BRIDGE_SOURCES
     assert nwb_timebase.BRIDGE_SOURCES is bridges.BRIDGE_SOURCES
     assert not hasattr(report, "_BRIDGE_SOURCES") and not hasattr(nwb_timebase, "_BRIDGE_SOURCES")
