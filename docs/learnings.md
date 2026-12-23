@@ -21,6 +21,11 @@ Numbers computed through `sin`, `cos`, `atan2` or `hypot` on macOS can differ in
 runners; this failed `main` three times (2026-10-20, 2026-11-06, 2026-11-07). Compare such numbers to a tolerance,
 never exactly or as text, and rebuild fixtures field by field.
 
+A neural network's output needs a wider limit than a time does: U'n'Eye computes in float32, and one score in a frozen
+file moved by 1.2e-6 on Linux, past a limit of 1e-6 (2026-12-23). The full suite had passed on macOS, and the fourth
+red `main` of this kind followed.
+- **Rule:** before merging a new frozen file or fixture with computed floats, run its test on Linux: a pull request does.
+
 ## A wl-xcon subject name may not fit the subject table
 
 element-animal's `subject` is `varchar(8)`. wl-xcon names a session's animal by its folder (`config.json` `subject`),

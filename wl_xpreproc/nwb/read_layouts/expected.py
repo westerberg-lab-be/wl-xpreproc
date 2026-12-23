@@ -108,6 +108,15 @@ def compare(a: dict, b: dict, tables: set[str]) -> list[str]:
 #: by a fraction of a microsecond (the 3.13 suite, 2026-12-08). A change of
 #: meaning (a unit, a clock, a frame) moves it by far more.
 FLOAT_TOLERANCE = 1e-6
+#: The same for U'n'Eye's `reliability`, its network's own score between 0
+#: and 1: the network computes in float32, and CI's Linux moved one by 1.2e-6
+#: from the macOS value (2026-12-23). An engineering default, not a measured
+#: bound.
+SCORE_TOLERANCE = 1e-5
+
+
+def _tolerance(name: str, column: str) -> float:
+    return SCORE_TOLERANCE if column == "reliability" and name.startswith("detections/uneye/") else FLOAT_TOLERANCE
 
 
 def _row_count(table: dict | None) -> int | None:
@@ -119,8 +128,8 @@ def _row_count(table: dict | None) -> int | None:
 def differences(frozen, rebuilt, names: set[str]) -> list[str]:
     """One line per table in `names` (or a family: `detections`) whose
     rebuild differs from its frozen file: its row count, its columns and
-    their order, or a value; floats to `FLOAT_TOLERANCE` (NaN equal to NaN),
-    everything else exactly. Spec section 6: floats to a tolerance."""
+    their order, or a value; floats to `_tolerance` (NaN equal to NaN), naming
+    the row furthest off, and everything else exactly. Spec section 6: floats to a tolerance."""
     a, b = tables(frozen), tables(rebuilt)
     out = []
     for name in sorted(set(a) | set(b)):
@@ -140,10 +149,13 @@ def differences(frozen, rebuilt, names: set[str]) -> list[str]:
         for column, old in was.items():
             new = now[column]
             if old.dtype.kind == "f" and new.dtype.kind == "f":
-                close = np.isclose(old, new, rtol=0, atol=FLOAT_TOLERANCE, equal_nan=True)
+                limit = _tolerance(name, column)
+                close = np.isclose(old, new, rtol=0, atol=limit, equal_nan=True)
                 if not close.all():
-                    row = int(np.flatnonzero(~close)[0])
-                    out.append(f"{name}: {column} differs beyond {FLOAT_TOLERANCE:g} at row {row} "
+                    # A NaN on one side only is as far off as a value can be.
+                    off = np.where(close, 0.0, np.nan_to_num(np.abs(new - old), nan=np.inf))
+                    row = int(np.argmax(off))
+                    out.append(f"{name}: {column} differs beyond {limit:g} at row {row} "
                                f"({_value_repr(old[row])}, now {_value_repr(new[row])})")
                     break
             else:
