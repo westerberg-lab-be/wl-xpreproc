@@ -2,7 +2,7 @@
 name = "wl-xpreproc"
 version = "0.1.0"
 description = "Automated post-session preprocessing pipeline for NHP systems neuroscience"
-requires-python = ">=3.11"
+requires-python = ">=3.13"
 dependencies = [
     "numpy>=1.26",
     "scipy>=1.17",
