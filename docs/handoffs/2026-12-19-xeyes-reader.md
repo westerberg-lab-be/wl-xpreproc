@@ -10,15 +10,15 @@ file and the listing. A session holds one tracker's data or the other's, never b
 - **Plan:** `docs/superpowers/plans/2026-12-19-xeyes-reader.md`, 17 tasks, subagent-driven, with a pre-flight of 21
   rulings (C1 to C21 below) carried into the tasks they bind.
 - **Branch:** `feat/xeyes-reader`, from main at `6962b033`.
-- **The merge waits on Task 17.** wl-xeyes has published version-0 goldens only. Task 17 copies its version-1
-  goldens, accepts version 1 only and runs the whole suite again. That run, not this one, gates the merge.
+- **The merge waits on the whole suite after Task 17.** Task 17 reads wl-xeyes' files at their frozen version 1
+  (`7660a04`) and no other version. It ran the tests it covers, not the whole suite: that run gates the merge.
 
 ## What was built
 
 | Task | What | Commits |
 |---|---|---|
 | 1 | The system enums take `xeyes`, by a migration (`wlxpp schemas widen-systems`) proven on a copy of main's schema. Every writing command, the daemon and the watcher refuse a database that is behind. | `5e066a1d`, `8b8fe2f5` |
-| 2 | wl-xeyes' version-0 goldens, copied byte for byte at its `176af7c`; `tests/xeyes_goldens.py` with `waits_on_v1`. | `fc914edd` |
+| 2 | wl-xeyes' version-0 goldens, copied byte for byte at its `176af7c` (replaced by Task 17's). | `fc914edd` |
 | 3 | The reader, `eye/xeyes.py`: columns by name from `live.json`, `live.bin` through `np.memmap`, the recording split into pieces, the camera clock re-anchored at explained jumps (spec 15.10). | `8132192c`, `ccd924d4`, `46bb441f` |
 | 4 | `xeyes` is a known system: its barcode stream, its pieces as recordings; `find_recordings` never raises. | `41e6504a`, `70a4ed41` |
 | 5 | Landing: `DONE`, the four checks (`two_eye_trackers`, `xeyes_unreadable`, `xeyes_session_mismatch`, notes); the archive stores `live.bin` verbatim. | `f779d2d7`, `1286ff9c` |
@@ -33,6 +33,7 @@ file and the listing. A session holds one tracker's data or the other's, never b
 | 14 | The published file at layout 3: each eye's marks, `coarse` raw and calibrated, the pupil in mm, the pieces and gaps, the cross-check and notes; frozen as `docs/fixtures/nwb/v3/`'s `xeyes` case. | `032a4ccb`, `f1a53ae2`, `70eebf63`, `c7963b44`, `ef45ca73`, `409ac29d`, `fec7b2b3`, `7c21f3a8` |
 | 15 | The listing names the session's eye tracker, from stored rows only. | `a95f7db5`, `0141169f` |
 | 16 | A wl-xeyes session end to end, at 500 and 1000 a second (`tests/schema/test_nwb_xeyes_demo.py`); this handoff. | `bbc98f97`, `23666bee` |
+| 17 | wl-xeyes' files at version 1, and only those: its goldens at `7660a04`, every waiting test run, and the reader taught what version 1 says of a camera's clock (spec 15.14 to 15.20). | `9cff9463` and the commits after it |
 | final | main merged in; the final review's fixes (below). | see "The final fix pass" |
 
 ## The final fix pass
@@ -155,21 +156,26 @@ the file `invalid`. That is the file's only blocking finding at both rates, and 
 Every hand-landed test avoids it by landing on a past day; a landing through the watcher cannot. The test passes the
 moment the date is past. No code was changed and the fixture was not touched.
 
-## The waiting tests
+## Version 1 (Task 17)
 
-`waits_on_v1(feature)` (`tests/xeyes_goldens.py`) skips each test that needs a shape only wl-xeyes' version-1 goldens
-will hold. Task 17 fills `V1_CASES` and every one of them runs.
+`tests/fixtures/xeyes/v1/` replaces `v0/`. `V1_CASES` (`tests/xeyes_goldens.py`) says which golden holds each case, and
+the 9 tests that waited on version 1 all run; the helper that skipped them is gone.
 
-| Feature | Tests |
-|---|---|
-| `absent` | `tests/test_xeyes_fixtures.py:57`, `tests/eye/test_xeyes_reader.py:1100`, `tests/timebase/test_xeyes_pieces_v1.py:108` |
-| `restarts` | `tests/eye/test_xeyes_reader.py:1118`, `tests/timebase/test_xeyes_pieces_v1.py:80` |
-| `barcode_unknown` (a header barcode of 2) | `tests/eye/test_xeyes_reader.py:434`, `tests/timebase/test_xeyes_extraction.py:153` |
-| `two_long_pieces` (two pieces of 2 s or more, each with a barcode) | `tests/schema/test_multi_piece.py:329`, `tests/timebase/test_xeyes_pieces_v1.py:55` |
-| `session_over` | no test uses it now (deeper has a `session_over` line, so its plain case runs ungated, spec 15.11); Task 17 gates a recorded-past-`session_over` case or drops the key |
+| Case | Golden | Tests |
+|---|---|---|
+| `absent` | `absent` (11 s with no rows) | `tests/test_xeyes_fixtures.py`, `tests/eye/test_xeyes_reader.py`, `tests/timebase/test_xeyes_pieces_v1.py` |
+| `restarts` | `pieces` (recording 1) | `tests/eye/test_xeyes_reader.py`, `tests/timebase/test_xeyes_pieces_v1.py` |
+| `barcode_unknown` | `pieces` | `tests/eye/test_xeyes_reader.py`, `tests/timebase/test_xeyes_extraction.py` |
+| `two_long_pieces` | `pieces` | `tests/schema/test_multi_piece.py`, `tests/timebase/test_xeyes_pieces_v1.py` |
+| `session_over` | `pieces` (recording 2) | `tests/eye/test_xeyes_reader.py` |
 
-In Task 16's whole-suite run these are **9 skips on each interpreter**, each with the reason `waits on wl-xeyes'
-version-1 goldens: <feature>`: 3 `absent`, 2 `restarts`, 2 `barcode_unknown`, 2 `two_long_pieces`.
+What the reader learned, each in the spec's section 15: `pulse` is the trigger as wl-xeyes placed it, and our own check of
+the cameras' clocks stays as a check on that (15.14); a clock that was set, or a silence, starts that eye's comparison
+again (15.15, 15.16); the eyes' arrivals are compared after a silence (15.17); both events are notes (15.18); a row with
+no image promises no time (15.19); the eyes are compared from footing to footing, with what that hides (15.20).
+
+On every golden the largest deviation of a camera's step from a whole number of periods is 0, so the tolerances of the
+check are untested by them. The synthetic tests hold them.
 
 ## The layout number, and who renumbers
 
@@ -254,8 +260,8 @@ From the tasks and their reviews:
 - T14: the frozen xeyes case was noise (median 0.54 deg a sample, half the gaze "lost"): a fixture defect, fixed in
   the fixture (`synth/xeyes.py` `PIXEL_SCALE` 0.02, a realistic dual-Purkinje level), never by tuning validity or
   detection.
-- T14: multi-piece publication end to end (marks and coarse across a real gap) is carried to Task 17, the first real
-  multi-piece session: assert `eye_marks` length equals gaze length.
+- T14: multi-piece publication end to end (marks and coarse across a real gap) is done in Task 17 on the `pieces` golden,
+  the first real multi-piece recording: `eye_marks` is as long as the gaze, row for row (`tests/schema/test_multi_piece.py`).
 - T14: the wl-xeyes notes are gated on the session's `core.Segment` rows. A refused piece is tier D, and `gather`
   refuses every tier D file, so no file exists to carry its notes; revisit if tier D ever publishes.
 - T15: the listing names the tracker from stored rows only, the union of `core.Segment`'s and
@@ -268,9 +274,9 @@ From the tasks and their reviews:
   `activate`; `test_core`'s message says `SYSTEMS` while printing `SCHEMA_SYSTEMS`; `behind` queried twice; the CLI
   prints a raw traceback on `SchemaBehind`/`ValueError`; the docstring overstates why foreign-key checks are off;
   `reclaim-kiosk` is guarded though its default is a dry run.
-- **T2:** the fixture privacy test checks only `/Users/` and `/home/` (add `C:\Users`, `/root/`); the placeholder
-  gate test is always one skip until Task 17.
-- **T3:** `V1_CASES["session_over"]` is used by no test; `camera_holes` makes an extra int64 temporary (~344 MB an
+- **T2:** the fixture privacy test checks only `/Users/` and `/home/` (add `C:\Users`, `/root/`); ~~the placeholder
+  gate test is always one skip until Task 17~~ (gone with it).
+- **T3:** ~~`V1_CASES["session_over"]` is used by no test~~ (Task 17 tests it); `camera_holes` makes an extra int64 temporary (~344 MB an
   eye at 43M rows); a missing `events.jsonl` gives no note; a parsed non-object line counts as damaged.
 - **T4:** a test name overstates (`inverted_inverts_and_two_stays_unknown`); a stale `BitStream.gaps` comment; a
   wrong line citation on `read_at_us`; the `read_at` shift test does not check gaps/unknown spans shift;
@@ -321,7 +327,7 @@ From the tasks and their reviews:
 
 ## Open, for the requester
 
-1. **Task 17 waits on wl-xeyes' version-1 goldens.** The merge waits on Task 17.
+1. **The whole suite after Task 17**, on 3.13, then the merge.
 2. **The layout number**: whichever of this branch and the eye-maps branch merges second renumbers to 4.
 3. **The waiver** of a refused or empty eye recording (the owner's 2026-12-20 ruling) is a follow-up branch; until
    it exists, a refused wl-xeyes piece, and a declared wl-xeyes that recorded nothing, hold the session at D.
