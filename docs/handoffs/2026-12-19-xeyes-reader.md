@@ -321,7 +321,8 @@ From the tasks and their reviews:
 
 - **Final review, deferred:** M5, each stage re-validates `live.bin` (`_holes`, the marks check) on its own pass:
   **measure one 43-million-row synthetic pass before the first real 12-hour session**, and cache `_holes` per file
-  if it dominates. M9, **a hole within the last 4 images of a stretch is unseen**: `SETTLE_IMAGES` (5) images must
+  if it dominates. (Task 17 timed the comparison of the cameras' clocks alone, on arrays in memory: 43 million rows,
+  13 s, once.) M9, **a hole within the last 4 images of a stretch is unseen**: `SETTLE_IMAGES` (5) images must
   hold the new level, so a pulse missed in a stretch's last 4 images, before a jump or the piece's end, is no hole.
   `extract_xeyes`' `ValueError` is not caught (unreachable today).
 
