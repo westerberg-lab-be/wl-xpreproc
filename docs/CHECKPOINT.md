@@ -1,6 +1,32 @@
 # Where this build actually is
 
-**Last updated 2026-12-20**, describing `main` at `7e0f6f7`: the merges of `fix/empty-rig-no-c`,
+**Last updated 2026-12-23**, describing `main` at `20561b0`: the merges of `fix/manifest-blake3` and
+`ci/python-313-only`.
+- **Python 3.13 only** (`20561b0`, the lab's rule of 2026-12-20): CI's matrix, `requires-python` and `wl.yaml`.
+  `manifest.yml` stays on 3.11, the rule's own exception.
+- **`blake3` is declared in `wl.yaml`'s `third_party`** (`42462ec`), as `pyproject.toml` installs it.
+- Full suite on the branch, on 3.13: 4473 passed. CI is green on `42462ec` (`gh run view 50671281484`) and `20561b0`
+  (`gh run view 51329717210`).
+- Next, in the owner's order of 2026-12-23. Neither the compute server nor the rig is here yet.
+  1. wl-xeyes' reader (`feat/xeyes-reader`): moved to wl-xeyes' version 1 (its `7660a04`), in review; the merge waits
+     on the full suite and the owner's OK.
+  2. A waiver for a refused eye recording (the owner's ruling of 2026-12-20).
+  3. **The half of Phase 2b that needs no GPU: recording readers, filtering, LFP and multiunit activity.** It moves
+     ahead of 2b-1; packaging the stages in containers waits for the server. A design comes first.
+  4. The kiosk end-to-end test, on wl-xcon's sample (unblocked by its `bcbb08b4`).
+  5. The recording NI's landing checks (the owner's ruling of 2026-12-20).
+  6. The raw-data storage design.
+- Not placed in that order yet:
+  - **Trim-and-export (24b, for DANDI):** Phase 3 of the 2026-08-12 design (its section 12.1), not built, and named
+    in no checkpoint until now.
+  - Lining up two eyes that wl-xeyes recorded some triggers apart, before the first real sessions. It waits on
+    wl-xeyes' proposal; until then such a recording is refused.
+  - Comparing each computer's lab time with the sync box, and each device's delay for tier L (wl-time's design,
+    sections 5.3 and 5.4). Accepted here; our own design comes first.
+- Waiting on others: the eye maps (layout 3) need code 101 on wl-xtasks' `main` and wl-xcon's calibration demo; the
+  behaviour job needs wl-xeval's build on its `main`. Sorting and everything after it need the server.
+
+**Before that, `7e0f6f7`**: the merges of `fix/empty-rig-no-c`,
 `fix/torch-legacy-weights` and `fix/kiosk-drinker-enrolled`.
 - **A rig session with no trial on either side earns no C** (`94265e6`, the owner's ruling of 2026-12-19): its task
   file and its codes both showing no trial is held at tier D, as a kiosk day with no trial is.
