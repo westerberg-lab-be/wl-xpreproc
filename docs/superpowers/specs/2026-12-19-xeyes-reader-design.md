@@ -448,7 +448,7 @@ contract's "Which pulse an image is", its events table, and "The rig's time, and
       takes them as they are. In each case the eyes then stand on different triggers, and their arrivals say so (15.17): the
       piece is refused. **What stays hidden:** a pulse both eyes missed exactly where both start again, since both then stand
       on the same wrong trigger. It is counted by nobody, and only the barcodes' residuals can show it.
-      So does a clock set forward by a whole number of periods that wl-xeyes took for missed triggers, or one that
+      Also hidden is a clock set forward by a whole number of periods that wl-xeyes took for missed triggers, or one that
       hid a real miss, where it wrote no event: no comparison begins there, so no arrivals are compared, though they
       would show the eyes apart from there on.
     - A clock set forward by a whole number of periods within a count's first 32 images, or that many after another set,
