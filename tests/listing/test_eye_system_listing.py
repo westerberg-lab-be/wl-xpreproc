@@ -155,3 +155,26 @@ def test_the_tracker_is_named_from_stored_rows_never_the_disk(dj_conn, prefix, t
     finally:
         for key in keys.values():
             (pipeline.Session & key).delete(prompt=False)
+
+
+def test_each_waiver_in_force_is_a_flag_with_no_name():
+    """Design spec `2026-12-23-eye-waiver-design.md` section 7: the piece, why it was refused and when it was waived;
+    never who waived it, nor their reason."""
+    import datetime
+
+    from wl_xpreproc.listing.entry import build_entry
+
+    given = {"recorded_at": datetime.datetime(2026, 12, 23, 10), "actor": "Waiving Person", "reason": "typed by hand"}
+    rejected = [{"system": XEYES_SYSTEM, "file_path": "1/1", "reason": "too_short"}]
+    entry = build_entry(_facts(eye_system=XEYES_SYSTEM, rejected=rejected, eye_waivers=[
+        {**given, "system": XEYES_SYSTEM, "piece": "1/1", "fault": "timing_rejected", "words": "too_short"},
+        {**given, "system": OPENIRIS_SYSTEM, "piece": "", "fault": "no_recording", "words": "no recording"}]))
+    first, second = _eye_flags(entry)
+    assert (first["code"], first["segment_id"]) == ("eye_recording_waived", "1/1")
+    assert first["message"] == ("wl-xeyes piece 1/1 is left out: rejected for its timing, too_short; a person waived "
+                                "it on 2026-12-23")
+    assert (second["code"], second["segment_id"]) == ("eye_recording_waived", None)
+    assert second["message"].startswith("OpenIris recording is left out: no recording; ")
+    assert "Waiving Person" not in str(entry) and "typed by hand" not in str(entry)
+    assert [row["file_path"] for row in entry["rejected_segments"]] == ["1/1"]
+    assert _dumped(entry) == entry

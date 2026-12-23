@@ -239,6 +239,45 @@ def test_lab_times_hold_is_no_eye_fault(landed):  # noqa: F811
     assert _faults(key) == [] and _provenance(key)["tier"] == "D"
 
 
+def test_the_listing_and_the_report_name_a_waiver(landed, refused, prefix, tmp_path):  # noqa: F811
+    """Section 7. Held: the report says why, and how a person lets it go. Waived: the report says who, when and why;
+    the listing says only that it was, and keeps the piece among the rejected."""
+    from wl_xpreproc.cli.report import build_report
+    from wl_xpreproc.listing.entry import session_entry
+
+    def section(title):
+        _head, _mark, rest = build_report(tmp_path, prefix=prefix, now=AT.replace(tzinfo=datetime.UTC)
+                                          + datetime.timedelta(hours=1)).partition(f"## {title}")
+        return rest.partition("\n## ")[0]
+
+    session_dir = landed.session_dir("refused")
+    held = section("Eye recordings holding a session")
+    assert f"xeyes piece 1/0: {REFUSED_WORDS}" in held and f"wlxpp waive-eye --session {session_dir}" in held
+    assert str(landed.session_dir("xeyes")) not in held
+    assert not [flag for flag in session_entry(refused)["flags"] if flag["code"] == "eye_recording_waived"]
+
+    _give(refused, *_faults(refused))
+    unfinished = section("Eye recordings holding a session")
+    assert f"wlxpp waive-eye --session {session_dir}" in unfinished and "already waived" in unfinished
+    _retime(refused)
+    assert str(session_dir) not in section("Eye recordings holding a session")
+    given = section("Eye recordings waived (24 h)")
+    assert "waived by J. W. at 2026-12-23 10:00 UTC: the tracker was restarted" in given
+    entry = session_entry(refused)
+    (flag,) = [flag for flag in entry["flags"] if flag["code"] == "eye_recording_waived"]
+    assert flag["segment_id"] == "1/0" and "J. W." not in str(entry) and "restarted" not in str(entry)
+    assert [row["reason"] for row in entry["rejected_segments"]] == ["xeyes_refused"] and entry["tier"] != "D"
+
+
+def test_an_unreadable_folders_quarantine_names_the_command():
+    from wl_xpreproc.cli.report import _quarantine_lines
+
+    row = {"session_dir": "/scratch/s", "reason": "xeyes_unreadable", "failed_at": AT, "detail": {"words": "w"},
+           "subject": None, "session_dt": None}
+    assert "wlxpp waive-eye --session /scratch/s" in "\n".join(_quarantine_lines(row, AT))
+    assert "waive-eye" not in "\n".join(_quarantine_lines({**row, "reason": "xeyes_session_mismatch"}, AT))
+
+
 def test_the_waivers_in_force_are_read_without_the_disk(landed, refused, monkeypatch):  # noqa: F811
     """What the listing and the NWB file name: a waiver that covers something stored now. One whose piece is refused
     in other words is history."""

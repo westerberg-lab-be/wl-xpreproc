@@ -1169,6 +1169,11 @@ Authorization: Bearer <token>
     rows, placed by the barcodes, lie farther from the piece's own promised times than the larger of one image
     period and the piece's own timestamp error, carrying that piece's `segment_id`; and `eye_system_unknown`, once,
     for a session whose stored rows name both trackers.
+    One more, **with the eye waiver (2026-12-23)**, and it blocks nothing: `eye_recording_waived`, one for each piece
+    of the eye recording, or whole eye recording, that was refused and that a person chose to publish the session
+    without. Its message gives the piece, why it was refused and the date, and never who waived it or their reason. It
+    carries `segment_id` (`"1/0"`) for a wl-xeyes piece, and null otherwise. The piece stays in `rejected_segments`.
+    Until it is waived the session is at tier D and has no NWB file.
     **The three new fields, by flag** (since 2026-11-28), so a person can be asked to say which gap of which edge
     without anyone reading the message: an edge flag (an edge that touches more than one gap, names a gap its time
     does not touch, names a run that is not measured, or falls inside a run) carries the position's `serial` and
