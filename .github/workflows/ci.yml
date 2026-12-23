@@ -11,14 +11,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 3.11 is the floor wl-sync also supports; 3.13 is what Fedora ships on
-        # the preprocessing server. Both ends get tested because a change that
-        # works on one and not the other is what this matrix exists to catch.
+        # 3.13 only: the lab tests the Python its machines run (the owner's rule
+        # of 2026-12-20, wl-orchestrator learnings/python-version.md). Fedora
+        # ships 3.13 on the preprocessing server, and every stage runs in a
+        # container. 3.11 was kept only because wl-sync supported it, and
+        # wl-sync kept it only for this package; no machine ran it. When a lab
+        # machine runs this package on a newer Python, add that version here.
         #
-        # Note this range is *not* constrained by PyTorch. The Pascal constraint
-        # is the cu126 wheel index, which ships cp39 through cp315 — see spec
-        # section 6.6, where an invented <3.12 cap is recorded and retired.
-        python-version: ["3.11", "3.13"]
+        # PyTorch does not constrain this. The Pascal constraint is the cu126
+        # wheel index, which ships cp39 through cp315 (spec section 6.6, where
+        # an invented <3.12 cap is recorded and retired).
+        python-version: ["3.13"]
 
     steps:
       - uses: actions/checkout@v4
