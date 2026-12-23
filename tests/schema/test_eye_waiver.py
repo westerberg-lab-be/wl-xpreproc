@@ -78,3 +78,173 @@ def test_a_waiver_covers_the_same_piece_in_the_same_words_alone(dj_conn, prefix)
         assert waiver.covered({**key, "subject": "nobody"}, [fault]) == []
     finally:
         (ingest.EyeWaiver & key).delete(prompt=False)
+
+
+# --- The tier -----------------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def refused(landed):  # noqa: F811
+    """The `refused` session's key: every eye piece refused, all else as `xeyes`'s. Its row is worked out again when
+    the test ends, without the test's waivers."""
+    from wl_xpreproc.schema import ingest, timebase
+
+    key = landed.key("refused")
+    yield key
+    (ingest.EyeWaiver & key).delete(prompt=False)
+    timebase.TimingProvenance().retime(key)
+
+
+def _provenance(key) -> dict:
+    from wl_xpreproc.schema import timebase
+
+    return (timebase.TimingProvenance & key).fetch1()
+
+
+def _retime(key):
+    from wl_xpreproc.schema import timebase
+
+    return timebase.TimingProvenance().retime(key)
+
+
+def _faults(key):
+    from wl_xpreproc.schema import timebase
+
+    return timebase.stored_eye_faults(key)
+
+
+def test_a_waived_refusal_leaves_the_tier_the_rest_earned(landed, refused):  # noqa: F811
+    """Spec section 5: the tier is that of the same session with a good eye piece, never one the waiver set, and the
+    refused piece is still counted."""
+    before = _provenance(refused)
+    fault = Fault(XEYES_SYSTEM, "1/0", "piece_refused", REFUSED_WORDS)
+    assert (before["tier"], _faults(refused)) == ("D", [fault])
+    tier, holds = _retime(refused)
+    assert (tier, holds) == ("D", ["xeyes file 1/0 is rejected: xeyes_refused"])
+    _give(refused, fault)
+    tier, holds = _retime(refused)
+    assert tier == _provenance(landed.key("xeyes"))["tier"] != "D" and holds == []
+    assert _provenance(refused) == {**before, "tier": tier}
+    assert before["n_rejected_segments"] == 1
+
+
+def test_a_piece_refused_in_other_words_holds_the_session_again(refused):
+    _give(refused, Fault(XEYES_SYSTEM, "1/0", "piece_refused", "other words"))
+    assert _retime(refused)[0] == "D"
+
+
+def test_another_systems_rejected_file_still_holds_it(refused):
+    """Ruling W1: a SpikeGLX or RHS file rejected for its timing is no eye fault. It is named, and a waiver naming it,
+    which no command writes, excuses nothing."""
+    from wl_xpreproc.schema import core
+
+    fault = Fault(XEYES_SYSTEM, "1/0", "piece_refused", REFUSED_WORDS)
+    row = {**refused, "system": "spikeglx", "file_path": "r_g1/r_g1_t0.nidq.bin", "reason": "too_short"}
+    core.RejectedSegment.insert1(row)
+    try:
+        assert _faults(refused) == [fault]
+        _give(refused, fault, Fault("spikeglx", row["file_path"], "timing_rejected", "too_short"))
+        assert _retime(refused) == ("D", ["spikeglx file r_g1/r_g1_t0.nidq.bin is rejected: too_short"])
+    finally:
+        (core.RejectedSegment & {name: row[name] for name in core.RejectedSegment.primary_key}).delete(prompt=False)
+
+
+def test_a_waiver_never_excuses_lost_sync_box_records(refused, monkeypatch):
+    from wl_xpreproc.timebase.segments import SyncBoxSession
+
+    _give(refused, *_faults(refused))
+    monkeypatch.setattr(SyncBoxSession, "fails_the_timing_check", lambda self, runs: True)
+    assert _retime(refused) == ("D", ["the sync box lost records in a run"])
+
+
+@pytest.mark.parametrize("system", [OPENIRIS_SYSTEM, XEYES_SYSTEM])
+def test_a_piece_rejected_for_its_timing_is_waived(landed, system):  # noqa: F811
+    """Ruling W1, for either tracker: beside an accepted piece, one too short to place holds the session until it is
+    waived."""
+    from wl_xpreproc.schema import core, ingest, timebase
+
+    key = landed.key("xeyes")
+    good = _provenance(key)
+    path = "9/0" if system == XEYES_SYSTEM else "late.txt"
+    core.AcquisitionSystem.insert1({**key, "system": system}, skip_duplicates=True)
+    if system == OPENIRIS_SYSTEM:
+        timebase.SystemTimebase.insert1({**key, "system": system, "time_source": "barcode", "n_barcodes_decoded": 0,
+                                         "n_barcodes_matched": 0, "fit_status": "unfittable"}, allow_direct_insert=True)
+    core.RejectedSegment.insert1({**key, "system": system, "file_path": path, "reason": "too_short"})
+    try:
+        assert _retime(key) == ("D", [f"{system} file {path} is rejected: too_short"])
+        assert _faults(key) == [Fault(system, path, "timing_rejected", "too_short")]
+        _give(key, *_faults(key))
+        assert _retime(key) == (good["tier"], [])
+        assert _provenance(key)["n_rejected_segments"] == good["n_rejected_segments"] + 1
+    finally:
+        (ingest.EyeWaiver & key).delete(prompt=False)
+        (core.RejectedSegment & key & {"file_path": path}).delete(prompt=False)
+        if system == OPENIRIS_SYSTEM:
+            (core.AcquisitionSystem & key & {"system": system}).delete(prompt=False)
+        _retime(key)
+    assert _provenance(key) == good
+
+
+def test_an_eye_tracker_the_ni_could_not_place_is_waived(landed):  # noqa: F811
+    """An unfitted clock (W1), as the daemon left it: the NI's barcode line dead, so nothing places the piece."""
+    from wl_xpreproc.schema import ingest
+
+    key = landed.key("dead_ni_line")
+    assert _faults(key) == [Fault(XEYES_SYSTEM, "1/0", "timing_rejected", "unfitted_system")]
+    _give(key, *_faults(key))
+    try:
+        _tier, holds = _retime(key)
+        assert not any(XEYES_SYSTEM in hold for hold in holds)
+    finally:
+        (ingest.EyeWaiver & key).delete(prompt=False)
+        _retime(key)
+
+
+@pytest.mark.parametrize("system", [OPENIRIS_SYSTEM, XEYES_SYSTEM])
+def test_a_tracker_that_recorded_nothing_is_waived(landed, refused, system):  # noqa: F811
+    from wl_xpreproc.schema import core, timebase
+
+    fault = Fault(system, "", "no_recording", waiver.NO_RECORDING_WORDS)
+    piece = Fault(XEYES_SYSTEM, "1/0", "piece_refused", REFUSED_WORDS)
+    stored = (timebase.SystemTimebase & refused & {"system": XEYES_SYSTEM}).fetch1()
+    if system == OPENIRIS_SYSTEM:
+        core.AcquisitionSystem.insert1({**refused, "system": system})
+        timebase.SystemTimebase.insert1({**refused, "system": system, "time_source": "barcode",
+                                         "n_barcodes_decoded": 0, "n_barcodes_matched": 0,
+                                         "fit_status": "no_recording"}, allow_direct_insert=True)
+        expected = [piece, fault]
+    else:
+        (core.RejectedSegment & refused).delete(prompt=False)
+        timebase.SystemTimebase.update1({**stored, "fit_status": "no_recording"})
+        expected = [fault]
+    try:
+        assert _faults(refused) == expected
+        assert _retime(refused)[0] == "D"
+        _give(refused, *expected)
+        assert _retime(refused) == (_provenance(landed.key("xeyes"))["tier"], [])
+    finally:
+        if system == OPENIRIS_SYSTEM:
+            (core.AcquisitionSystem & refused & {"system": system}).delete(prompt=False)
+        else:
+            timebase.SystemTimebase.update1(stored)
+            core.RejectedSegment.insert1({**refused, "system": XEYES_SYSTEM, "file_path": "1/0",
+                                          "reason": "xeyes_refused"})
+
+
+def test_lab_times_hold_is_no_eye_fault(landed):  # noqa: F811
+    """The requester's ruling of 2026-12-06 stands: a device lab time cannot place holds the session, and there is
+    nothing here for a waiver to cover."""
+    key = landed.key("lab")
+    assert _faults(key) == [] and _provenance(key)["tier"] == "D"
+
+
+def test_the_waivers_in_force_are_read_without_the_disk(landed, refused, monkeypatch):  # noqa: F811
+    """What the listing and the NWB file name: a waiver that covers something stored now. One whose piece is refused
+    in other words is history."""
+    fault = Fault(XEYES_SYSTEM, "1/0", "piece_refused", REFUSED_WORDS)
+    monkeypatch.setattr(waiver, "folder_refusal", lambda *a: pytest.fail("the disk was read"))
+    _give(refused, fault, fault._replace(piece="1/7"))
+    session = (refused["subject"], refused["session_datetime"])
+    found = waiver.in_force([refused, landed.key("xeyes")])
+    assert list(found) == [session] and [row["piece"] for row in found[session]] == ["1/0"]

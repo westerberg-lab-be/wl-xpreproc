@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 import datajoint as dj
 
@@ -1005,6 +1005,58 @@ def _openiris_session(session_key: dict) -> bool:
         return False
 
 
+def eye_faults(session_key: dict, session_dir: Path, fits: list[dict], failing: list[dict]) -> list[waiver.Fault]:
+    """The session's eye faults that hold it at tier D, waived or not (design
+    spec `2026-12-23-eye-waiver-design.md` section 3), in the words each is
+    refused in now. `failing` is its rejected files that fail it. An eye
+    tracker that recorded nothing is one, unless it is a stray `xeyes/`
+    beside OpenIris's data, which fails nothing."""
+    session = {k: session_key[k] for k in pipeline.Session.primary_key}
+    faults = waiver.piece_faults(failing, (core.EyeRecordingNote & session).to_dicts())
+    for fit in fits:
+        system = fit["system"]
+        if system not in EYE_SYSTEMS or fit["fit_status"] != "no_recording":
+            continue
+        if system == XEYES_SYSTEM and _openiris_session(session):
+            continue
+        refused = waiver.folder_refusal(session, session_dir) if system == XEYES_SYSTEM else None
+        faults.append(waiver.Fault(system, "", waiver.NO_RECORDING, waiver.NO_RECORDING_WORDS) if refused is None
+                      else waiver.Fault(system, "", waiver.FOLDER_UNREADABLE, refused))
+    return faults
+
+
+def _left_outside(rejected: list[dict], source: str | None) -> list[dict]:
+    """The rejected files left out and named without failing the session: all
+    of them under lab time, which places no system (section 6.4), and under
+    the NI's clock those whose barcodes the NI did not record (amendment 57)."""
+    from wl_xpreproc.timebase import segments
+
+    return [row for row in rejected
+            if source == "lab" or (source == "nidq" and row["reason"] == segments.OUTSIDE_COVERED_SPAN)]
+
+
+def stored_eye_faults(session_key: dict) -> list[waiver.Fault]:
+    """`eye_faults` of a landed session, from its stored rows."""
+    from wl_xpreproc.schema import ingest
+
+    session = {k: session_key[k] for k in pipeline.Session.primary_key}
+    session_dir = Path((ingest.Ingestion & session).fetch1("session_dir"))
+    source = next(iter((SessionClock & session).to_arrays("source").tolist()), None)
+    rejected = (core.RejectedSegment & session).to_dicts()
+    outside = _left_outside(rejected, source)
+    return eye_faults(session, session_dir, (SystemTimebase & session).to_dicts(),
+                      [row for row in rejected if row not in outside])
+
+
+class _Measured(NamedTuple):
+    """What `TimingProvenance` found of one session: its row, its `Bridge`
+    rows, and what fails its timing check, in words."""
+
+    row: dict
+    bridges: list[dict]
+    holds: list[str]
+
+
 @schema
 class TimingProvenance(dj.Computed):
     definition = f"""
@@ -1076,6 +1128,27 @@ class TimingProvenance(dj.Computed):
         return pipeline.Session & ingest.Ingestion
 
     def make(self, key: dict) -> None:
+        """Measure the session (`_measured`) and store what it found."""
+        found = self._measured(key)
+        self.insert1(found.row)
+        if found.bridges:
+            self.Bridge.insert(found.bridges)
+
+    def retime(self, key: dict) -> tuple[str, list[str]]:
+        """Measure a session that has its row again, and update that row in
+        place: its tier now, and what still fails its timing check, in words.
+        For `wlxpp waive-eye` alone (design spec
+        `2026-12-23-eye-waiver-design.md` section 5), whose waiver changes
+        which eye pieces are left out and nothing else, so `Bridge` stands.
+
+        Updated, never deleted and made again: `timebase/clock.py::
+        landed_facts` reads the row to know the session was timed, and one
+        missing even briefly could be given another clock."""
+        found = self._measured({k: key[k] for k in self.primary_key})
+        self.update1(found.row)
+        return found.row["tier"], found.holds
+
+    def _measured(self, key: dict) -> _Measured:
         """Record parent spec section 4.7's timing metrics, and resolve the
         tier.
 
@@ -1162,8 +1235,7 @@ class TimingProvenance(dj.Computed):
         # by the NI's barcodes (`time_source` 'barcode'): with no reference
         # nothing is outside it (the plan's decision 2), whatever a file's
         # reason says.
-        outside = [row for row in rejected
-                   if under_lab or (under_the_ni and row["reason"] == segments.OUTSIDE_COVERED_SPAN)]
+        outside = _left_outside(rejected, clocks[0]["source"] if clocks else None)
         left_out = {
             fit["system"] for fit in fits
             if fit["fit_status"] == "unfittable" and fit["time_source"] == "barcode"
@@ -1182,17 +1254,42 @@ class TimingProvenance(dj.Computed):
                 and _openiris_session(session_key):
             left_out.add(XEYES_SYSTEM)
 
+        # What a person waived (design spec `2026-12-23-eye-waiver-design.md`
+        # section 5): an eye piece refused or rejected, or an eye tracker that
+        # recorded nothing, is left out and named, not failed, while it is
+        # refused in the words it was waived in. The eye trackers' alone
+        # (`eye/waiver.py::piece_faults`), so a waiver never excuses another
+        # system's file. An eye tracker with no piece placed is left out too,
+        # where each of its pieces is waived or already outside.
+        failing = [row for row in rejected if row not in outside]
+        waived = waiver.covered(session_key, eye_faults(session_key, session_dir, fits, failing))
+        waived_pieces = {(fault.system, fault.piece) for fault in waived if fault.piece}
+        failing = [row for row in failing if (row["system"], row["file_path"]) not in waived_pieces]
+        left_out |= {fault.system for fault in waived if not fault.piece}
+        left_out |= {fit["system"] for fit in fits
+                     if fit["fit_status"] == "unfittable"
+                     and any(system == fit["system"] for system, _piece in waived_pieces)
+                     and not any(row["system"] == fit["system"] for row in failing)}
+
         # A timing check failed if any present system could not be fitted, or
         # if any file was rejected. Both are failures of THIS phase's own
         # checks, unrelated to any of TierInputs' own fields and unchanged
         # from before 1c-5, but for what amendment 57 leaves out.
-        failed = len(aligned) + len(left_out) < len(systems) or len(rejected) > len(outside)
+        failed = len(aligned) + len(left_out) < len(systems) or bool(failing)
+        # The same failures in words, for the person who waived one of several
+        # (`retime`).
+        fitted = {fit["system"] for fit in aligned}
+        holds = [f"{row['system']} file {row['file_path']} is rejected: {row['reason']}" for row in failing]
+        holds += [f"{system} has no fitted clock" for system in sorted(system_names - fitted - left_out)
+                  if not any(row["system"] == system for row in failing)]
 
         # And if the eye tracker's copy measured a lag that fails amendment
         # 79's checks: below 0 or past the ceiling, or a corrected copy more
         # than a frame off the barcodes over the span.
         copies = (SystemTimebase.Copy * SystemTimebase.proj("nominal_rate_hz") & session_key).to_dicts()
-        failed = failed or any(copy_fails(copy, copy["nominal_rate_hz"]) for copy in copies)
+        if any(copy_fails(copy, copy["nominal_rate_hz"]) for copy in copies):
+            failed = True
+            holds.append("the eye tracker's analog copy failed its checks")
 
         # And if the box lost code words of session time where they mattered:
         # in a measured run, or by a desync no code word follows, after which
@@ -1213,7 +1310,9 @@ class TimingProvenance(dj.Computed):
             runs = measured_runs(session_key)
             try:
                 session = bridges.bridged_session(session_dir)
-                failed = failed or session.fails_the_timing_check(runs)
+                if session.fails_the_timing_check(runs):
+                    failed = True
+                    holds.append("the sync box lost records in a run")
             except (FileNotFoundError, ValueError):
                 pass
             else:
@@ -1560,7 +1659,9 @@ class TimingProvenance(dj.Computed):
         else:
             tier = "D" if failed else agreement.resolve_tier(inputs)
 
-        self.insert1(
+        if tier == "D" and not holds:
+            holds.append("its event codes, trials and records do not earn a better tier")
+        return _Measured(
             {
                 **key,
                 "tier": tier,
@@ -1594,10 +1695,10 @@ class TimingProvenance(dj.Computed):
                 "decode_errors": decode_errors,
                 "covered_start_s": None if covered_span is None else covered_span[0],
                 "covered_end_s": None if covered_span is None else covered_span[1],
-            }
+            },
+            [] if bridged is None else _bridge_rows(key, bridged),
+            holds,
         )
-        if bridged is not None:
-            self.Bridge.insert(_bridge_rows(key, bridged))
 
 
 def _bridge_rows(key: dict, session: SyncBoxSession) -> list[dict]:
