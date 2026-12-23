@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 from wl_sync.barcode import FRAME_US, decode_edges
 
-from tests.xeyes_goldens import GOLDEN, V1_CASES, WHAT, waits_on_v1
+from tests.xeyes_goldens import GOLDEN, V1_CASES, WHAT
 from wl_xpreproc.contracts.paths import SYSTEMS, XEYES_SYSTEM
 from wl_xpreproc.eye.xeyes import PieceRefused, XeyesUnreadable, open_recording
 from wl_xpreproc.timebase.extract import (
@@ -150,7 +150,6 @@ def test_find_recordings_lists_an_unreadable_recording_as_one_path(tmp_path):
         extract_xeyes(found[0])
 
 
-@waits_on_v1("barcode_unknown")
 def test_a_golden_header_barcode_of_two_is_an_unknown_span():
     xeyes_dir = V1_CASES["barcode_unknown"]
     paths = find_recordings(XEYES_SYSTEM, xeyes_dir)

@@ -1,9 +1,9 @@
 """Emit wl-xeyes' folder (`<session>/xeyes/`), in wl-xeyes' own format, at 500 or 1000 images a second.
 
-wl-xeyes' format document (`docs/contracts/xeyes-files.md` in wl-xeyes, at 176af7c, cited `X:<line>`) is the
+wl-xeyes' format document (`docs/contracts/xeyes-files.md` in wl-xeyes, at 7660a04) is the
 authority on every column; `eye/xeyes.py` is this repository's reader of it. The row's columns are not restated
 here: they come from `xeyes_live.json`, a byte-for-byte copy of the 500 a second golden's `live.json`
-(`tests/fixtures/xeyes/v0/files/500/xeyes/1/live.json`), so this writer writes the layout wl-xeyes wrote.
+(`tests/fixtures/xeyes/v1/files/500/xeyes/1/live.json`), so this writer writes the layout wl-xeyes wrote.
 
 **What this writer never writes.** One recording, `restarts` 0, pulses rising by 1, no `absent`, no header
 barcode of 2, no `session_over`. Those are what wl-xeyes' own goldens prove the reader reads; a synthetic stand-in
@@ -16,8 +16,8 @@ row `i`, `t_i` the true time in session seconds of its exposure's middle and `pc
   that clock's `i / rate` (`camera_read.time_stamp` and `barcode.read_at` say the start of the exposure, read
   at 0 ns);
 - `mid_ns`, `mid_pc_ns` and `lab_ns` date the exposure's middle, `camera_ns + exposure_ns / 2` on the camera's
-  clock (X:166-170, X:262), never its start. The rig's clock (`mid_ns`, `sent_ns`) is that middle's true time
-  offset by 1 s, with the drift; this PC's (`mid_pc_ns`, `sent_pc_ns`, `arrived_ns`) and the lab's (`lab_ns`)
+  clock ("The rig's time, and what it promises"), never its start. The rig's clock (`mid_ns`, `sent_ns`) is that
+  middle's true time offset by 1 s, with the drift; this PC's (`mid_pc_ns`, `sent_pc_ns`, `arrived_ns`) and the lab's (`lab_ns`)
   are its true time, offset, and every image arrives after its middle (P46);
 - `fine` is the gaze truth OpenIris's writer draws (`synth/ohdpi.py::eye_traces`), each eye's P1 - P4, on this
   rate's grid, its motion and noise drawn in wl-xeyes' pixels (`PIXEL_SCALE`); `coarse` is the same gaze through a second fixed linear map (`COARSE_SCALE`,
@@ -59,10 +59,10 @@ ARRIVED_AFTER_NS = 3_000_000
 EXPOSURE_NS = 1_000_000
 MID_ERROR_NS = 300_000
 LAB_ERROR_NS = 1_000_000
-# The lab clock's largest error, the `lab_clock` event's `most_ns`: `lab_error_ns` less `mid_pc_error_ns` (X:271-273).
+# The lab clock's largest error, the `lab_clock` event's `most_ns`: `lab_error_ns` less `mid_pc_error_ns`.
 LAB_CLOCK_MOST_NS = LAB_ERROR_NS - MID_ERROR_NS
 
-# `sample_flags` (X:181): both eyes in step, and the clock trusted. Never bit 2, the arrival.
+# `sample_flags`: both eyes in step, and the clock trusted. Never bit 2, the arrival.
 BOTH_EYES_IN_STEP = 1
 SAMPLE_FLAGS = BOTH_EYES_IN_STEP | CLOCK_TRUSTED
 RUN = 1
@@ -79,14 +79,14 @@ PIXEL_SCALE = 0.02
 COARSE_SCALE = 0.5
 COARSE_OFFSET_PX = (3.0, -2.0)
 
-# The constant numbers of each eye (X:197-237).
+# The constant numbers of each eye ("`live.bin`, 440 bytes a row").
 CONFIDENCE = 1.0
 PUPIL_MM = 4.0
 P1_PX = (80.0, 60.0)
-SAID_BY_MEASURED = 1  # X:233: 1 measured, 2 inferred
+SAID_BY_MEASURED = 1  # 1 measured, 2 inferred
 LAMP = 0
 
-# `exchanges.bin` (X:283-296): ten a second, each with the rig's answer this long after the question left.
+# `exchanges.bin`: ten a second, each with the rig's answer this long after the question left.
 EXCHANGE_EVERY_S = 0.1
 EXCHANGE_RECEIVED_S = 100e-6
 EXCHANGE_ANSWERED_S = 150e-6
@@ -148,8 +148,8 @@ def _rows(recipe: SessionRecipe, truth: GroundTruth, drift_ppm: float) -> np.nda
     n = row_count(recipe)
     i = np.arange(n, dtype=np.int64)
     camera_s = i / rate  # the exposure's start, on the camera's clock: `camera_ns`, and the barcode's reading
-    # The exposure's middle, on the camera's clock (X:262), and its true time: what `mid_ns`, `mid_pc_ns` and
-    # `lab_ns` date (X:166-170).
+    # The exposure's middle, on the camera's clock, and its true time: what `mid_ns`, `mid_pc_ns` and
+    # `lab_ns` date.
     middle_s = camera_s + EXPOSURE_NS / 2 * 1e-9
     true_s = (middle_s - PRE_ROLL_S) / (1.0 + drift_ppm * 1e-6)
     pc_ns = np.round(true_s * 1e9).astype(np.int64) + PC_OFFSET_NS
@@ -187,7 +187,7 @@ def _rows(recipe: SessionRecipe, truth: GroundTruth, drift_ppm: float) -> np.nda
         rows[f"{eye}_coarse_confidence"] = CONFIDENCE
         rows[f"{eye}_pupil_mm"] = PUPIL_MM
         rows[f"{eye}_p1_x"], rows[f"{eye}_p1_y"] = P1_PX
-        # lid_upper_mm and lid_lower_mm stay 0.0; torsion is not measured (X:202).
+        # lid_upper_mm and lid_lower_mm stay 0.0; torsion is not measured.
         rows[f"{eye}_torsion_deg"] = np.nan
         for name in rows.dtype.names:
             if name.startswith((f"{eye}_refused_", f"{eye}_found_")) and name != f"{eye}_found_rays":
@@ -231,7 +231,7 @@ def _exchanges(dtype: np.dtype, first_s: float, last_s: float, drift_ppm: float)
 
 
 def _events(first_lab_ns: int, last_lab_ns: int, last_pulse: int) -> str:
-    """The recording's lines: opened, how the lab clock stood, the run, closed (X:428-437)."""
+    """The recording's lines: opened, how the lab clock stood, the run, closed ("`events.jsonl` and `settings.jsonl`")."""
     lines = [
         {"lab_ns": first_lab_ns, "run": 0, "pulse": 0, "event": "opened", "video": "full"},
         {"lab_ns": first_lab_ns, "run": 0, "pulse": 0, "event": "lab_clock", "state": "synchronized",

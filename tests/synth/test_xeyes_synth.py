@@ -195,9 +195,9 @@ def test_the_session_in_live_json_can_be_another(tmp_path):
 
 @pytest.mark.parametrize("rate", [500, 1000])
 def test_the_clocks_date_the_middle_of_the_exposure(tmp_path, rate):
-    """`mid_ns`, `mid_pc_ns` and `lab_ns` are the middle of the exposure (X:166, X:168, X:170); `camera_ns` is
-    its start (X:190), as is the barcode's reading (`read_at` 0). On the camera's own clock the middle is
-    `camera_ns + exposure_ns / 2` (X:262), and the rig's clock is the camera's, offset."""
+    """`mid_ns`, `mid_pc_ns` and `lab_ns` are the middle of the exposure; `camera_ns` is
+    its start, as is the barcode's reading (`read_at` 0). On the camera's own clock the middle is
+    `camera_ns + exposure_ns / 2`, and the rig's clock is the camera's, offset."""
     from wl_xpreproc.synth.recipe import SYNTH_EPOCH
     from wl_xpreproc.synth.timeline import build_timeline
     from wl_xpreproc.synth.xeyes import PC_OFFSET_NS, PRE_ROLL_S, RIG_OFFSET_S, write_xeyes

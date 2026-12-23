@@ -6,7 +6,8 @@ both-eyes trace crosses from one piece into the next, and every row number index
 
 The OpenIris session here is written as two files (`SessionRecipe.eye_split_at_s`), the second starting a second
 after the first ends; its twin, of the same recipe and seed, is written as one. OpenIris is not under the goldens
-rule, so it is the synthetic case. wl-xeyes' two pieces wait on its version-1 goldens (`waits_on_v1`).
+rule, so it is the synthetic case. wl-xeyes' pieces are its version-1 `pieces` golden's: a restart and a second
+recording.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from tests.xeyes_goldens import V1_CASES, waits_on_v1
+from tests.xeyes_goldens import V1_CASES
 from wl_xpreproc.contracts.paths import OPENIRIS_SYSTEM, XEYES_SYSTEM
 
 EYES = ("left", "right")
@@ -323,12 +324,47 @@ def test_pieces_at_two_rates_are_refused_in_words(sessions, tmp_path_factory, mo
         ("refused", words)}
 
 
-# --- wl-xeyes' two pieces, from its version-1 goldens ------------------------------------------------------------
+# --- wl-xeyes' pieces, from its version-1 goldens ----------------------------------------------------------------
 
 
-@waits_on_v1("two_long_pieces")
+def _published_row_for_row(key, session_dir, segments, folder) -> None:
+    """The session's eye as its file holds it, gathered and written by the builder's own functions, then read back:
+    in a file of several pieces every row of `eye_marks` is the gaze sample beside it, and no two pieces' rows
+    change places."""
+    import datetime
+
+    from pynwb import NWBHDF5IO, NWBFile
+
+    from wl_xpreproc.nwb.eye import MARK_COLUMNS, add_eye_series, add_xeyes_tables
+    from wl_xpreproc.eye.xeyes import read_xeyes
+    from wl_xpreproc.nwb.gather import BlockSet, _eye
+    from wl_xpreproc.schema import detect
+
+    (validity_idx,) = set((detect.CoarseValidity & key).to_arrays("validity_paramset_idx").tolist())
+    whole = BlockSet([(segments[0]["start_s"] - 1.0, segments[-1]["end_s"] + 1.0)])
+    found = _eye(key, session_dir, whole, validity_idx, {})
+    nwb = NWBFile("two long pieces", "two-long-pieces", datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc))
+    added = found["xeyes"]
+    add_eye_series(nwb, found["times"], found["gaze"], found["pupil"], found["system"], coarse=added["coarse"])
+    add_xeyes_tables(nwb, found["times"], added["marks"], added["calibration_coarse"], added["validity_coarse"],
+                     added["pieces"])
+    with NWBHDF5IO(str(folder / "pieces.nwb"), "w") as io:
+        io.write(nwb)
+    pieces = [piece for recording in read_xeyes(session_dir / XEYES_SYSTEM) for piece in recording.pieces()]
+    n_rows = sum(piece.n_rows for piece in pieces)
+    with NWBHDF5IO(str(folder / "pieces.nwb"), "r") as io:
+        behavior = io.read().processing["behavior"]
+        for eye in EYES:
+            gaze = behavior["EyeTracking"][f"gaze_{eye}"]
+            marks = behavior[f"eye_marks_{eye}"].to_dataframe()
+            assert len(marks) == len(gaze.data) == n_rows
+            assert np.array_equal(marks["timestamp"], gaze.timestamps[:])
+            assert np.array_equal(marks[[name for name, _what in MARK_COLUMNS]],
+                                  np.concatenate([piece.marks(eye) for piece in pieces]))
+
+
 def test_coarse_validity_and_calibration_run_per_piece(dj_conn, prefix, tmp_path_factory, monkeypatch):
-    """wl-xeyes' two recordings, as its version-1 golden writes them, landed as one session's two pieces with a
+    """wl-xeyes' three pieces in two recordings, as its version-1 golden writes them, landed as one session with a
     coarse map of their own (`CoarseCalibration`, inserted: the golden carries no sync box to decode dots from):
     `CoarseValidity` masks each piece alone, so none of its runs crosses from one into the next, and each
     calibration window resolves to rows of the piece holding it, counted from that piece's own first row."""
@@ -372,6 +408,8 @@ def test_coarse_validity_and_calibration_run_per_piece(dj_conn, prefix, tmp_path
                   "reason": ""}
         eye.CoarseCalibration.insert([{**key, "eye": eye_value, **fitted} for eye_value in EYES],
                                      allow_direct_insert=True)
+        eye.EyeCalibration.insert([{**key, "eye": eye_value, **fitted} for eye_value in EYES],
+                                  allow_direct_insert=True)
         monkeypatch.setattr(span_module, "eye_span", lambda *_args: None)
 
         detect.CoarseValidity.populate(key)
@@ -382,6 +420,7 @@ def test_coarse_validity_and_calibration_run_per_piece(dj_conn, prefix, tmp_path
         assert {(row["status"], row["n_samples"]) for row in masks} == {("computed", pieces[-1].rows.stop)}
         runs = (detect.CoarseValidity.Run & key).to_dicts()
         assert runs and not _crossing(runs, "run_start", "run_stop", bounds)
+        _published_row_for_row(key, session_dir, segments, tmp_path_factory.mktemp("nwb-two-long-pieces"))
 
         # A calibration window in the middle of each piece resolves to that piece, and to rows counted from its
         # own first: never shifted by the pieces before it.

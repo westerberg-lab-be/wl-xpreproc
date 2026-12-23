@@ -1,36 +1,30 @@
-"""Where wl-xeyes' golden recordings sit here, and which cases still wait on its version-1 goldens."""
+"""Where wl-xeyes' version-1 golden recordings sit here, and which of them holds each case a test needs."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
 
-import pytest
-
 XEYES_FIXTURES = Path(__file__).parent / "fixtures" / "xeyes"
-V0 = XEYES_FIXTURES / "v0"
+V1 = XEYES_FIXTURES / "v1"
 
 GOLDEN = {
-    "1000": V0 / "files" / "1000" / "xeyes",
-    "500": V0 / "files" / "500" / "xeyes",
-    "killed": V0 / "files" / "killed" / "xeyes",
-    "deeper": V0 / "deeper" / "xeyes",
+    "1000": V1 / "files" / "1000" / "xeyes",
+    "500": V1 / "files" / "500" / "xeyes",
+    "killed": V1 / "files" / "killed" / "xeyes",
+    "pieces": V1 / "files" / "pieces" / "xeyes",
+    "absent": V1 / "files" / "absent" / "xeyes",
+    "missed": V1 / "files" / "missed" / "xeyes",
+    "deeper": V1 / "deeper" / "xeyes",
 }
 
-WHAT = json.loads((V0 / "files" / "what.json").read_text())
+WHAT = json.loads((V1 / "files" / "what.json").read_text())
 
-# Task 17 fills these in with wl-xeyes' version-1 goldens; until then each is None.
-V1_CASES: dict[str, Path | None] = {
-    "absent": None,
-    "restarts": None,
-    "barcode_unknown": None,
-    "session_over": None,
-    "two_long_pieces": None,
+# Which golden holds each case (wl-xeyes' `docs/asks/wl-xpreproc.md`, "Version 1, frozen").
+V1_CASES: dict[str, Path] = {
+    "absent": GOLDEN["absent"],
+    "restarts": GOLDEN["pieces"],
+    "barcode_unknown": GOLDEN["pieces"],
+    "session_over": GOLDEN["pieces"],
+    "two_long_pieces": GOLDEN["pieces"],
 }
-
-
-def waits_on_v1(feature: str):
-    return pytest.mark.skipif(
-        V1_CASES[feature] is None,
-        reason=f"waits on wl-xeyes' version-1 goldens: {feature}",
-    )

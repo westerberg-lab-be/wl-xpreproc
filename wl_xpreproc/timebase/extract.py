@@ -306,7 +306,7 @@ def extract_ohdpi(path: Path) -> BitStream:
 def read_at_us(barcode: dict) -> int:
     """How long after an exposure starts the barcode line is read, in microseconds.
 
-    `camera_ns`, and so a row's sample time, is the exposure's start (X:277-278);
+    `camera_ns`, and so a row's sample time, is the exposure's start;
     the line is read `read_at` later. Null where wl-xeyes does not know: no
     shift. `line_bit` and `protocol` are not read (spec section 7.2).
     """

@@ -1045,7 +1045,6 @@ consumes:
       The xeyes-files format wl-xeyes writes (live.json, live.bin,
       events.jsonl, exchanges.bin, settings.jsonl, per recording) is what the
       eye-tracker reader reads. tests/fixtures/xeyes/ holds wl-xeyes' own
-      version-0 goldens, copied unedited at
-      176af7ced526856ef5a28cbd8c8d86a5fcfc27ce (see its PROVENANCE.md). The
-      reader accepts version 0 until the version-1 goldens land, then version
-      1 only.
+      goldens of version 1, the frozen one, copied unedited at
+      7660a049f72deb92f1192e6775c30e1d0941f5c9 (see its PROVENANCE.md). The
+      reader accepts version 1 and no other.

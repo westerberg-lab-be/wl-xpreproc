@@ -33,7 +33,7 @@ PUPIL_SERIES = {
                    "checked here; NaN where no image came.", "mm"),
 }
 
-#: wl-xeyes' marks (X:71), each signal's, as the columns of `eye_marks_{eye}` give them.
+#: wl-xeyes' marks (its contract's "How to read a row"), each signal's, as the columns of `eye_marks_{eye}` give them.
 MARK_TABLE = "0 good, 1 blink, 2 P1 lost, 3 P4 lost, 4 pupil lost, 5 late, 6 not believable, 7 no image"
 #: Each column of `eye_marks_{eye}` after `timestamp`, in `XeyesPiece.marks`' order, and what it is.
 MARK_COLUMNS = (

@@ -2,10 +2,10 @@
 
 wl-xeyes, the lab's dual-Purkinje tracker, writes a session's eye data as
 `<session>/xeyes/<n>/`, one numbered folder per recording. Its format
-document (`docs/contracts/xeyes-files.md` in wl-xeyes, cited `X:<line>`) and
-its own reader (`wl_xeyes/files.py`, cited `P:<line>`) are the authority on
+document (`docs/contracts/xeyes-files.md` in wl-xeyes, version 1, cited here
+by its headings) and its own reader (`wl_xeyes/files.py`) are the authority on
 what every column means. Design spec 2026-12-19-xeyes-reader-design.md,
-sections 7.1, 8 and 15.1-15.2.
+sections 7.1, 8 and 15.
 
 - **By name, never by offset.** `live.bin`'s row is built from `live.json`'s
   columns, so a later row size reads the same.
@@ -13,8 +13,11 @@ sections 7.1, 8 and 15.1-15.2.
   rows; `live.bin` is opened with `np.memmap`, and each method copies only
   the columns it names.
 - **A piece** is one recording's rows with one value of `restarts`. Its
-  samples are counted by pulse, with a hole wherever the pulse count jumps or
-  the cameras' own clocks show a pulse no camera saw.
+  samples are counted by pulse. In version 1 `pulse` is the trigger the image
+  belongs to, as wl-xeyes placed it by each camera's clock, so a trigger no
+  camera saw is a row whose image came in neither eye. A hole is where the
+  pulse count jumps, or where the cameras' own clocks show a pulse the tracker
+  could not place.
 - **What wl-xeyes' `check()` finds is treated by its kind.** A recording that
   was killed, cut or lost rows gets a `Note`. A file that contradicts itself
   (pulses that go back, a mark and its number that disagree, an unexplained
@@ -27,6 +30,7 @@ from __future__ import annotations
 
 import json
 import re
+from bisect import bisect_left, bisect_right
 from collections import deque
 from dataclasses import dataclass
 from enum import IntEnum
@@ -42,18 +46,19 @@ from wl_xpreproc.eye.ohdpi import FrameGap, TrackerLoss
 
 FORMAT = "xeyes-files"
 RECORDINGS_FORMAT = "xeyes-recordings"
-# Version 0 while the reader is built; version 1 once agreed with wl-xeyes (spec section 6).
-READ_VERSIONS = frozenset({0})
+# wl-xeyes froze version 1 on 2026-12-21. Version 0 was its own while the format was built, and is not read.
+READ_VERSIONS = frozenset({1})
 
-# Bits of the row header's `sample_flags` (X:181, X:269-274): the rig's clock is
+# Bits of the row header's `sample_flags` ("`live.bin`, 440 bytes a row"): the rig's clock is
 # trusted; `mid_ns` and `lab_ns` are the image's arrival, not the exposure's middle.
 CLOCK_TRUSTED = 2
 LAB_IS_ARRIVAL = 4
 
-# How long before the trust in the rig's clock ended no sample is promised (X:251-252, P:39).
+# How long before the trust in the rig's clock ended no sample is promised
+# ("The rig's time, and what it promises").
 DOUBTED_NS = 1_000_000_000
 
-# The header `barcode` (X:182): 0 low, 1 high, 2 unknown or the two cameras differ.
+# The header `barcode`: 0 low, 1 high, 2 unknown or the two cameras differ.
 BARCODE_UNKNOWN = 2
 
 # A lasting shift of the camera's clock against the pulse count must hold for
@@ -61,9 +66,41 @@ BARCODE_UNKNOWN = 2
 SETTLE_IMAGES = 5
 LEVEL_TOLERANCE = 0.25
 
+# A `camera_ns` this large either way is no time ("Which pulse an image is").
+NO_TIME_NS = 1 << 61
+
+# What `camera_clock_set` and `trigger_unsure` say (`why`), word for word as the format's events table lists them.
+# A `why` that is none of these is noted and nothing more is made of it.
+CLOCK_SET_WHYS = frozenset({
+    "the camera's clock ran backward",
+    "the camera's clock ran backward or stood still while its count rose",
+    "the clock said triggers the count did not see, and the image came half a period or more sooner after its exposure "
+    "than this camera's recent quickest: the camera's clock was set forward",
+    "the camera gave no time of its own with these images: each took its back end's count",
+    "an image came sooner than any image can: the camera's clock was set",
+    "its images came later than its clock allows, for half a second together: it was set, or ran off",
+    "no image for more than 2 s by the camera's clock: its rate to this PC's is learned again",
+})
+COUNT_TAKEN = "the camera's clock could not say which trigger these images are: each took its back end's count"
+MAY_STAND_LATE = (
+    "the first image after more than 250 periods without one came half a period or more later than this camera's "
+    "quickest since: it, and this count's images after it, may stand a trigger late")
+SILENCE_WHYS = frozenset({
+    "after more than 250 periods without an image the count disagreed with the camera's clock: the whole periods between "
+    "this PC's two arrivals were taken, which the clock agreed with",
+    "after more than 250 periods without an image the count disagreed with the camera's clock, and the arrivals could not "
+    "say: the clock's place was taken, within 500 periods",
+    MAY_STAND_LATE,
+})
+
+# A step of more than this many periods between two images of an eye is a silence, by its camera's clock.
+SILENCE_PERIODS = 250
+# After a silence the tracker could not place by the clock, the two eyes' arrivals are compared over this many rows.
+ARRIVAL_ROWS = 32
+
 
 class Mark(IntEnum):
-    """A signal's mark (X:71)."""
+    """A signal's mark ("How to read a row: good, refused, and not there")."""
 
     GOOD = 0
     BLINK = 1
@@ -78,12 +115,13 @@ class Mark(IntEnum):
 NOTE_CODES = frozenset({
     "session_null", "recording_missing", "recording_empty", "not_closed", "cut_row", "rows_lost",
     "lost_while_recording", "exposure_after_arrival", "rate_off", "piece_refused", "events_damaged",
+    "camera_clock_set", "trigger_unsure",
 })
 
 EYES: tuple[str, ...] = ("left", "right")
 _SIGNALS = ("fine", "coarse")
 _EYE_COLUMNS = (
-    "frame", "camera_ns", "came", "fine_x", "fine_y", "coarse_x", "coarse_y",
+    "frame", "camera_ns", "arrived_ns", "came", "fine_x", "fine_y", "coarse_x", "coarse_y",
     "refused_fine_x", "refused_fine_y", "refused_coarse_x", "refused_coarse_y",
     "fine_mark", "coarse_mark", "judged_fine_mark", "judged_coarse_mark", "pupil_mm",
 )
@@ -99,7 +137,7 @@ _BLINK = (Mark.BLINK,)
 _FEATURE_LOST = (Mark.P1_LOST, Mark.P4_LOST, Mark.PUPIL_LOST, Mark.NOT_BELIEVABLE)
 _READABLE = (Mark.GOOD, *_BLINK, *_FEATURE_LOST)
 
-# What the recorder said it could not write (`events.jsonl`, X:436), in wl-xeyes' words (P:539-541).
+# What the recorder said it could not write (`events.jsonl`), in wl-xeyes' words (its `check()`).
 # Patches and video are not read here, so their losses are not this reader's to note.
 _LOST_WHILE_RECORDING = {
     "notes_lost": "events or settings' changes",
@@ -130,6 +168,65 @@ class Note:
     code: str
     where: str
     text: str
+
+
+@dataclass(frozen=True)
+class ClockLine:
+    """One `camera_clock_set` or `trigger_unsure` line: what it says, and the row it names, `row` of the piece with
+    index `piece`, both None where no row was found. `pulse` and `count` are None where the line has none."""
+
+    event: str
+    eye: str | None
+    pulse: int | None
+    count: int | None
+    why: str
+    value: float | None = None
+    piece: int | None = None
+    row: int | None = None
+
+    @property
+    def starts_again(self) -> bool:
+        """Whether that eye's comparison starts again at its image, whatever the clock shows there."""
+        if self.event == "camera_clock_set":
+            return self.why in CLOCK_SET_WHYS
+        return self.of_silence and self.why != MAY_STAND_LATE
+
+    @property
+    def count_taken(self) -> bool:
+        return self.event == "trigger_unsure" and self.why == COUNT_TAKEN and not self.of_silence
+
+    @property
+    def of_silence(self) -> bool:
+        """Whether it speaks of an image after a silence. The count's own `why` does where its step was that long: the
+        tracker takes the count there only where the clock agreed with neither the count nor the arrivals."""
+        if self.event != "trigger_unsure":
+            return False
+        return self.why in SILENCE_WHYS or (self.why == COUNT_TAKEN and (self.value or 0) > SILENCE_PERIODS)
+
+    @property
+    def run(self) -> tuple[int, int]:
+        """`(row, count)`: its first image's row, and how many of the eye's images in a row it speaks of."""
+        return self.row, max(self.count or 1, 1)
+
+
+@dataclass(frozen=True)
+class ClockSaid:
+    """What the file says of one eye's camera clock in a piece, as runs `(row, count)`: the eye's image at `row` and
+    the `count - 1` that came after it.
+
+    `again`: the comparison starts again at the run's last image (`camera_clock_set`, and a `trigger_unsure` of a
+    silence). `unsure`: the clock could not say which trigger, and the back end's count was taken."""
+
+    again: tuple[tuple[int, int], ...] = ()
+    unsure: tuple[tuple[int, int], ...] = ()
+
+
+NOTHING_SAID = ClockSaid()
+
+
+def _whole(value) -> int | None:
+    """A whole number of an event's, or None for anything else."""
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 def joined_notes(notes, limit: int) -> list[tuple[str, str, str]]:
@@ -191,7 +288,7 @@ def dtype_of(described: dict) -> np.dtype:
 
 
 def _lines(path: Path) -> tuple[list[dict], list[str]]:
-    """Every whole line of a `.jsonl` file, and what is wrong with the others, in wl-xeyes' words (P:176-188)."""
+    """Every whole line of a `.jsonl` file, and what is wrong with the others, in wl-xeyes' words."""
     if not path.is_file():
         return [], []
     *whole, rest = path.read_bytes().split(b"\n")
@@ -247,7 +344,7 @@ class Recording:
 
     @property
     def closed(self) -> bool:
-        """False for a recording whose program was killed (`closed` null, X:475)."""
+        """False for a recording whose program was killed (`closed` null)."""
         return self.about.get("closed") is not None
 
     @cached_property
@@ -264,7 +361,7 @@ class Recording:
 
     @property
     def cut_bytes(self) -> int:
-        """The bytes of a row cut short after the last whole one: a killed program's (X:475-477)."""
+        """The bytes of a row cut short after the last whole one: a killed program's."""
         return self._shape[1]
 
     @cached_property
@@ -311,7 +408,7 @@ class Recording:
         return list(self._pieces)
 
     def _breaks(self, block: slice) -> tuple[np.ndarray, ...]:
-        """One block's places where the pulse count does not rise by 1 within one `restarts` (P:510-518), as
+        """One block's places where the pulse count does not rise by 1 within one `restarts`, as
         arrays: the row before each, the pulses either side, its run, and whether an `absent` names it."""
         pulse = self._column("pulse", block).astype(np.int64)
         restarts = self._column("restarts", block)
@@ -325,7 +422,7 @@ class Recording:
 
     @cached_property
     def _absent(self) -> frozenset[tuple[int, int, int]]:
-        """What the `absent` events name: `(run, first, last)`, pulses that have no row (X:430)."""
+        """What the `absent` events name: `(run, first, last)`, pulses that have no row."""
         told = set()
         for event in self.events:
             if event.get("event") == "absent":
@@ -347,11 +444,14 @@ class Recording:
 
     @cached_property
     def promised(self) -> np.ndarray:
-        """Which rows' `mid_ns` is right within `mid_error_ns`, over the whole recording (X:246-254, P:335-345).
+        """Which rows' `mid_ns` is right within `mid_error_ns`, over the whole recording
+        ("The rig's time, and what it promises").
 
         1. Of the rows with a sample (`sent` not 0), in order, find each one that follows a trusted one and
            is itself not trusted or has another `run`.
         2. From each, take back the trust of every row whose `sent_pc_ns` is 1 s or less before that row's.
+
+        A row with no image has no sample, and there `sample_flags` is 0, so it is never promised.
         """
         out = (np.array(self._column("sample_flags")) & CLOCK_TRUSTED) != 0
         sampled = np.flatnonzero(np.asarray(self._column("sent")) != 0)
@@ -365,9 +465,54 @@ class Recording:
             out[sampled[np.searchsorted(sent, sent[end] - DOUBTED_NS):end]] = False
         return out
 
+    @cached_property
+    def _pieces_of_run(self) -> dict[int, tuple[int, ...]]:
+        """Which pieces, by index, hold rows of each `run`. A count that starts over has a new run, and a count can
+        hold several: the rig's clock turning out to be another changes it."""
+        run, out = self._column("run"), {}
+        for k, piece in enumerate(self._pieces):
+            seen = {int(run[piece.rows.start])}
+            for block in _blocks(piece.rows.start, piece.rows.stop):
+                values = np.array(run[block])
+                seen.update(values[1:][values[1:] != values[:-1]].tolist())
+            for number in seen:
+                out.setdefault(number, []).append(k)
+        return {number: tuple(pieces) for number, pieces in out.items()}
+
+    @cached_property
+    def _clock_lines(self) -> tuple[ClockLine, ...]:
+        """Every `camera_clock_set` and `trigger_unsure` of `events.jsonl`, in order, each with the row it names.
+
+        A line is written after its images, so it can carry a later `run` of its count than its row does: the row is
+        found by the `run`'s piece, then by `pulse` in that piece (spec section 15.18)."""
+        lines = [e for e in self.events if e.get("event") in ("camera_clock_set", "trigger_unsure")]
+        out = []
+        for event in lines:
+            eye, why = event.get("eye"), str(event.get("why"))
+            pulse, count, run = (_whole(event.get(name)) for name in ("pulse", "count", "run"))
+            at = None
+            if eye in EYES and pulse is not None and run is not None:
+                try:
+                    at = self._row_of(run, pulse)
+                except PieceRefused:  # the recording cannot be cut into pieces: the refusal is told by whoever cuts it
+                    at = None
+            value = event.get("value")
+            value = float(value) if isinstance(value, (int, float)) else None
+            out.append(ClockLine(event["event"], eye, pulse, count, why, value, *(at or (None, None))))
+        return tuple(out)
+
+    def _row_of(self, run: int, pulse: int) -> tuple[int, int] | None:
+        """The piece, by index, and the row in it, of a `run`'s `pulse`; None where there is none."""
+        for k in self._pieces_of_run.get(run, ()):
+            column = self._pieces[k]._column("pulse")
+            row = bisect_left(column, pulse)  # pulses rise within a piece; a few pages are read, never the column
+            if row < len(column) and int(column[row]) == pulse:
+                return k, row
+        return None
+
     def notes(self) -> list[Note]:
-        """What wl-xeyes' `check()` finds of the kinds that are noted, never refused (spec section 7.1). The
-        file is read for them once."""
+        """What wl-xeyes' `check()` finds of the kinds that are noted, never refused (spec section 7.1), and what its
+        events say of a camera's clock (section 15.18). The file is read for them once."""
         return list(self._notes)
 
     @cached_property
@@ -385,6 +530,7 @@ class Recording:
         for event, what in _LOST_WHILE_RECORDING.items():
             if count := self._counted(event):
                 out.append(Note("lost_while_recording", where, f"lost while recording: {count} {what}"))
+        out += [Note(line.event, where, self._clock_words(line)) for line in self._clock_lines]
         if late := self._exposures_after_arrival():
             count, first = late
             out.append(Note("exposure_after_arrival", where,
@@ -392,8 +538,22 @@ class Recording:
                             f"first in row {first}"))
         return tuple(out)
 
+    def _clock_words(self, line: ClockLine) -> str:
+        pulse = "an unnamed pulse" if line.pulse is None else f"pulse {line.pulse}"
+        eye = f"the {line.eye} eye's" if line.eye in EYES else "an unnamed eye's"
+        count = "" if line.count is None else f" (count {line.count})"
+        if line.event == "camera_clock_set":
+            text = f"{eye} camera clock starts again at {pulse}{count}: {line.why}"
+        else:
+            text = f"{eye} images from {pulse} on{count} may stand on another trigger: {line.why}"
+        if line.row is None:
+            return f"{text}; no row of it was found"
+        if line.of_silence and self._pieces[line.piece].arrivals_apart(line) is None:
+            return f"{text}; no later row has both eyes' images, so their arrivals were not compared"
+        return text
+
     def _exposures_after_arrival(self) -> tuple[int, int] | None:
-        """Pitfall P46 (P:519-525): a middle after every image of its row came is a clock placed wrong.
+        """wl-xeyes' pitfall P46: a middle after every image of its row came is a clock placed wrong.
 
         Its columns are not among `REQUIRED_COLUMNS`; a row that does not name them is not judged."""
         names = ("mid_pc_ns", *(f"{eye}_arrived_ns" for eye in EYES))
@@ -445,8 +605,8 @@ def read_xeyes(xeyes_dir: Path) -> list[Recording]:
 
 
 def session_over(xeyes_dir: Path) -> bool:
-    """Whether wl-xcon said the session is over (X:496-497): a `session_over` line in the highest recording's
-    `events.jsonl`, or a `session_over.json` that covers it (its `after` at least that number, X:503).
+    """Whether wl-xcon said the session is over ("DONE"): a `session_over` line in the highest recording's
+    `events.jsonl`, or a `session_over.json` that covers it (its `after` at least that number).
     Who said it is never read."""
     xeyes_dir = Path(xeyes_dir)
     numbered = _numbered(xeyes_dir)
@@ -462,12 +622,12 @@ def session_over(xeyes_dir: Path) -> bool:
         return False
 
 
-def _first_off_level(r: np.ndarray, start: int) -> int:
-    """The first index from `start` whose value is more than `LEVEL_TOLERANCE` from the median of the
-    `SETTLE_IMAGES` values before it, or `len(r)`. Needs `start >= SETTLE_IMAGES`."""
-    n, middle = len(r), SETTLE_IMAGES // 2
-    while start < n:
-        stop = min(n, start + _LEVEL_BLOCK)
+def _first_off_level(r: np.ndarray, start: int, end: int) -> int:
+    """The first index from `start` to `end` whose value is more than `LEVEL_TOLERANCE` from the median of the
+    `SETTLE_IMAGES` values before it, or `end`. Needs `start >= SETTLE_IMAGES`."""
+    middle = SETTLE_IMAGES // 2
+    while start < end:
+        stop = min(end, start + _LEVEL_BLOCK)
         before = sliding_window_view(r[start - SETTLE_IMAGES:stop - 1], SETTLE_IMAGES)
         # The median of an odd count is its middle value, the very number `np.median` gives.
         level = np.partition(before, middle, axis=1)[:, middle]
@@ -475,7 +635,7 @@ def _first_off_level(r: np.ndarray, start: int) -> int:
         if off.size:
             return start + int(off[0])
         start = stop
-    return n
+    return end
 
 
 def _stretches(pulse: np.ndarray) -> np.ndarray:
@@ -488,118 +648,215 @@ def _stretches(pulse: np.ndarray) -> np.ndarray:
     return np.concatenate(starts)
 
 
-def camera_holes(pulse: np.ndarray, came: np.ndarray, camera_ns: np.ndarray) -> np.ndarray:
-    """One eye's holes before each row: pulses no camera saw, from the camera's own clock (spec section 15.1).
+@dataclass(frozen=True)
+class _Levels:
+    """What one eye's camera clock shows of a piece.
 
-    Until wl-xeyes' eye box exists, a pulse no camera saw has no row and is not counted (X:141-143). Each
-    image's `camera_ns` (the start of its exposure, on its camera's clock) is compared with the pulse count,
-    against the piece's own period: the median single step. Where the two step apart by a whole number of
-    periods and stay apart for `SETTLE_IMAGES` images, that many pulses are missing before the first image
-    of the new level. A shift that comes back sooner is jitter: the goldens' late images step 1.5 and then
-    0.5 periods. A lasting shift down, or one more than `LEVEL_TOLERANCE` from a whole number, refuses the
-    piece. Rows whose image did not come have no `camera_ns` and are skipped.
+    `holes` are the pulses with no row before each row. `on` is True at the rows whose image was taken onto a level:
+    those before which the eye's holes are known, since its footing began. `footings` are the stretches of rows
+    `(start, stop)` through which its comparison ran unbroken, each from its first image. Nothing the eye shows says
+    what was missed between one footing's last image and the next one's first."""
 
-    **The comparison starts again after every jump in the pulse count** (spec section 15.10). The period is a
-    median of whole nanoseconds, so it may be half a nanosecond off; across a jump of Δ pulses that error
-    moves the offset by Δ times it at once, which over about 500 000 pulses would read as a hole. So each
-    stretch between jumps is anchored at its own first seen row, with a level of its own. A caller refuses
-    first any jump that `absent` or `rows_lost` does not explain (`XeyesPiece`), so every jump here is one
-    the recorder told of. A pulse missed exactly at such a jump goes unseen.
+    holes: np.ndarray
+    on: np.ndarray
+    footings: list[tuple[int, int]]
+
+
+def camera_holes(pulse: np.ndarray, came: np.ndarray, camera_ns: np.ndarray,
+                 said: ClockSaid = NOTHING_SAID) -> np.ndarray:
+    """One eye's holes before each row: pulses that have no row, from the camera's own clock (spec section 15.1).
+
+    wl-xeyes places each image at its trigger by the same clock, so a pulse no camera saw has a row, its image come
+    in neither eye. This is the check on that placement, and finds the misses the tracker could not place: both
+    cameras', in a count's first 32 images, or in the 32 after a clock set or a long silence. Each image's
+    `camera_ns` (the start of its exposure, on its camera's clock) is compared with the pulse count, against the
+    piece's own period: the median single step. Where the two step apart by a whole number of periods and stay
+    apart for `SETTLE_IMAGES` images, that many pulses are missing before the first image of the new level. A shift
+    that comes back sooner is jitter. A lasting shift down, or one more than `LEVEL_TOLERANCE` from a whole number,
+    refuses the piece, unless the file says of an image at which it begins that its count was taken. Rows whose
+    image did not come have no `camera_ns` and are skipped, and so are images their camera gave no time of its own.
+
+    **The comparison starts again** where the file says that the camera's clock did (`said.again`, spec section
+    15.15), and **after every jump in the pulse count** (section 15.10). The period is a median of whole
+    nanoseconds, so it may be half a nanosecond off; across a jump of Δ pulses that error moves the offset by Δ
+    times it at once, which over about 500 000 pulses would read as a hole. So each stretch between jumps is
+    anchored at its own first seen row, with a level of its own. A caller refuses first any jump that `absent` or
+    `rows_lost` does not explain (`XeyesPiece`), so every jump here is one the recorder told of. What was missed
+    exactly where the comparison starts again goes unseen by this eye.
     """
-    return _camera_levels(pulse, came, camera_ns)[0]
+    return _camera_levels(pulse, came, camera_ns, said).holes
 
 
-def _camera_levels(pulse: np.ndarray, came: np.ndarray, camera_ns: np.ndarray) -> tuple[np.ndarray, list[int]]:
-    """`camera_holes`, and the rows whose image came but was taken onto no level: jitter, an image that
-    came back within `SETTLE_IMAGES` images. Every other row whose image came is on a level, so the holes
-    before it are known: what `piece_holes` compares between the eyes."""
-    holes = np.zeros(len(pulse), dtype=np.int64)
-    jitter: list[int] = []
-    seen = np.flatnonzero(np.asarray(came) == 1)  # came-0 rows have no camera_ns
+def _camera_levels(pulse: np.ndarray, came: np.ndarray, camera_ns: np.ndarray, said: ClockSaid) -> _Levels:
+    """`camera_holes`, with what `piece_holes` needs to compare the eyes."""
+    n = len(pulse)
+    levels = _Levels(np.zeros(n, dtype=np.int64), np.zeros(n, dtype=bool), [])
+    images = np.flatnonzero(np.asarray(came) == 1)  # came-0 rows have no camera_ns
+    c = np.asarray(camera_ns)[images].astype(np.int64)
+    timed = (c > -NO_TIME_NS) & (c < NO_TIME_NS)
+    seen = images
+    if not timed.all():
+        seen, c = images[timed], c[timed]
+    del timed
     if len(seen) < 2:
-        return holes, jitter
+        return levels
+    again, unsure = (_image_runs(runs, images, seen) for runs in (said.again, said.unsure))
     p = np.asarray(pulse)[seen].astype(np.int64)
-    c = np.asarray(camera_ns)[seen].astype(np.int64)
     single = np.diff(p) == 1
     if not single.any():
         raise PieceRefused("no two images one pulse apart, to measure the camera's period")
+    for first, last in again:  # steps onto and between images on no footing measure nothing
+        single[max(first - 1, 0):last] = False
+    if not single.any():
+        return levels  # its clock never ran from one image to the next: it shows nothing
     period = float(np.median(np.diff(c)[single]))
     del single
     if not period > 0:
         raise PieceRefused("the camera's clock does not move forward from one pulse to the next")
-    bounds = np.unique(np.r_[np.searchsorted(seen, _stretches(pulse)), len(seen)])
-    for a, b in zip(bounds[:-1].tolist(), bounds[1:].tolist()):
-        if b - a < 2:
+    levels.on[seen] = True
+    jumps = _stretches(pulse)
+    bounds = np.r_[np.searchsorted(seen, jumps), len(seen)].tolist()
+    for a, b, stop in zip(bounds[:-1], bounds[1:], [*jumps[1:].tolist(), n]):
+        if a == b:
             continue
         r = (c[a:b] - c[a]) / period  # images ahead of the pulse count
         r -= p[a:b]
         r += p[a]
-        _level_holes(r, seen[a:b], holes, jitter)
-    return holes, jitter
+        starts = _level_holes(r, seen[a:b], levels, _within(again, a, b), _within(unsure, a, b))
+        levels.footings.extend(zip(starts, [*starts[1:], stop]))
+    return levels
 
 
-def _level_holes(r: np.ndarray, rows: np.ndarray, holes: np.ndarray, jitter: list[int]) -> None:
-    """The rule over one stretch: `r[i]` is image i's place ahead of the pulse count, `rows[i]` its row.
-    Each row whose image is taken onto no level is added to `jitter`.
+def _image_runs(runs: tuple[tuple[int, int], ...], images: np.ndarray, seen: np.ndarray) -> list[tuple[int, int]]:
+    """`(row, count)` runs of an eye's images as `(first, last)` indexes into `seen`, its images with a time, in
+    order. A run whose images have no time stands at the first image after it that has one."""
+    out = []
+    for row, count in sorted(runs):
+        first = int(np.searchsorted(images, row))
+        if first >= len(images):
+            continue
+        last = min(first + count, len(images)) - 1
+        ends = [int(np.searchsorted(seen, images[k])) for k in (first, last)]
+        if ends[0] < len(seen):
+            out.append((ends[0], min(ends[1], len(seen) - 1)))
+    return out
+
+
+def _within(runs: list[tuple[int, int]], a: int, b: int) -> deque[tuple[int, int]]:
+    """The parts of `runs` among the images `a` to `b`, counted from `a`."""
+    return deque((max(first, a) - a, min(last, b - 1) - a) for first, last in runs if first < b and last >= a)
+
+
+def _comes_back(r: np.ndarray, i: int, level: float) -> bool:
+    """Whether image `i` stands off `level` and one within `SETTLE_IMAGES` images of it is on it again, nearer to it
+    than to image `i`: a timestamp that was off, and no clock set. wl-xeyes promises that one such timestamp moves
+    nothing after it, though it reports a `camera_clock_set` there."""
+    if abs(r[i] - level) <= LEVEL_TOLERANCE:
+        return False
+    after = r[i + 1:i + SETTLE_IMAGES]
+    off = np.abs(after - level)
+    return bool(((off <= LEVEL_TOLERANCE) & (off < np.abs(after - r[i]))).any())
+
+
+def _level_holes(r: np.ndarray, rows: np.ndarray, levels: _Levels, again: deque[tuple[int, int]],
+                 unsure: deque[tuple[int, int]]) -> list[int]:
+    """The rule over one stretch: `r[i]` is image i's place ahead of the pulse count, `rows[i]` its row. Returns the
+    first row of each footing. Each row whose image is taken onto no level is taken out of `levels.on`.
 
     The level follows its own recent values, so a period a few parts per million off adds up to no hole over
     43 million rows. `recent` holds only the last `SETTLE_IMAGES` values, since only those are read. Where
     the last `SETTLE_IMAGES` images were each taken onto the level in turn, the level is their median, and
     the stretch up to the next image off it is found a block at a time instead of image by image: the same
     rule, give or take nothing, without a Python step per row.
+
+    `again` and `unsure` are the runs of images the file speaks of, as indexes into `r`. Each is passed over to its
+    last image at once, however many it has: each image took its count, so no level holds within it. At the last
+    of an `again` run the comparison starts anew, unless the images after it are back on the level it left.
     """
-    recent = deque([r[0]], maxlen=SETTLE_IMAGES)
+    first = 0
+    while again and again[0][0] <= first:
+        first = max(first, again.popleft()[1])
+    levels.on[rows[:first]] = False
+    starts = [int(rows[first])]
+    recent = deque([r[first]], maxlen=SETTLE_IMAGES)
     taken = 1  # images in a row, up to the one before i, taken onto the level
-    i, n = 1, len(r)
+    named = False  # whether an image since the last one on the level is in an `unsure` run
+    i, n = first + 1, len(r)
     while i < n:
+        while again and again[0][1] < i:
+            again.popleft()
+        stop = again[0][0] if again else n
+        if stop <= i:
+            _, last = again.popleft()
+            level = float(np.median(recent))
+            levels.on[rows[i:last]] = False
+            if _comes_back(r, last, level):
+                levels.on[rows[last]] = False
+                taken = 0
+            else:
+                starts.append(int(rows[last]))
+                recent, taken, named = deque([r[last]], maxlen=SETTLE_IMAGES), 1, False
+            i = last + 1
+            continue
         if taken >= SETTLE_IMAGES:
-            i = _first_off_level(r, i)
-            if i >= n:
-                break
-            recent = deque(r[i - SETTLE_IMAGES:i], maxlen=SETTLE_IMAGES)
+            at = _first_off_level(r, i, stop)
+            if at > i:
+                recent = deque(r[at - SETTLE_IMAGES:at], maxlen=SETTLE_IMAGES)
+                i = at
+            if i >= stop:
+                continue
         level = float(np.median(recent))
         if abs(r[i] - level) <= LEVEL_TOLERANCE:
             recent.append(r[i])
             taken += 1
+            named = False
             i += 1
             continue
         taken = 0
+        while unsure and unsure[0][1] < i:
+            unsure.popleft()
+        if unsure and unsure[0][0] <= i:
+            named = True
+            last = min(unsure[0][1], stop - 1)
+            levels.on[rows[i:last]] = False
+            i = last
         window = r[i:i + SETTLE_IMAGES]
         if len(window) < SETTLE_IMAGES or np.abs(window - r[i]).max() > LEVEL_TOLERANCE:
-            jitter.append(int(rows[i]))
+            levels.on[rows[i]] = False
             i += 1  # comes back within SETTLE_IMAGES images: jitter
             continue
         shift = float(np.median(window)) - level
         k = round(shift)
-        if k < 1 or abs(shift - k) > LEVEL_TOLERANCE:
+        if k >= 1 and abs(shift - k) <= LEVEL_TOLERANCE:
+            levels.holes[rows[i]] = k  # before the first row of the new level
+        elif named:
+            starts.append(int(rows[i]))  # no missed pulse: the back end's count was taken, and said
+        else:
             raise PieceRefused(
                 f"the camera's clock moves {shift:+.2f} periods against the pulses at row {int(rows[i])}, and stays")
-        holes[rows[i]] = k  # before the first row of the new level
-        recent = deque(window, maxlen=SETTLE_IMAGES)
+        recent, named = deque(window, maxlen=SETTLE_IMAGES), False
         i += 1
+    return starts
 
 
-def piece_holes(rows: np.ndarray) -> np.ndarray:
+def piece_holes(rows: np.ndarray, said: dict[str, ClockSaid] | None = None) -> np.ndarray:
     """The holes before each row of a piece, by both eyes' cameras, which must agree. An eye that saw fewer
-    than 2 images in the piece is left out.
+    than 2 images in the piece, or whose camera gave them no time, is left out. `said` is what the file says of each
+    eye's clock.
 
     Each eye puts a hole before its own first image of the new level, so where one eye's image of that row
     did not come, or came late, the eyes put one hole a row or more apart. The eyes are compared only where
-    each knows the holes before a row: the rows whose image it took onto a level (`_camera_levels`). See
-    `_agreed_holes`."""
+    each knows the holes before a row: the rows whose image it took onto a level. See `_agreed_holes`."""
     found = []
     for eye in EYES:
-        came = rows[f"{eye}_came"]
-        if np.count_nonzero(came == 1) < 2:
-            continue
-        holes, jitter = _camera_levels(rows["pulse"], came, rows[f"{eye}_camera_ns"])
-        on_level = came == 1
-        on_level[jitter] = False
-        found.append((holes, on_level))
+        levels = _camera_levels(rows["pulse"], rows[f"{eye}_came"], rows[f"{eye}_camera_ns"],
+                                (said or {}).get(eye, NOTHING_SAID))
+        if levels.footings:
+            found.append(levels)
     if not found:
         return np.zeros(len(rows), dtype=np.int64)
     if len(found) == 1:
-        return found[0][0]
+        return found[0].holes
     return _agreed_holes(*found)
 
 
@@ -612,32 +869,89 @@ def _last(on: np.ndarray, start: int) -> int | None:
     return start + len(on) - 1 - int(on[::-1].argmax()) if on.any() else None
 
 
-def _agreed_holes(left: tuple[np.ndarray, np.ndarray], right: tuple[np.ndarray, np.ndarray]) -> np.ndarray:
-    """One piece's holes from two eyes' `(holes, on_level)`, or refused where the eyes disagree.
+def _first_both(left: np.ndarray, right: np.ndarray, start: int, stop: int) -> int | None:
+    """The first row from `start` to `stop` that both eyes took."""
+    for at in range(start, stop, _LEVEL_BLOCK):
+        end = min(at + _LEVEL_BLOCK, stop)
+        if (row := _first(left[at:end] & right[at:end], at)) is not None:
+            return row
+    return None
 
-    An eye's holes up to a row it took onto a level are what its camera shows before that row. So at a row
-    both eyes took, the two counts must be equal; and over the rows either eye took, in order, the count
-    must never fall. The agreed holes go where that count rises: before the first row of the new level
-    either eye took, after the last row of the old level either eye took. The counts change only at the
-    eyes' own holes, which are few, so the rows are read only between them."""
-    (left_holes, left_on), (right_holes, right_on) = left, right
-    n = len(left_holes)
-    at = np.union1d(np.flatnonzero(left_holes), np.flatnonzero(right_holes))
-    left_count = np.r_[0, np.cumsum(left_holes[at])]
-    right_count = np.r_[0, np.cumsum(right_holes[at])]
-    bounds = np.r_[0, at, n].tolist()
+
+class _Counted:
+    """One eye's holes as a count over the piece: what it adds up itself, and what `base` puts under each footing."""
+
+    def __init__(self, levels: _Levels):
+        self.on, self.footings = levels.on, levels.footings
+        self.at = np.flatnonzero(levels.holes)
+        self._own = np.r_[0, np.cumsum(levels.holes[self.at])]
+        self._starts = [start for start, _ in self.footings]
+        self.base: list[int] = []
+
+    def own(self, row: int) -> int:
+        """Its own holes up to `row`, that before `row` included."""
+        return int(self._own[np.searchsorted(self.at, row, side="right")])
+
+    def footing(self, row: int) -> int:
+        """The last footing that began at `row` or before; -1 for none."""
+        return bisect_right(self._starts, row) - 1
+
+    def stood(self, row: int) -> int:
+        """The count before `row`, by the last footing that has its base: 0 before any has."""
+        if not self.base:
+            return 0
+        return self.base[-1] + self.own(min(row, self.footings[len(self.base) - 1][1]) - 1)
+
+    def count(self, row: int) -> int:
+        """The piece's holes up to `row`, by this eye. Needs the footing's base."""
+        k = self.footing(row)
+        return 0 if k < 0 else self.base[k] + self.own(row)
+
+
+def _put_on_one_count(eyes: tuple[_Counted, _Counted]) -> None:
+    """Give each footing of each eye its base, so that both eyes count the piece's holes (spec section 15.20).
+
+    In the order the footings begin: a footing's count is set equal to the other eye's at the first row both took
+    while the other's comparison ran on through its beginning. So what was missed before it comes from the eye that
+    kept its footing. Where there is no such row (both eyes start again at a jump, or the other started again before
+    they met), nothing says what was missed, and the count goes on from where it stood."""
+    order = sorted((start, stop, k) for k, eye in enumerate(eyes) for start, stop in eye.footings)
+    for start, stop, k in order:
+        eye, other = eyes[k], eyes[1 - k]
+        met = None
+        if (j := min(other.footing(start), len(other.base) - 1)) >= 0 and other.footings[j][1] > start:
+            met = _first_both(eye.on, other.on, start, min(stop, other.footings[j][1]))
+        if met is not None:
+            eye.base.append(other.base[j] + other.own(met) - eye.own(met))
+        else:
+            eye.base.append(max(e.stood(start) for e in eyes) - eye.own(start))
+
+
+def _agreed_holes(left: _Levels, right: _Levels) -> np.ndarray:
+    """One piece's holes from the two eyes' levels, or refused where the eyes disagree.
+
+    An eye's own holes are counted from its footing's first image: what its camera shows before a row it took onto
+    a level is known only as far back as that, since at a jump, or where its clock started again, it shows nothing
+    of what was missed. `_put_on_one_count` puts the footings of both eyes on one count. Then at a row both eyes
+    took, the two counts must be equal; and over the rows either eye took, in order, the count must never fall. The
+    agreed holes go where that count rises: before the first row of the new level either eye took, after the last
+    row of the old level either eye took. The counts change only at the eyes' own holes and footings, which are few,
+    so the rows are read only between them."""
+    eyes = (_Counted(left), _Counted(right))
+    _put_on_one_count(eyes)
+    n = len(left.holes)
+    at = np.unique(np.r_[0, n, *(eye.at for eye in eyes), *([start for start, _ in eye.footings] for eye in eyes)])
+    bounds = at.astype(np.int64).tolist()
     agreed = np.zeros(n, dtype=np.int64)
     before = 0  # the count at the last row either eye took
-    for j, (start, stop) in enumerate(zip(bounds[:-1], bounds[1:])):
-        if start == stop:
-            continue
-        lo_on, hi_on = left_on[start:stop], right_on[start:stop]
-        lo, hi = int(left_count[j]), int(right_count[j])
+    for start, stop in zip(bounds[:-1], bounds[1:]):
+        lo_on, hi_on = left.on[start:stop], right.on[start:stop]
+        lo, hi = (eye.count(start) for eye in eyes)
         if lo > hi:
             lo, hi, lo_on, hi_on = hi, lo, hi_on, lo_on
         if lo == hi:
             firsts = [row for row in (_first(lo_on, start), _first(hi_on, start)) if row is not None]
-            levels = [(min(firsts), lo)] if firsts else []
+            found = [(min(firsts), lo)] if firsts else []
         else:
             # Between the eyes' holes they count differently: no row both took, and every row taken by the
             # eye that counts fewer before every row taken by the eye that counts more.
@@ -646,9 +960,9 @@ def _agreed_holes(left: tuple[np.ndarray, np.ndarray], right: tuple[np.ndarray, 
             last_lo, first_hi = _last(lo_on, start), _first(hi_on, start)
             if last_lo is not None and first_hi is not None and last_lo > first_hi:
                 raise PieceRefused("the two eyes' cameras disagree on how many pulses no camera saw")
-            levels = [(row, count) for row, count in ((_first(lo_on, start), lo), (first_hi, hi))
-                      if row is not None]
-        for row, count in levels:
+            found = [(row, count) for row, count in ((_first(lo_on, start), lo), (first_hi, hi))
+                     if row is not None]
+        for row, count in found:
             if count < before:
                 raise PieceRefused("the two eyes' cameras disagree on how many pulses no camera saw")
             agreed[row] += count - before
@@ -696,10 +1010,56 @@ class XeyesPiece:
         """The piece's holes before each row, once it is proven not to contradict itself."""
         self._check_pulses()
         self._check_marks()
-        return piece_holes(self.recording.rows[self.rows])
+        self._check_arrivals()
+        return piece_holes(self.recording.rows[self.rows], self._clock_said())
+
+    @cached_property
+    def _clock_lines(self) -> tuple[ClockLine, ...]:
+        """The lines of `events.jsonl` that name a row of this piece."""
+        recording = self.recording
+        return tuple(line for line in recording._clock_lines
+                     if line.row is not None and recording._pieces[line.piece].rows == self.rows)
+
+    def _clock_said(self) -> dict[str, ClockSaid]:
+        lines = self._clock_lines
+        return {eye: ClockSaid(again=tuple(sorted(x.run for x in lines if x.eye == eye and x.starts_again)),
+                               unsure=tuple(sorted(x.run for x in lines if x.eye == eye and x.count_taken)))
+                for eye in EYES}
+
+    def arrivals_apart(self, line: ClockLine) -> int | None:
+        """The least difference, in ns, between the two eyes' `arrived_ns` over the next `ARRIVAL_ROWS` rows after
+        the row `line` names in which both eyes' images came; None where there is no such row.
+
+        The named image itself is left out: it is the one that may have come late, and an eye one trigger late whose
+        image is late by most of a period looks near the other eye's in that row alone."""
+        least, left = None, ARRIVAL_ROWS
+        at = self.rows.start + line.row + 1
+        while at < self.rows.stop and left:
+            block = slice(at, min(at + _LEVEL_BLOCK, self.rows.stop))
+            both = np.ones(block.stop - block.start, dtype=bool)
+            arrived = [np.array(self.recording._column(f"{eye}_arrived_ns", block)) for eye in EYES]
+            for eye, moment in zip(EYES, arrived):
+                both &= (self.recording._column(f"{eye}_came", block) == 1) & (moment != 0)  # 0: not known
+            rows = np.flatnonzero(both)[:left]
+            if rows.size:
+                apart = int(np.abs(arrived[0][rows] - arrived[1][rows]).min())
+                least = apart if least is None else min(least, apart)
+                left -= rows.size
+            at = block.stop
+        return least
+
+    def _check_arrivals(self) -> None:
+        """After a silence the tracker could not place by a camera's clock, the two eyes must stand on one trigger:
+        their images arrive within half a period of each other (spec section 15.17)."""
+        period_ns = 1e9 / self.recording.rate_hz
+        for line in self._clock_lines:
+            if line.of_silence and (apart := self.arrivals_apart(line)) is not None and apart > period_ns / 2:
+                raise PieceRefused(
+                    f"after the silence before pulse {line.pulse} the two eyes' images come {apart / period_ns:.2f} "
+                    "periods apart at the least: the eyes stand on different triggers")
 
     def _check_pulses(self) -> None:
-        """Pulses that go back, or jump where no `absent` and no lost rows explain it (P:510-518)."""
+        """Pulses that go back, or jump where no `absent` and no lost rows explain it."""
         recording = self.recording
         for block in _blocks(self.rows.start, self.rows.stop):
             rows, before, after, run, absent = recording._breaks(block)
@@ -716,7 +1076,7 @@ class XeyesPiece:
 
     def _check_marks(self) -> None:
         """A number is there exactly where its live mark is good, and a refused one only where it is not
-        (X:61-67, P:526-534)."""
+        ("How to read a row")."""
         rows = self.recording.rows
         for eye in EYES:
             for signal in _SIGNALS:
@@ -733,7 +1093,7 @@ class XeyesPiece:
 
     def offsets(self) -> np.ndarray:
         """Each row's sample index from the piece's first, with holes: the pulse count, and the pulses the
-        cameras' clocks show no camera saw."""
+        cameras' clocks show that have no row."""
         holes = self._holes
         pulse = self._column("pulse")
         offsets = pulse.astype(np.int64)
@@ -747,7 +1107,7 @@ class XeyesPiece:
         return tuple(FrameGap(row=int(k), n_missing=int(step[k] - 1)) for k in np.flatnonzero(step > 1))
 
     def barcode_bits(self) -> np.ndarray:
-        """The header `barcode`, inverted where `live.json` says the line is; 2 (unknown) stays 2 (X:182)."""
+        """The header `barcode`, inverted where `live.json` says the line is; 2 (unknown) stays 2."""
         self._holes  # noqa: B018 -- refuses a piece that contradicts itself
         bits = self._column("barcode").astype(np.uint8)
         if (self.recording.about.get("barcode") or {}).get("inverted"):

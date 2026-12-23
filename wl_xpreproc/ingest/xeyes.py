@@ -31,7 +31,7 @@ from wl_xpreproc.eye.xeyes import (
 
 RECORDINGS_FILENAME = "recordings.json"
 
-# What `recordings.json` calls a recording (X:552-558).
+# What `recordings.json` calls a recording (wl-xeyes' `docs/contracts/xeyes-files.md`, "`recordings.json`").
 WHOLE, MISSING, EMPTY = "whole", "missing", "empty"
 STATES = (WHOLE, MISSING, EMPTY)
 
@@ -65,7 +65,7 @@ def check_xeyes(xeyes_dir: Path, session_id: str) -> tuple[Refusal | None, list[
     - each recording's `state` is `whole`, `missing` or `empty`; a `missing` or `empty` one is noted;
     - each `whole` recording's folder has a `live.json` this code reads;
     - `session` in `recordings.json` and each `live.json` is `session_id`, or null, which is noted once per
-      recording (`recordings.json`'s null adds none: it is null whenever its recordings name none, X:546).
+      recording (`recordings.json`'s null adds none: it is null whenever its recordings name none).
     - every numbered folder holding a `live.json` is one `recordings.json` calls `whole`, so each folder a later
       stage reads (`eye.xeyes.read_xeyes`) has had its version and its session checked here;
     - a fault of the disk (a file that cannot be looked at) refuses as unreadable, never raises.
