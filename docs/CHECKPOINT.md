@@ -2027,7 +2027,7 @@ again. What is still unblocked, and why, is in
 **CORRECTED 2026-12-23: no NI card has been ordered, and no server is in hand or on order** (the lab
 owner, that day). This paragraph said since 2026-08-23 that the NI cards were ordered and the compute
 machine was bought or on order. The cards are still the longest-lead purchase on §12's list: buying
-starts in January 2027 and NI quotes 12-13 weeks, so no real NI recording before about April 2027. The
+starts in January 2027, and NI quotes 8-9 weeks for the task card and 12-13 for the signal card, so no real NI recording before about April 2027. The
 P6000 spike waits for the compute machine, and gates nothing else in Phase 2b.
 
 ---
@@ -2365,9 +2365,9 @@ leaves something behind that does:
 
 - **Item 4 is closed (2026-08-13).** MonkeyLogic declares behavioral-code lines multiline
   with no cap, so **the 16-bit protocol was never at risk** and no frozen contract moved.
-  What it left behind is a *procurement clock*: the task-PC board is an **NI PCIe-6343** (§12,
-  corrected 2026-08-16 from the 6363), whose lead time is the least slack of any purchase on that
-  list against January and wants re-confirming for the corrected model. The 6321/6323 went end-of-life 31 Dec 2024 — and the 6323 is the board
+  What it left behind is a *procurement clock*: the task-PC board is an **NI PCIe-6353** (§12;
+  the owner's choice of 2026-12-23, for NI's 8-9 weeks, in place of the PCIe-6343). The signal card, the
+  PXIe-6353 at 12-13 weeks, now has the least slack on that list. The 6321/6323 went end-of-life 31 Dec 2024 — and the 6323 is the board
   NIMH's own documentation uses in its examples, so it is easy to inherit by accident.
 - **Items 9 and 10 are closed (2026-08-13), and together they hand Phase 1c a requirement.**
   Block rows are created by the session planner in wl.works; wl-xpreproc cross-validates its
