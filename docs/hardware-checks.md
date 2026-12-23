@@ -71,7 +71,7 @@ section lists what the sweep could not judge. Rows 9a, 15a, 16b, 17a, 18a and 18
 
 | # | Waits on | The check | What it settles | Source |
 |---|---|---|---|---|
-| 31 | The behaviour-camera package (wl-xcamacq, wl-camacq until 2026-12-12; registered, no repository yet) | Each video file's start and end on the camera computer's wall clock, with its synchronisation state, in the sidecar. | Telling a camera file that ran after a partial box stopped from a dead barcode cable (amendment 65's camera half). Until then a camera file with no barcode under the NI fails the session. | amendment 83 |
+| 31 | The behaviour-camera package (wl-xspectator, wl-xcamacq until 2026-12-23 and wl-camacq until 2026-12-12; registered, no repository yet) | Each video file's start and end on the camera computer's wall clock, with its synchronisation state, in the sidecar. | Telling a camera file that ran after a partial box stopped from a dead barcode cable (amendment 65's camera half). Until then a camera file with no barcode under the NI fails the session. | amendment 83 |
 | 32 | The same package | Its real sidecar. Our contract still requires `trigger_source` `syncbox`, but wl-sync voided camera triggers on 2026-08-16: the cameras free-run and record the barcode line. Also `bcam`'s per-frame digital field names, and the optional `digital_line` and `frame_rate_hz` fields, which no one has told the camera project about. | `contracts/sidecar.py`, `extract_bcam` and bcam alignment, which is "specified and unavailable" until both fields are emitted. | amendment 83; `docs/superpowers/specs/2026-08-16-phase-1c4-timebase-design.md:425` |
 
 ## wl-xcon live sessions
