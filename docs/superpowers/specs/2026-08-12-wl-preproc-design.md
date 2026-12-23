@@ -1370,6 +1370,12 @@ So three of five fold into existing phases at near-zero marginal cost, and two a
 > models.** It is carried here as an order of magnitude, not a fact. Re-confirm at the point of
 > ordering — a number carried across a model change rather than re-measured is the defect class
 > this document tracks.
+
+> **Task card changed 2026-12-23 to the PCIe-6353** (the lab owner's choice, for lead time: NI quotes
+> 8-9 weeks for it, against 12-13), in place of the PCIe-6343 named above. The recording card stays the
+> PXIe-6353, still at 12-13 weeks. So both cards are now a 6353, one PCIe and one PXIe, in different
+> machines, and a model number alone no longer says which is meant. No code or fixture here reads the
+> model. None has been ordered yet.
 - **The task PC is Windows x64.** Not a preference — NIMH MonkeyLogic ships its DAQ layer only as `mdqmex.mexw64`, so there is no other target.
 - **Raspberry Pi 5** per rig, plus one for bench PIO development. Not Pi 4 — `pigpio` is Pi-4-only and unmaintained (§4.3).
 - **Intan I/O expander** at the main rig; base RHS suffices at a satellite rig (barcode + strobe = 2 lines).

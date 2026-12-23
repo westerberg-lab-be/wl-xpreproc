@@ -95,7 +95,7 @@ section lists what the sweep could not judge. Rows 9a, 15a, 16b, 17a, 18a and 18
 
 | # | Waits on | The check | What it settles | Source |
 |---|---|---|---|---|
-| 40 | Ordering | The 12-13 week lead time for the NI PCIe-6343 and PXIe-6353. It was measured for the 6363. The cards were reported ordered on 2026-08-23. | Delivery against January 2027. | `docs/superpowers/specs/2026-08-12-wl-preproc-design.md:1369` |
+| 40 | Ordering | The lead times NI quotes: 8-9 weeks for the task card, 12-13 for the signal card, a PXIe-6353. The task card is a PCIe-6353 (the owner's choice of 2026-12-23, for its shorter lead time; the PCIe-6343 until then). **No NI card has been ordered (the lab owner, 2026-12-23)**; this row said "reported ordered on 2026-08-23" until then. | The order, and delivery against those times: buying starts in January 2027, so no real NI recording before about April 2027. | `docs/superpowers/specs/2026-08-12-wl-preproc-design.md:1369` |
 | 41 | The breakout board, in layout at wl-sync on 2026-11-21 | The board's lead time, and the event-protocol bench test end to end. | Whether the board's schedule is real. Items 15-18, 15a, 16b and 17a wait on it. | `docs/handoffs/2026-08-13-syncbox-pcb-brief.md:105`, `:117`; wl-sync `wl.yaml` |
 
 ## Not judged by the sweep
