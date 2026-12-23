@@ -242,6 +242,22 @@ def _discard(key: dict) -> None:
         Path(path).unlink(missing_ok=True)
 
 
+def discard_tier_d(session_key: dict) -> int:
+    """Remove the session's `NwbFile` rows refused because it was at tier D,
+    so the daemon's next pass builds each; how many. For `wlxpp waive-eye`,
+    once the session has a better tier (design spec
+    `2026-12-23-eye-waiver-design.md` section 5). A row refused for another
+    reason, and a file that was written, stay."""
+    from wl_xpreproc.nwb.gather import TIER_D_REFUSAL
+    from wl_xpreproc.schema import nwb as nwb_schema
+
+    keys = (nwb_schema.NwbFile & {k: session_key[k] for k in ("subject", "session_datetime")}
+            & {"status": "refused", "reason": TIER_D_REFUSAL}).keys()
+    for key in keys:
+        _discard(key)
+    return len(keys)
+
+
 def run_stage(nwb_root: Path, freed: list[dict] | None = None) -> tuple[int, list[str]]:
     """The daemon's `_nwb_stage`: every activation without an `NwbFile` row,
     skipping freed sessions, superseded activations (a replacement arrived

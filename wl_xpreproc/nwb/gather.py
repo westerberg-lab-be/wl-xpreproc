@@ -90,6 +90,11 @@ class Gathered:
     eye_notes: list[str] = dataclasses.field(default_factory=list)
 
 
+#: Why a session at tier D has no file. `build.discard_tier_d` finds those rows
+#: by it, once a waiver has given the session another tier.
+TIER_D_REFUSAL = "timing tier D: no trustworthy session time"
+
+
 def _run_set(activation_key: dict, session_key: dict) -> list[dict]:
     """The file's runs (`request.ActivationRun`), measured (`core.Run`), with
     wl.works' id for each and the rig's name for its task (design spec
@@ -1241,7 +1246,7 @@ def gather(activation_key: dict) -> Gathered:
     if not provenance:
         raise Refused("no TimingProvenance row: the session has no session time yet")
     if provenance[0]["tier"] == "D":
-        raise Refused("timing tier D: no trustworthy session time")
+        raise Refused(TIER_D_REFUSAL)
     run_rows = _run_set(key, session_key)
     if not run_rows:
         raise Refused(f"no runs in the {activation['role']} activation's run set")

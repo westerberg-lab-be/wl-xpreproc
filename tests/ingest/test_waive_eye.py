@@ -101,3 +101,85 @@ def test_a_waived_folder_that_can_be_read_again_is_used(held):
     _edit_recordings(layout, format="xeyes-recordings")
     assert _outcome(root, layout, prefix) is Outcome.INGESTED
     assert eye.eye_system(key) == XEYES_SYSTEM and len(ingest.EyeWaiver & key) == 1
+
+
+# --- The command, before landing ----------------------------------------------------------------------------------
+
+
+def _waive(layout, prefix, **update):
+    from wl_xpreproc.ingest.waive_eye import waive_eye
+
+    return waive_eye(layout.dir, **{"actor": "J. W.", "reason": "the tracker's disk failed", "prefix": prefix,
+                                    **update})
+
+
+def _refused(layout, key, prefix) -> str:
+    """The words the command refuses in, having stored and landed nothing."""
+    from wl_xpreproc.ingest.without import Refused
+
+    with pytest.raises(Refused) as raised:
+        _waive(layout, prefix)
+    assert not len(ingest.EyeWaiver & key) and not len(ingest.Ingestion & key)
+    return str(raised.value)
+
+
+def test_the_command_lands_a_session_whose_folder_cannot_be_read(held, monkeypatch):
+    root, layout, key, prefix = held
+    monkeypatch.chdir(root)
+    at = datetime.datetime(2026, 12, 23, 11, 30, 5, 900000, tzinfo=datetime.UTC)
+    relative = SessionLayout(type(root)("."), layout.session_id)
+    done = _waive(relative, prefix, now=at)
+    fault = waiver.Fault(XEYES_SYSTEM, "", waiver.FOLDER_UNREADABLE, _words(layout))
+    assert (done.faults, done.outcome, done.tier, done.holds) == ([fault], Outcome.INGESTED, None, [])
+    row = (ingest.EyeWaiver & key).fetch1()
+    assert (row["actor"], row["reason"], row["recorded_at"]) == (
+        "J. W.", "the tracker's disk failed", datetime.datetime(2026, 12, 23, 11, 30, 5))
+    assert row["session_dir"] == (ingest.Ingestion & key).fetch1("session_dir") and row["session_dir"][0] == "/"
+
+
+def test_a_transfer_that_has_not_finished_is_not_waived(held):
+    """An unreadable folder may only be half copied."""
+    _root, layout, key, prefix = held
+    layout.done_marker(XEYES_SYSTEM).unlink()
+    assert "transfer is not finished" in _refused(layout, key, prefix)
+
+
+def test_another_sessions_folder_is_not_waived(held):
+    _root, layout, key, prefix = held
+    _edit_recordings(layout, format="xeyes-recordings", session="2027-01-14_02")
+    assert "2027-01-14_02" in _refused(layout, key, prefix)
+
+
+def test_two_trackers_are_not_waived(held):
+    from wl_xpreproc.synth.ohdpi import write_ohdpi
+    from wl_xpreproc.synth.timeline import build_timeline
+
+    _root, layout, key, prefix = held
+    layout.system_dir(OPENIRIS_SYSTEM).mkdir()
+    write_ohdpi(layout.system_dir(OPENIRIS_SYSTEM), RECIPES["xeyes"], build_timeline(RECIPES["xeyes"]), drift_ppm=0.0)
+    assert "both eye trackers" in _refused(layout, key, prefix)
+
+
+def test_a_session_no_eye_fault_holds_is_refused(held):
+    _root, layout, key, prefix = held
+    _edit_recordings(layout, format="xeyes-recordings")
+    assert "no eye fault" in _refused(layout, key, prefix)
+
+
+def test_a_folder_that_is_not_there_is_refused(held):
+    root, _layout, key, prefix = held
+    assert "rehydrate" in _refused(SessionLayout(root, "2027-01-01_09"), key, prefix)
+
+
+def test_the_command_line_says_what_it_waived(held, capsys):
+    from wl_xpreproc.cli.main import main
+
+    _root, layout, key, prefix = held
+    args = ["waive-eye", "--session", str(layout.dir), "--actor", "J. W.", "--reason", "r", "--prefix", prefix]
+    assert main(args) == 0
+    said = capsys.readouterr().out
+    assert f"waived: xeyes (folder_unreadable): {_words(layout)}" in said and "ingested" in said
+    # Landed now, and not timed: its faults are not all known.
+    assert main(args) == 1
+    assert "refusing: its timing is not worked out yet" in capsys.readouterr().out
+    assert len(ingest.EyeWaiver & key) == 1
