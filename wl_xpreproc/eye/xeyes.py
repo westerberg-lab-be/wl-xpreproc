@@ -484,7 +484,10 @@ class Recording:
         """Every `camera_clock_set` and `trigger_unsure` of `events.jsonl`, in order, each with the row it names.
 
         A line is written after its images, so it can carry a later `run` of its count than its row does: the row is
-        found by the `run`'s piece, then by `pulse` in that piece (spec section 15.18)."""
+        found by the `run`'s piece, then by `pulse` in that piece (spec section 15.18). A line written across a
+        count's start over carries the run of the wrong count. Where that count's piece has no such pulse no row is
+        found; where it has, the wrong image is named, and a piece whose clock did move goes unexplained and is
+        refused: never read wrong."""
         lines = [e for e in self.events if e.get("event") in ("camera_clock_set", "trigger_unsure")]
         out = []
         for event in lines:
@@ -543,12 +546,15 @@ class Recording:
         eye = f"the {line.eye} eye's" if line.eye in EYES else "an unnamed eye's"
         count = "" if line.count is None else f" (count {line.count})"
         if line.event == "camera_clock_set":
-            text = f"{eye} camera clock starts again at {pulse}{count}: {line.why}"
+            text = f"wl-xeyes reports {eye} camera clock set at {pulse}{count}: {line.why}"
         else:
             text = f"{eye} images from {pulse} on{count} may stand on another trigger: {line.why}"
         if line.row is None:
             return f"{text}; no row of it was found"
-        if line.of_silence and self._pieces[line.piece].arrivals_apart(line) is None:
+        if line.event == "camera_clock_set" and line.starts_again:
+            return (f"{text}; that eye is compared anew from there, unless its next images are back on the old "
+                    "level")
+        if line.of_silence and not self._pieces[line.piece].a_pair_follows(line):
             return f"{text}; no later row has both eyes' images, so their arrivals were not compared"
         return text
 
@@ -655,11 +661,13 @@ class _Levels:
     `holes` are the pulses with no row before each row. `on` is True at the rows whose image was taken onto a level:
     those before which the eye's holes are known, since its footing began. `footings` are the stretches of rows
     `(start, stop)` through which its comparison ran unbroken, each from its first image. Nothing the eye shows says
-    what was missed between one footing's last image and the next one's first."""
+    what was missed between one footing's last image and the next one's first. `restarts` are the rows of those that
+    began by the file's word, not at the piece's start or a jump."""
 
     holes: np.ndarray
     on: np.ndarray
     footings: list[tuple[int, int]]
+    restarts: list[int]
 
 
 def camera_holes(pulse: np.ndarray, came: np.ndarray, camera_ns: np.ndarray,
@@ -690,7 +698,7 @@ def camera_holes(pulse: np.ndarray, came: np.ndarray, camera_ns: np.ndarray,
 def _camera_levels(pulse: np.ndarray, came: np.ndarray, camera_ns: np.ndarray, said: ClockSaid) -> _Levels:
     """`camera_holes`, with what `piece_holes` needs to compare the eyes."""
     n = len(pulse)
-    levels = _Levels(np.zeros(n, dtype=np.int64), np.zeros(n, dtype=bool), [])
+    levels = _Levels(np.zeros(n, dtype=np.int64), np.zeros(n, dtype=bool), [], [])
     images = np.flatnonzero(np.asarray(came) == 1)  # came-0 rows have no camera_ns
     c = np.asarray(camera_ns)[images].astype(np.int64)
     timed = (c > -NO_TIME_NS) & (c < NO_TIME_NS)
@@ -761,7 +769,8 @@ def _comes_back(r: np.ndarray, i: int, level: float) -> bool:
 def _level_holes(r: np.ndarray, rows: np.ndarray, levels: _Levels, again: deque[tuple[int, int]],
                  unsure: deque[tuple[int, int]]) -> list[int]:
     """The rule over one stretch: `r[i]` is image i's place ahead of the pulse count, `rows[i]` its row. Returns the
-    first row of each footing. Each row whose image is taken onto no level is taken out of `levels.on`.
+    first row of each footing, and adds those that `again` or `unsure` began to `levels.restarts`. Each row whose
+    image is taken onto no level is taken out of `levels.on`.
 
     The level follows its own recent values, so a period a few parts per million off adds up to no hole over
     43 million rows. `recent` holds only the last `SETTLE_IMAGES` values, since only those are read. Where
@@ -773,11 +782,13 @@ def _level_holes(r: np.ndarray, rows: np.ndarray, levels: _Levels, again: deque[
     last image at once, however many it has: each image took its count, so no level holds within it. At the last
     of an `again` run the comparison starts anew, unless the images after it are back on the level it left.
     """
-    first = 0
+    first, told = 0, False
     while again and again[0][0] <= first:
-        first = max(first, again.popleft()[1])
+        first, told = max(first, again.popleft()[1]), True
     levels.on[rows[:first]] = False
     starts = [int(rows[first])]
+    if told:
+        levels.restarts.append(starts[0])
     recent = deque([r[first]], maxlen=SETTLE_IMAGES)
     taken = 1  # images in a row, up to the one before i, taken onto the level
     named = False  # whether an image since the last one on the level is in an `unsure` run
@@ -795,6 +806,7 @@ def _level_holes(r: np.ndarray, rows: np.ndarray, levels: _Levels, again: deque[
                 taken = 0
             else:
                 starts.append(int(rows[last]))
+                levels.restarts.append(starts[-1])
                 recent, taken, named = deque([r[last]], maxlen=SETTLE_IMAGES), 1, False
             i = last + 1
             continue
@@ -831,6 +843,7 @@ def _level_holes(r: np.ndarray, rows: np.ndarray, levels: _Levels, again: deque[
             levels.holes[rows[i]] = k  # before the first row of the new level
         elif named:
             starts.append(int(rows[i]))  # no missed pulse: the back end's count was taken, and said
+            levels.restarts.append(starts[-1])
         else:
             raise PieceRefused(
                 f"the camera's clock moves {shift:+.2f} periods against the pulses at row {int(rows[i])}, and stays")
@@ -847,14 +860,19 @@ def piece_holes(rows: np.ndarray, said: dict[str, ClockSaid] | None = None) -> n
     Each eye puts a hole before its own first image of the new level, so where one eye's image of that row
     did not come, or came late, the eyes put one hole a row or more apart. The eyes are compared only where
     each knows the holes before a row: the rows whose image it took onto a level. See `_agreed_holes`."""
-    found = []
-    for eye in EYES:
-        levels = _camera_levels(rows["pulse"], rows[f"{eye}_came"], rows[f"{eye}_camera_ns"],
-                                (said or {}).get(eye, NOTHING_SAID))
-        if levels.footings:
-            found.append(levels)
+    return _holes_of(_eyes_levels(rows, said or {}), len(rows))
+
+
+def _eyes_levels(rows: np.ndarray, said: dict[str, ClockSaid]) -> dict[str, _Levels]:
+    return {eye: _camera_levels(rows["pulse"], rows[f"{eye}_came"], rows[f"{eye}_camera_ns"],
+                                said.get(eye, NOTHING_SAID)) for eye in EYES}
+
+
+def _holes_of(eyes: dict[str, _Levels], n_rows: int) -> np.ndarray:
+    """`piece_holes`, from what each eye's clock shows."""
+    found = [levels for levels in eyes.values() if levels.footings]
     if not found:
-        return np.zeros(len(rows), dtype=np.int64)
+        return np.zeros(n_rows, dtype=np.int64)
     if len(found) == 1:
         return found[0].holes
     return _agreed_holes(*found)
@@ -1010,8 +1028,9 @@ class XeyesPiece:
         """The piece's holes before each row, once it is proven not to contradict itself."""
         self._check_pulses()
         self._check_marks()
-        self._check_arrivals()
-        return piece_holes(self.recording.rows[self.rows], self._clock_said())
+        eyes = _eyes_levels(self.recording.rows[self.rows], self._clock_said())
+        self._check_arrivals(eyes)
+        return _holes_of(eyes, self.n_rows)
 
     @cached_property
     def _clock_lines(self) -> tuple[ClockLine, ...]:
@@ -1026,37 +1045,91 @@ class XeyesPiece:
                                unsure=tuple(sorted(x.run for x in lines if x.eye == eye and x.count_taken)))
                 for eye in EYES}
 
-    def arrivals_apart(self, line: ClockLine) -> int | None:
-        """The least difference, in ns, between the two eyes' `arrived_ns` over the next `ARRIVAL_ROWS` rows after
-        the row `line` names in which both eyes' images came; None where there is no such row.
+    def _run_ends(self, line: ClockLine) -> int:
+        """The row of the last image a line speaks of. A silence is before one of them, so every later image is after
+        the one that followed it, which is the one that may have come late."""
+        row, left = line.run
+        came = self._column(f"{line.eye}_came")
+        at, size = row, 2 * ARRIVAL_ROWS
+        while at < self.n_rows:
+            images = at + np.flatnonzero(came[at:at + size] == 1)
+            if len(images) >= left:
+                return int(images[left - 1])
+            left -= len(images)
+            row = int(images[-1]) if len(images) else row
+            at, size = at + size, min(4 * size, _BLOCK)
+        return row
 
-        The named image itself is left out: it is the one that may have come late, and an eye one trigger late whose
-        image is late by most of a period looks near the other eye's in that row alone."""
-        least, left = None, ARRIVAL_ROWS
-        at = self.rows.start + line.row + 1
-        while at < self.rows.stop and left:
-            block = slice(at, min(at + _LEVEL_BLOCK, self.rows.stop))
+    def _pairs(self, start: int, stop: int) -> np.ndarray:
+        """The first `ARRIVAL_ROWS` rows from `start` to `stop` in which both eyes' images came and say when."""
+        found, left, size = [], ARRIVAL_ROWS, 2 * ARRIVAL_ROWS
+        while start < stop and left:
+            block = slice(start, min(start + size, stop))
             both = np.ones(block.stop - block.start, dtype=bool)
-            arrived = [np.array(self.recording._column(f"{eye}_arrived_ns", block)) for eye in EYES]
-            for eye, moment in zip(EYES, arrived):
-                both &= (self.recording._column(f"{eye}_came", block) == 1) & (moment != 0)  # 0: not known
-            rows = np.flatnonzero(both)[:left]
-            if rows.size:
-                apart = int(np.abs(arrived[0][rows] - arrived[1][rows]).min())
-                least = apart if least is None else min(least, apart)
-                left -= rows.size
-            at = block.stop
-        return least
+            for eye in EYES:
+                both &= (self._column(f"{eye}_came")[block] == 1) & (self._column(f"{eye}_arrived_ns")[block] != 0)
+            rows = start + np.flatnonzero(both)[:left]
+            found.append(rows)
+            left -= len(rows)
+            start, size = block.stop, min(4 * size, _LEVEL_BLOCK)
+        return np.concatenate(found) if found else np.zeros(0, dtype=np.int64)
 
-    def _check_arrivals(self) -> None:
-        """After a silence the tracker could not place by a camera's clock, the two eyes must stand on one trigger:
-        their images arrive within half a period of each other (spec section 15.17)."""
-        period_ns = 1e9 / self.recording.rate_hz
+    @cached_property
+    def _last_pair(self) -> int:
+        """The last row in which both eyes' images came and say when; -1 for none."""
+        for stop in range(self.n_rows, 0, -_LEVEL_BLOCK):
+            block = slice(max(stop - _LEVEL_BLOCK, 0), stop)
+            both = np.ones(block.stop - block.start, dtype=bool)
+            for eye in EYES:
+                both &= (self._column(f"{eye}_came")[block] == 1) & (self._column(f"{eye}_arrived_ns")[block] != 0)
+            if (row := _last(both, block.start)) is not None:
+                return row
+        return -1
+
+    def a_pair_follows(self, line: ClockLine) -> bool:
+        """Whether a later row than the images `line` speaks of holds both eyes' images."""
+        return self._last_pair > self._run_ends(line)
+
+    def _comparisons(self, eyes: dict[str, _Levels]) -> list[tuple[int, int, str]]:
+        """Where the eyes' arrivals are compared, `(start, stop, words)` in order: from the piece's first row, after
+        each jump in the pulses, after each image where an eye's comparison starts again by the file's word, and
+        after each silence. An image that starts a comparison again, or follows a silence, is left out. Each ends
+        where the next footing begins, whose own comparison goes on from there."""
+        pulse = self._column("pulse")
+        found = {}  # by the row it begins from: `(first row compared, words)`
+        jumps = _stretches(pulse).tolist()
+        for row in jumps:
+            found[row] = (row, f"from pulse {int(pulse[row])}, after a jump," if row else
+                          f"from the piece's first pulse {int(pulse[0])}")
+        for eye, levels in eyes.items():
+            for row in levels.restarts:
+                found[row] = (row + 1, f"after the {eye} eye's comparison starts again at pulse {int(pulse[row])}")
+        begins = sorted(found)
         for line in self._clock_lines:
-            if line.of_silence and (apart := self.arrivals_apart(line)) is not None and apart > period_ns / 2:
-                raise PieceRefused(
-                    f"after the silence before pulse {line.pulse} the two eyes' images come {apart / period_ns:.2f} "
-                    "periods apart at the least: the eyes stand on different triggers")
+            if line.of_silence:
+                row, (_, count) = self._run_ends(line), line.run
+                found[row] = (row + 1, f"after the silence before pulse {line.pulse}" if count == 1 else
+                              f"after the silence in the images from pulse {line.pulse} on (count {count})")
+        stops = [*begins, self.n_rows]
+        return [(start, stops[bisect_right(begins, row)], words) for row, (start, words) in sorted(found.items())]
+
+    def _check_arrivals(self, eyes: dict[str, _Levels]) -> None:
+        """The two eyes must stand on one trigger wherever a comparison of the cameras' clocks begins, for there no
+        clock can say it: their images arrive within half a period of each other (spec section 15.17). Of each
+        comparison's rows the least difference is judged, since an image comes late and never early."""
+        period_ns = 1e9 / self.recording.rate_hz
+        arrived = [self._column(f"{eye}_arrived_ns") for eye in EYES]
+        pairs, past = np.zeros(0, dtype=np.int64), 0  # the last rows found, and up to where they are all there are
+        for start, stop, words in self._comparisons(eyes):
+            if not (len(pairs) and pairs[0] >= start >= past):  # else no pair lies between: the same rows
+                pairs, past = self._pairs(start, self._last_pair + 1), start
+            rows = pairs[:np.searchsorted(pairs, stop)]
+            if not len(rows):
+                continue
+            apart = int(np.abs(arrived[0][rows].astype(np.int64) - arrived[1][rows].astype(np.int64)).min())
+            if apart > period_ns / 2:
+                raise PieceRefused(f"{words} the two eyes' images come {apart / period_ns:.2f} periods apart at the "
+                                   "least: the eyes stand on different triggers")
 
     def _check_pulses(self) -> None:
         """Pulses that go back, or jump where no `absent` and no lost rows explain it."""

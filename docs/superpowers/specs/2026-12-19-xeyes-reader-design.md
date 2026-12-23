@@ -413,15 +413,23 @@ contract's "Which pulse an image is", its events table, and "The rig's time, and
     - *The image may stand a trigger late:* nothing to start again, and 15.17 compares the eyes.
     - *A `why` this reader does not know,* of either event, is noted and changes nothing: no guess is made, and a piece it would
       have explained is refused.
-17. **After a silence the two eyes' arrivals are compared.** After each `trigger_unsure` of a silence, `left_arrived_ns` and
-    `right_arrived_ns` are compared over the next 32 rows that hold both eyes' images, the named image left out, since it is
-    the one that may have come late. The least absolute difference must be within half a period, else the piece is refused
-    and the refusal names the pulse. Fewer rows are used as they are. With none, nothing is compared and the event's note says
-    so. The least is taken because an image can come late and never early; so where many images come late by nearly a whole
-    period, one eye a trigger late can still pass.
+17. **The two eyes' arrivals are compared wherever a comparison of the clocks begins:** from the piece's first row, after each
+    explained jump, after each image where either eye's comparison starts again (15.15, 15.16), and after each silence a
+    `trigger_unsure` speaks of. The clocks cannot say there which trigger an image is, and `left_arrived_ns` and
+    `right_arrived_ns` can. They are compared over the next 32 rows that hold both eyes' images. An image that starts a
+    comparison again, or follows a silence, is left out, since it is the one that may have come late; where the event speaks of
+    several images in a row, the rows after the last of them are compared. The least absolute difference must be within half a
+    period, else the piece is refused, and the refusal says where. Where another footing begins sooner, the rows end there.
+    Fewer rows are used as they are. With none, nothing is compared, and a silence's note says so. The least is taken because
+    an image can come late and never early; so where one eye stands a trigger off, a single image of the other among
+    those rows that comes late by nearly a whole period lets it pass.
+    - **A camera that misses its first triggers** is refused by this. Its count starts at its first image, so
+      its images stand on the piece's first pulses, all of them that many triggers too early, and neither clock says so.
 18. **Both events are notes**, `camera_clock_set` and `trigger_unsure`, one for each line, with the eye, the pulse, the count and
     wl-xeyes' `why`. A line's image is found by its `run`'s piece and then its `pulse`. A line whose image is not found is
-    noted as such and changes nothing. `EyeRecordingNote.note_code` is a `varchar(32)`, so no table changes.
+    noted as such and changes nothing. A line that carries the `run` of the count before its own names an image of the wrong
+    piece where both hold that pulse; the piece whose clock moved is then unexplained and refused, never read wrong. The note
+    says what wl-xeyes reported, and that the comparison starts anew only where 15.15 says so. `EyeRecordingNote.note_code` is a `varchar(32)`, so no table changes.
 19. **A row with no image in either eye promises no time**, and nothing is gated for it. wl-xeyes writes it with
     `sent` 0, `mid_ns` 0, `sample_flags` 0, `lab_ns` 0, both errors at their largest value, and `barcode` 2. The clock's
     trusted bit is what `promised` starts from, and it is set only where an exposure's middle is known. A test pins
@@ -434,10 +442,14 @@ contract's "Which pulse an image is", its events table, and "The rig's time, and
       through its beginning. A hole that falls between one eye's two footings therefore comes from the eye that kept its own.
     - Where both eyes start again, as at an explained jump, the count goes on from where it stood.
     - While both eyes are on their footings they must agree, and a lasting disagreement refuses the piece, as before.
-    - **What this hides.** A pulse with no row, missed between an eye's last image on one footing and its first on the next, is
-      seen by that eye not at all. If the other eye also started again before the two met, neither sees it, and it is
-      counted by nobody. Nor is it seen where one eye's pulses are wrong from the image where its clock was set: the new
-      baseline takes them as they are. In either case the tracker's own placement stands, its event is noted, and the barcodes' residuals
-      still show what they can. A clock set forward by a whole number of periods within a count's first 32
-      images, or that many after another set, looks exactly like missed pulses. If the other eye does not show them, the piece
-      is refused.
+    - **What the clocks do not show, the arrivals do.** A pulse missed between an eye's last image on one footing and its first
+      on the next is not seen by that eye's clock. If the other eye also started again before the two met, neither
+      clock sees it; and where one eye's pulses are wrong from the image where its clock was set, the new baseline
+      takes them as they are. In each case the eyes then stand on different triggers, and their arrivals say so (15.17): the
+      piece is refused. **What stays hidden:** a pulse both eyes missed exactly where both start again, since both then stand
+      on the same wrong trigger. It is counted by nobody, and only the barcodes' residuals can show it.
+      So does a clock set forward by a whole number of periods that wl-xeyes took for missed triggers, or one that
+      hid a real miss, where it wrote no event: no comparison begins there, so no arrivals are compared, though they
+      would show the eyes apart from there on.
+    - A clock set forward by a whole number of periods within a count's first 32 images, or that many after another set,
+      looks exactly like missed pulses. If the other eye does not show them, the piece is refused.

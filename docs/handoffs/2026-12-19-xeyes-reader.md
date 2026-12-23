@@ -171,7 +171,8 @@ the 9 tests that waited on version 1 all run; the helper that skipped them is go
 
 What the reader learned, each in the spec's section 15: `pulse` is the trigger as wl-xeyes placed it, and our own check of
 the cameras' clocks stays as a check on that (15.14); a clock that was set, or a silence, starts that eye's comparison
-again (15.15, 15.16); the eyes' arrivals are compared after a silence (15.17); both events are notes (15.18); a row with
+again (15.15, 15.16); the eyes' arrivals are compared wherever a comparison begins, so an eye a trigger off there refuses
+the piece, and so does a camera that missed its first triggers (15.17); both events are notes (15.18); a row with
 no image promises no time (15.19); the eyes are compared from footing to footing, with what that hides (15.20).
 
 On every golden the largest deviation of a camera's step from a whole number of periods is 0, so the tolerances of the
@@ -343,7 +344,7 @@ Andersson) and `TC_MAX_TRIES=600`, at `bbc98f97` (this branch with the end-to-en
 | 3.11 | 4950 | 2 | 12 | 1 xfailed, 1 deselected (`slow`); 3 h 13 min |
 | 3.13 | 4950 | 2 | 13 | 1 xfailed; 2 h 59 min |
 
-**Skips.** The 9 `waits_on_v1` skips above, on each. The rest are this machine's environment, as before this
+**Skips.** 9 on each were the tests that waited on wl-xeyes' version 1; they run since Task 17. The rest are this machine's environment, as before this
 branch: `tests/schema/test_nwb_freeze.py` (run by the freeze tool only) and `tests/eye/test_bhv2.py` (no
 `WLXPP_BHV2_SAMPLE`) on both; on 3.11 `tests/eye/detect/test_uneye.py:172` (numba cannot load OpenMP here); on 3.13
 the two kilosort tests (`kilosort` is not installed in that interpreter).

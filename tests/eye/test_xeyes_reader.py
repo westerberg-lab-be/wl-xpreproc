@@ -1171,10 +1171,10 @@ def _unsure(eye: str, pulse: int, why: str = COUNT_TAKEN, count: int = 1, run: i
 
 
 def _clocked(tmp_path: Path, n: int, *events: dict, left=(), right=(), gone: dict | None = None,
-             apart: float = 0.0, name: str = "xeyes") -> Path:
+             apart: float = 0.0, since: int = 0, name: str = "xeyes") -> Path:
     """A recording of `n` rows at 500/s, pulses from 0, run 1. Each eye's camera clock is moved by `by` periods from
     row `at` (to `until`) for every `(at, by, until)` given; `gone[eye]` are the rows whose image did not come; and
-    the right eye's images come `apart` periods after the left's."""
+    the right eye's images come `apart` periods after the left's from row `since` on."""
     folder = tmp_path / name / "1"
     folder.mkdir(parents=True)
     shutil.copy(GOLDEN["500"] / "1" / "live.json", folder / "live.json")
@@ -1188,7 +1188,7 @@ def _clocked(tmp_path: Path, n: int, *events: dict, left=(), right=(), gone: dic
         came[list((gone or {}).get(eye, ()))] = 0
         rows[f"{eye}_came"] = came
         rows[f"{eye}_camera_ns"] = np.where(came == 1, np.round(moved * PERIOD).astype(np.int64) + 40_000, 0)
-        rows[f"{eye}_arrived_ns"] = np.where(came == 1, ((np.arange(n) + late) * PERIOD).astype(np.int64) + 10**9, 0)
+        rows[f"{eye}_arrived_ns"] = np.where(came == 1, ((np.arange(n) + late * (np.arange(n) >= since)) * PERIOD).astype(np.int64) + 10**9, 0)
         for signal in ("fine", "coarse"):
             rows[f"{eye}_refused_{signal}_x"] = rows[f"{eye}_refused_{signal}_y"] = np.nan
     _write(folder, rows)
@@ -1226,7 +1226,8 @@ def test_a_clock_set_back_is_no_hole_and_no_refusal(tmp_path):
     assert piece.offsets().tolist() == list(range(500)) and piece.frame_gaps() == ()
     assert recording.notes() == [Note(
         "camera_clock_set", "recording 2",
-        "the right eye's camera clock starts again at pulse 5250 (count 1): the camera's clock ran backward")]
+        "wl-xeyes reports the right eye's camera clock set at pulse 5250 (count 1): the camera's clock ran backward; "
+        "that eye is compared anew from there, unless its next images are back on the old level")]
 
     silent = _copy(tmp_path, GOLDEN["missed"] / "2", number=2)
     _drop_events(silent, "camera_clock_set")
@@ -1240,7 +1241,8 @@ def test_the_absent_golden_is_one_gap_of_5500_pulses():
     assert piece.frame_gaps() == (FrameGap(row=499, n_missing=5500),)
     why = "no image for more than 2 s by the camera's clock: its rate to this PC's is learned again"
     assert [(n.code, n.text) for n in recording.notes()] == [
-        ("camera_clock_set", f"the {eye} eye's camera clock starts again at pulse 11000: {why}") for eye in EYES]
+        ("camera_clock_set", f"wl-xeyes reports the {eye} eye's camera clock set at pulse 11000: {why}; that eye is "
+         "compared anew from there, unless its next images are back on the old level") for eye in EYES]
 
 
 @pytest.mark.parametrize("name", list(GOLDEN))
@@ -1380,19 +1382,19 @@ def test_after_a_silence_the_comparison_starts_again(tmp_path, why):
 @pytest.mark.parametrize("why", [ARRIVALS_TAKEN, PLACE_TAKEN, MAY_BE_LATE])
 def test_eyes_on_different_triggers_after_a_silence_refuse_the_piece(tmp_path, why):
     gone = {"left": range(100, 400), "right": range(100, 400)}
-    folder = _clocked(tmp_path, 600, _unsure("left", 400, why), gone=gone, apart=1.0)
+    folder = _clocked(tmp_path, 600, _unsure("left", 400, why), gone=gone, apart=1.0, since=400)
     with pytest.raises(PieceRefused, match=(
             r"^after the silence before pulse 400 the two eyes' images come 1\.00 periods apart at the least: the eyes "
             r"stand on different triggers$")):
         _holes(folder)
-    assert _holes(_clocked(tmp_path, 600, _unsure("left", 400, why), gone=gone, apart=0.4, name="near")) == []
+    assert _holes(_clocked(tmp_path, 600, _unsure("left", 400, why), gone=gone, apart=0.4, since=400, name="near")) == []
 
 
 def test_the_arrivals_are_compared_after_the_image_that_was_named(tmp_path):
     """That image came late: against the other eye's one trigger on, it looks near while the eyes are apart. And one
     late image among the 32 rows moves nothing, since the least difference is judged."""
     gone = {"left": range(100, 400), "right": range(100, 400)}
-    folder = _clocked(tmp_path, 600, _unsure("left", 400, MAY_BE_LATE), gone=gone, apart=1.0)
+    folder = _clocked(tmp_path, 600, _unsure("left", 400, MAY_BE_LATE), gone=gone, apart=1.0, since=400)
     rows = _rows(folder)
     rows["left_arrived_ns"][400] = rows["right_arrived_ns"][400]
     _write(folder, rows)
@@ -1410,7 +1412,7 @@ def test_the_arrivals_are_compared_after_the_image_that_was_named(tmp_path):
 
 def test_with_no_later_pair_the_note_says_the_arrivals_were_not_compared(tmp_path):
     gone = {"left": range(100, 400), "right": range(100, 600)}
-    recording = open_recording(_clocked(tmp_path, 600, _unsure("left", 400, ARRIVALS_TAKEN), gone=gone, apart=1.0))
+    recording = open_recording(_clocked(tmp_path, 600, _unsure("left", 400, ARRIVALS_TAKEN), gone=gone, apart=1.0, since=400))
     assert recording.pieces()[0].frame_gaps() == ()
     (note,) = recording.notes()
     assert note.code == "trigger_unsure"
@@ -1580,4 +1582,131 @@ def test_a_count_taken_after_a_silence_is_a_silences_too(tmp_path):
     other = _unsure("right", 400, ARRIVALS_TAKEN)
     assert _holes(_clocked(tmp_path, 600, left, other, gone=gone, left=[(400, 2, None)])) == []
     with pytest.raises(PieceRefused, match="after the silence before pulse 400 .* 300.00 periods apart"):
-        _holes(_clocked(tmp_path, 600, left, other, gone=gone, left=[(400, 2, None)], apart=300.0, name="apart"))
+        _holes(_clocked(tmp_path, 600, left, other, gone=gone, left=[(400, 2, None)], apart=300.0, since=400, name="apart"))
+
+
+# --- The eyes' arrivals wherever a footing begins (spec section 15.17) -----------------------------------
+
+
+def _placed(tmp_path: Path, eye: str, *events: dict, off=(), late: dict | None = None, n: int = 1500) -> Path:
+    """What wl-xeyes writes where one eye's images stand on other triggers than their own: no pulse is missing and
+    neither camera's clock leaves the pulses but by `moves` (named). `off` are `(row, by)`: from `row` on, `eye`'s
+    images come `by` periods later than the pulse they stand on. `late[eye]` are `(row, by)` for one image alone."""
+    moves = [(e["pulse"], e.pop("moved"), None) for e in events if "moved" in e]
+    folder = _clocked(tmp_path, n, *events, **{eye: moves})
+    rows = _rows(folder)
+    for row, by in off:
+        rows[f"{eye}_arrived_ns"][row:] += int(by * PERIOD)
+    for which, images in (late or {}).items():
+        for row, by in images:
+            rows[f"{which}_arrived_ns"][row] += int(by * PERIOD)
+    _write(folder, rows)
+    return folder
+
+
+APART = r"the two eyes' images come 1\.00 periods apart at the least: the eyes stand on different triggers$"
+
+
+def _simulated(tmp_path: Path, eye: str, missed=(), first: int = 0, set_at: int | None = None,
+               by: float = 0.0) -> Path:
+    """The rows wl-xeyes makes of 1500 triggers of which one eye missed some where its clock could not say so: at a
+    set, or in the count's first images. Each of its images stands at its count, a trigger or more too early."""
+    n = 1500
+    folder = _clocked(tmp_path, n)
+    rows = _rows(folder)
+    seen = np.setdiff1d(np.arange(first, n), missed)
+    camera = seen.astype(float)
+    if set_at is not None:
+        camera[seen >= set_at] += by
+    came = rows[f"{eye}_came"]
+    came[:] = 0
+    came[:len(seen)] = 1
+    rows[f"{eye}_camera_ns"] = 0
+    rows[f"{eye}_camera_ns"][:len(seen)] = np.round(camera * PERIOD).astype(np.int64) + 40_000
+    rows[f"{eye}_arrived_ns"] = 0
+    rows[f"{eye}_arrived_ns"][:len(seen)] = (seen * PERIOD).astype(np.int64) + 10**9
+    _write(folder, rows)
+    return folder
+
+
+@pytest.mark.parametrize("eye", EYES)
+@pytest.mark.parametrize(("missed", "first", "set_at", "by", "pulse", "words"), [
+    ((500,), 0, 500, -7.5, 500, "after the {eye} eye's comparison starts again at pulse 500 the .* 1.00 periods"),
+    ((500,), 0, 500, 40.3, 500, "after the {eye} eye's comparison starts again at pulse 500 the .* 1.00 periods"),
+    ((12,), 0, 14, -7.5, 13, "after the {eye} eye's comparison starts again at pulse 13 the .* 1.00 periods"),
+    ((), 3, None, 0.0, None, "from the piece's first pulse 0 the .* 3.00 periods")])
+def test_an_eye_on_other_triggers_where_its_comparison_begins_refuses_the_piece(
+        tmp_path, eye, missed, first, set_at, by, pulse, words):
+    """Neither camera's clock can say it there. The eyes' arrivals do."""
+    folder = _simulated(tmp_path, eye, missed, first, set_at, by)
+    if pulse is not None:  # wl-xeyes takes the count at the jump forward, and says that it is unsure
+        _add_events(folder, _set(eye, pulse, RAN_BACK) if by < 0 else _unsure(eye, pulse, value=by + 1))
+    with pytest.raises(PieceRefused, match=(
+            f"^{words.format(eye=eye)} apart at the least: the eyes stand on different triggers$")):
+        _holes(folder)
+
+
+@pytest.mark.parametrize("eye", EYES)
+def test_late_images_where_a_footing_begins_refuse_nothing(tmp_path, eye):
+    """Images come late, never early, and a few at a time: the least difference among 32 rows is judged."""
+    other = EYES[1 - EYES.index(eye)]
+    late = {eye: [(k, 0.9) for k in (0, 1, 2, 500, 501, 503)], other: [(k, 1.4) for k in (3, 4, 502, 504)]}
+    assert _holes(_placed(tmp_path, eye, {**_set(eye, 500, RAN_BACK), "moved": -7.5}, late=late)) == []
+
+
+@pytest.mark.parametrize("eye", EYES)
+def test_the_eyes_arrivals_are_compared_after_an_explained_jump(tmp_path, eye):
+    folder = _placed(tmp_path, eye, {"lab_ns": 0, "run": 1, "event": "absent", "first": 300, "last": 5799,
+                                     "pulse": 300, "count": 5500}, off=[(300, 1.0)], n=600)
+    rows = _rows(folder)
+    rows["pulse"][300:] += 5500
+    for each in EYES:
+        rows[f"{each}_camera_ns"][300:] += int(5500 * PERIOD)
+    _write(folder, rows)
+    with pytest.raises(PieceRefused, match="^from pulse 5800, after a jump, " + APART):
+        _holes(folder)
+
+
+def test_a_window_ends_where_the_next_footing_begins(tmp_path):
+    """The left eye stands a trigger off from row 100 to the right eye's restart at 110, and on its own after: rows
+    from 111 on belong to the second footing, and do not speak for the first."""
+    events = [_set("left", 100, RAN_BACK), _set("right", 110, RAN_BACK)]
+    folder = _clocked(tmp_path, 300, *events, left=[(100, -7.5, None)], right=[(110, -7.5, None)])
+    assert _holes(folder) == []
+    rows = _rows(folder)
+    rows["left_arrived_ns"][100:110] += int(PERIOD)
+    _write(folder, rows)
+    with pytest.raises(PieceRefused, match="^after the left eye's comparison starts again at pulse 100 " + APART):
+        _holes(folder)
+
+
+def test_after_a_run_the_arrivals_are_compared_after_the_silence_in_it(tmp_path):
+    """One line speaks of images 100 to 102 of the left eye, and the silence came before the last of them. That one
+    came late, by a period: beside the right eye's it looks near, while the eyes stand a trigger apart."""
+    line = _unsure("left", 100, COUNT_TAKEN, count=3, value=303.0)
+    folder = _clocked(tmp_path, 400, line, left=[(100, 0.4, 101), (102, 303, None)], apart=1.0)
+    rows = _rows(folder)
+    rows["right_arrived_ns"][:102] -= int(PERIOD)
+    rows["left_arrived_ns"][102] = rows["right_arrived_ns"][102]
+    _write(folder, rows)
+    with pytest.raises(PieceRefused, match=r"^after the silence in the images from pulse 100 on \(count 3\) " + APART):
+        _holes(folder)
+
+
+def test_a_window_is_found_past_rows_no_pair_holds(tmp_path):
+    """The right eye saw nothing for 1000 rows after the left's restart: the next pairs are compared."""
+    folder = _clocked(tmp_path, 1500, _set("left", 200, RAN_BACK), left=[(200, -7.5, None)],
+                      gone={"right": range(195, 1200)})
+    assert _holes(folder) == []
+    rows = _rows(folder)
+    rows["left_arrived_ns"][200:] += int(PERIOD)
+    _write(folder, rows)
+    with pytest.raises(PieceRefused, match="^after the left eye's comparison starts again at pulse 200 " + APART):
+        _holes(folder)
+
+
+@pytest.mark.parametrize("name", list(GOLDEN))
+def test_every_golden_reads_with_its_eyes_arrivals_compared(name):
+    for recording in read_xeyes(GOLDEN[name]):
+        for piece in recording.pieces():
+            assert len(piece.offsets()) == piece.n_rows
