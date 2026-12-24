@@ -57,6 +57,14 @@ def _texts(value):
     return (), False
 
 
+def _wholes(value):
+    if value is None:
+        return None, True
+    if isinstance(value, list) and all(_integer(item) for item in value):
+        return tuple(value), True
+    return None, False
+
+
 def _mapping(value):
     return (value, True) if value is None or isinstance(value, dict) else (None, False)
 
@@ -104,6 +112,7 @@ WHOLE = Kind(_whole, "a whole number or null")
 NUMBER = Kind(_number, "a finite number or null")
 TEXT = Kind(_text, "text or null")
 TEXTS = Kind(_texts, "a list of text")
+WHOLES = Kind(_wholes, "a list of whole numbers or null")
 OBJECTS = Kind(_objects, "a list of objects or null")
 MAPPING = Kind(_mapping, "an object or null")
 XY = Kind(_xy, "a pair of finite numbers or null")

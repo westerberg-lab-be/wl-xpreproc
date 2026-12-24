@@ -40,7 +40,11 @@ at a luminance its run had not yet realized (`color_realized`); since the
 console settings build, the training switch the trial was drawn under
 (`shaping`) and each look's size, an object's window and its drawn chromaticity
 (`size_deg`, `window_deg`, `light_xy`, on a stimulus entry and on its objects,
-by eye in a per-eye one); and the fluid it commanded. Each is optional
+by eye in a per-eye one); the fluid it commanded; and since the reward
+structure (design spec `2026-12-24-rewards-and-tokens-design.md`; wl-xcon's
+`record.py`, read at its `6606760a`), each reward it paid (`rewards`), whose
+amounts its sizes are, how long its start waited for the pour before it, the
+run clock, and its token balance and each change of it (`tokens`). Each is optional
 (`events/rigfields.py`): a line without it reads as before, and one it cannot
 read is read as none, said once per field, never left out for it. `carries`
 names the ones the line has, so a column is published only where some line
@@ -67,11 +71,13 @@ from wl_xsavefile.events.rigfields import (
     TEXT,
     TEXTS,
     WHOLE,
+    WHOLES,
     XY,
     XYZ,
     Fields,
     Kind,
 )
+from wl_xsavefile.events.rigrecords import session_people, without_people
 
 RECORD_NAME = "trials.jsonl"
 _FIELDS = ("index", "subject", "outcome", "block", "condition", "params")
@@ -259,6 +265,87 @@ def _stimuli(row: dict, fields: Fields) -> tuple[Stimulus, ...] | None:
             carries=frozenset(carried)))
     return tuple(out)
 
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Reward:
+    """One reward a trial paid, as wl-xcon's `sizes.Entry.as_record` writes it:
+    the size's name, whose amounts it is (`kind`, `animal` or `task`), what
+    chose it, the mL paid (`ml`), asked before any cap (`uncapped_ml`) and after
+    the cap before rounding to whole doses (`exact_ml`), whether capped, its
+    doses (None with no dose calibration) and their groups, and when it was
+    earned on the rig's anchored wall clock (`at`, POSIX seconds). Each is None
+    where the line does not say."""
+
+    size: str | None = None
+    kind: str | None = None
+    why: str | None = None
+    ml: float | None = None
+    uncapped_ml: float | None = None
+    exact_ml: float | None = None
+    capped: bool | None = None
+    doses: int | None = None
+    form: str | None = None
+    groups: tuple[int, ...] | None = None
+    gap_s: float | None = None
+    delay_s: float | None = None
+    at: float | None = None
+
+
+_REWARD = {"size": TEXT, "kind": TEXT, "why": TEXT, "ml": NUMBER, "uncapped_ml": NUMBER, "exact_ml": NUMBER,
+           "capped": BOOLEAN, "doses": WHOLE, "form": TEXT, "groups": WHOLES, "gap_s": NUMBER, "delay_s": NUMBER,
+           "at": NUMBER}
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class TokenChange:
+    """One change of the token balance in a trial, as wl-xcon's
+    `tokens.Row.as_record` writes it: `kind` gain, loss, exchange or refused;
+    `count` signed, for `refused` the part not taken; `frame` the trial's, None
+    for an exchange, at the boundary; `spent` and `kept` an exchange's only."""
+
+    kind: str | None = None
+    count: int | None = None
+    reason: str | None = None
+    frame: int | None = None
+    spent: int | None = None
+    kept: int | None = None
+
+
+_CHANGE = {"kind": TEXT, "count": WHOLE, "reason": TEXT, "frame": WHOLE, "spent": WHOLE, "kept": WHOLE}
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Tokens:
+    """A trial's token balance as it started and as its line was written,
+    which may be below zero (a task allowing debt), and each change between."""
+
+    start: int | None = None
+    end: int | None = None
+    changes: tuple[TokenChange, ...] = ()
+
+
+def _rewards(row: dict, fields: Fields, people: dict[str, str]) -> tuple[Reward, ...] | None:
+    entries = fields.read(row, "rewards", OBJECTS)
+    if entries is None:
+        return None
+    return tuple(Reward(**without_people(
+        {name: fields.read(entry, name, kind, field=f"rewards[].{name}") for name, kind in _REWARD.items()}, people))
+        for entry in entries)
+
+
+def _tokens(row: dict, fields: Fields, people: dict[str, str]) -> Tokens | None:
+    held = fields.read(row, "tokens", MAPPING)
+    if held is None:
+        return None
+    changes = fields.read(held, "changes", OBJECTS, field="tokens.changes") or []
+    return Tokens(
+        start=fields.read(held, "start", WHOLE, field="tokens.start"),
+        end=fields.read(held, "end", WHOLE, field="tokens.end"),
+        changes=tuple(TokenChange(**without_people(
+            {name: fields.read(change, name, kind, field=f"tokens.changes[].{name}")
+             for name, kind in _CHANGE.items()}, people)) for change in changes))
+
+
 # What a line may carry beyond its six, and how each is read.
 OPTIONAL: dict[str, Kind] = {
     "counting": TEXT, "shown": BOOLEAN, "repeat_of": WHOLE, "at_once": BOOLEAN, "previous": TEXT,
@@ -278,7 +365,15 @@ OPTIONAL: dict[str, Kind] = {
     # staircase (null where the block has none): the pop-out revision's
     # XC-543, accepted 2026-11-19, its `kind` renamed `trial_kind` at our ask.
     "trial_kind": TEXT, "stepped": BOOLEAN,
+    # The reward structure's: whose amounts the sizes are (animal or task);
+    # true on every line from the first trial a person's change to a task's own
+    # amount applied to, and on no other line at all; how long the trial's
+    # start waited for the previous pour (null on a kiosk lane's line); and the
+    # run clock at its end.
+    "reward_sizes": TEXT, "task_amounts_changed": BOOLEAN, "pour_wait_s": NUMBER, "run_s": NUMBER,
 }
+# The three that are no single value, each read by its own function.
+_NESTED = ("stimuli", "rewards", "tokens")
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -309,7 +404,15 @@ class RigTrial:
     shaping: str | None = None
     trial_kind: str | None = None
     stepped: bool | None = None
+    reward_sizes: str | None = None
+    task_amounts_changed: bool | None = None
+    pour_wait_s: float | None = None
+    run_s: float | None = None
     stimuli: tuple[Stimulus, ...] | None = None
+    # In the order paid, () for a trial that paid none; None where not recorded.
+    rewards: tuple[Reward, ...] | None = None
+    # None for a task declaring no tokens, or where not recorded.
+    tokens: Tokens | None = None
     carries: frozenset[str] = frozenset()
     # A kiosk lane's line only (`KIOSK_FIELDS`; None on a rig's): the
     # animal's own count of its trials, from 1 (None for a trial ended
@@ -363,6 +466,7 @@ def read_rig_trials(session_dir: Path, subject: str) -> RigRecord | None:
         if not path.is_file() and not lines:
             return None
     trials, problems = [], []
+    who = session_people(session_dir)
     fields = Fields(("trial line", "trial lines"))
     for where, line in lines:
         if not line.strip():
@@ -403,11 +507,12 @@ def read_rig_trials(session_dir: Path, subject: str) -> RigRecord | None:
                 continue
             kiosk = {"trial_in_animal": fields.read(row, "trial_in_animal", WHOLE),
                      "identity_source": fields.read(row, "identity_source", TEXT), "lab_day": lab_day}
-        carries = frozenset(name for name in (*OPTIONAL, "stimuli", *(KIOSK_FIELDS if kiosk else ()))
+        carries = frozenset(name for name in (*OPTIONAL, *_NESTED, *(KIOSK_FIELDS if kiosk else ()))
                             if name in row)
         trials.append(RigTrial(number=number, index=row["index"], outcome=str(row["outcome"]),
                                block=str(row["block"]), condition=str(row["condition"]), params=row["params"],
                                run=fields.read(row, "run", WHOLE),
                                **{name: fields.read(row, name, kind) for name, kind in OPTIONAL.items()},
-                               stimuli=_stimuli(row, fields), carries=carries, **kiosk))
+                               stimuli=_stimuli(row, fields), rewards=_rewards(row, fields, who),
+                               tokens=_tokens(row, fields, who), carries=carries, **kiosk))
     return RigRecord(trials=tuple(trials), problems=(*problems, *fields.problems()))

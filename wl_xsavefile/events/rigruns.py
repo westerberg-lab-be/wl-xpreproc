@@ -211,6 +211,11 @@ class RigRun:
     # pop-out revision's XC-543, accepted 2026-11-19). Its keys arrive sorted,
     # as the rig writes every row: the order of the draw is the task's.
     specials: dict | None = None
+    # What its rows say of its rewards and tokens (`_REWARD_START`,
+    # `_REWARD_END`), by the rows' own names: only the keys they carry, each
+    # None where unreadable; None for a run whose rows carry none (design spec
+    # `2026-12-24-rewards-and-tokens-design.md`, goal 5).
+    reward_record: dict | None = None
     # The end row's, since C2a and C2b.
     rig_trials: int | None = None  # a trial and its drummed repeats one
     presentations: int | None = None  # its trial lines
@@ -245,6 +250,12 @@ class RigRun:
     own_number: int | None = None
 
 
+# A run's reward and token fields (wl-xcon's `taskd.py`, read at `6606760a`):
+# the start row's declarations and what the run carried from the one it goes on
+# from, and the end row's balance, the tokens lost with it or held for a
+# pay-out, and what a pay-out of them would pay.
+_REWARD_START = {"rewards": MAPPING, "tokens": MAPPING, "reward_rules_from": MAPPING, "tokens_from": MAPPING}
+_REWARD_END = {"token_balance": WHOLE, "tokens_held": WHOLE, "lost_at_end": WHOLE, "held_exchange": OBJECTS}
 # A new-form start row's fields beside `task_file`, and its `versions`' (the
 # paradigms piece). wl-xcon writes each of them on every such row.
 _PARADIGM_START = ("task_code", "paradigm_home", "paradigm_also_in", "config", "config_settings", "config_changed")
@@ -458,6 +469,11 @@ def read_rig_runs(session_dir: Path, subject: str) -> RigRuns | None:
                             "the first is kept")
             continue
         run["seen"].add(row["event"])
+        of_rewards = {name: optional.read(row, name, kind)
+                      for name, kind in (_REWARD_START if row["event"] == "start" else _REWARD_END).items()
+                      if name in row}
+        if of_rewards:
+            run["reward_record"] = {**(run.get("reward_record") or {}), **of_rewards}
         if row["event"] == "start":
             run["task"] = _text(row.get("task"))
             run["calibration"] = _text(row.get("calibration"))

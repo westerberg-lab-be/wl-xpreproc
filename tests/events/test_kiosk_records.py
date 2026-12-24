@@ -227,12 +227,17 @@ def test_whole_lines_counts_a_mended_row_once(tmp_path):
 
 # Fields the kiosk reading adds; a rig session holds None in each.
 NEW_FIELDS = {"trial_in_animal", "identity_source", "lab_day", "own_number"}
+# Fields the readers gained since the digest was taken (design spec
+# `2026-12-24-rewards-and-tokens-design.md`): left out of it only where they
+# hold None, so a record from before them must still read None in each.
+SINCE = {"reward_sizes", "task_amounts_changed", "pour_wait_s", "run_s", "rewards", "tokens", "reward_record"}
 
 
 def _canonical(value):
     if dataclasses.is_dataclass(value):
         return {field.name: _canonical(getattr(value, field.name)) for field in dataclasses.fields(value)
-                if field.name not in NEW_FIELDS}
+                if field.name not in NEW_FIELDS
+                and not (field.name in SINCE and getattr(value, field.name) is None)}
     if isinstance(value, dict):
         return {str(key): _canonical(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
