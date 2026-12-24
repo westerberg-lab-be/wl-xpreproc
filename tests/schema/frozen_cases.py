@@ -35,6 +35,7 @@ CASES: dict[str, dict] = {
     "xeyes": {"kind": "xeyes", "subject": "frzxey01", "session_id": "2024-02-04_01", "layout": 3},
     # The same session's file as `xeyes`, as layout 4 writes it: beside layout 3's, the two show all that moved.
     "xeyes-relabelled": {"kind": "relabelled", "of": "xeyes", "layout": 4},
+    "rewards": {"kind": "rewards", "subject": "frzrew01", "session_id": "2024-02-07_01", "layout": 5},
 }
 
 
@@ -65,6 +66,10 @@ KINDS = {
              "built canonical over montage 0",
     "relabelled": "the same activation as the case it is of, built again: what the package's rename (2026-12-24) "
                   "moved in a file, and nothing else",
+    "rewards": "a synthetic session whose rig record is of wl-xcon's reward structure and token economy "
+               "(wl_xsavefile/synth/peripherals.py's REWARD_TRIALS), two runs of 3 and 2 trials: a capped reward, a "
+               "trial paying its own reward and an exchange, a pay-out by a person, and a run in debt at -1, stopped by "
+               "that person, who is in no text of the file; canonical over montage 1",
 }
 
 
@@ -278,6 +283,35 @@ def _demo(daemon_module, prefix, tmp_path_factory, case, spec):
     return key, _canonical(daemon_module, prefix, key, f"frozen-{case}", [])
 
 
+#: Who pays out, writes a note and stops the last run of the `rewards` case: in no text of its file.
+REWARDS_MEMBER = {"kind": "member", "name": "Example Person", "account": "acct-frz-example",
+                  "issuer": "https://wl.works", "token_id": "tok-frz-example"}
+
+
+def rewards_session(tmp_path_factory, subject, session_id, session_datetime):
+    """A landed synthetic session whose rig paid rewards and tokens: its
+    recipe and its key."""
+    from tests.schema.test_spikeglx_restart import _session
+    from wl_xsavefile.synth.recipe import SyntheticTask, reward_controls
+
+    blocks = [{"task_type": SyntheticTask.RF_MAP, "n_trials": n, "trial_duration_s": 3.0} for n in (3, 2)]
+    note = {"trial": 4, "kind": "note", "event_code": None, "by": REWARDS_MEMBER,
+            "detail": {"note": "Example Person saw it drink"}}
+    return _session(tmp_path_factory, None, runs=True, subject=subject, session_id=session_id,
+                    session_datetime=session_datetime, blocks=blocks,
+                    rig_record={"fields": True, "rewards": True, "stopped_by": REWARDS_MEMBER,
+                                "controls": [*reward_controls(REWARDS_MEMBER), note]})
+
+
+def _rewards(daemon_module, prefix, tmp_path_factory, case, spec):
+    from tests.schema.test_nwb_probes import _canonical, _position_each_probe
+
+    _recipe, key = rewards_session(tmp_path_factory, spec["subject"], spec["session_id"], _day(spec["session_id"]))
+    daemon_module.run_once(prefix=prefix)
+    _position_each_probe(daemon_module, prefix, key)
+    return key, _canonical(daemon_module, prefix, key, f"frozen-{case}", [])
+
+
 def _montages(daemon_module, prefix, tmp_path_factory, spec):
     from tests.identities import new_serial
     from tests.positions import before_t0
@@ -320,6 +354,8 @@ def build_cases(daemon_module, prefix, tmp_path_factory, names, source_of) -> di
             key, activation = _eye(daemon_module, prefix, tmp_path_factory, case, spec)
         elif kind == "demo":
             key, activation = _demo(daemon_module, prefix, tmp_path_factory, case, spec)
+        elif kind == "rewards":
+            key, activation = _rewards(daemon_module, prefix, tmp_path_factory, case, spec)
         elif kind == "xeyes":
             key, activation = xeyes_session(daemon_module, prefix, tmp_path_factory, f"frozen-{case}",
                                             spec["subject"], spec["session_id"], _day(spec["session_id"]))

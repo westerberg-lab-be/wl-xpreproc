@@ -675,3 +675,49 @@ def test_a_lab_time_session_writes_the_rigs_timed_event_log():
     (stretch,) = timeline.stretches
     assert [word for _, word in stretch] == [word for _, word in truth.code_words]
     assert [t for t, _ in stretch] == pytest.approx([t for t, _ in truth.code_words], abs=0.005)
+
+
+_PAYER = {"kind": "member", "name": "Example Person", "account": "e-1", "issuer": "https://wl.works", "token_id": "t"}
+
+
+def test_rewards_need_fields():
+    import pytest
+    from pydantic import ValidationError
+
+    from wl_xsavefile.synth.recipe import RigRecordSpec
+
+    with pytest.raises(ValidationError, match="needs fields"):
+        RigRecordSpec(rewards=True)
+
+
+def test_a_record_without_rewards_writes_none_of_its_keys(tmp_path):
+    xcon = _write_mix(MIX_RIG, tmp_path)
+    text = "".join(path.read_text() for path in xcon.glob("*.jsonl"))
+    for key in ("rewards", "tokens", "reward_sizes", "run_s", "pour_wait_s", "token_balance", "task_amounts_changed"):
+        assert f'"{key}"' not in text, key
+
+
+def test_a_rewards_record_reads_back_whole_and_adds_up(tmp_path):
+    """Design spec `2026-12-24-rewards-and-tokens-design.md`, its tests: a
+    capped size, a trial paying two, an exchange and a debt to -1, each line's
+    rewards summing to its fluid and its tokens to its balances, as wl-xcon's
+    do."""
+    from wl_xsavefile.events.rigruns import read_rig_runs
+    from wl_xsavefile.events.rigtrials import read_rig_trials
+    from wl_xsavefile.nwb.rewards import reward_rows
+    from wl_xsavefile.synth.recipe import reward_controls
+
+    _write_mix({**MIX_RIG, "rewards": True, "stopped_by": _PAYER, "controls": reward_controls(_PAYER)}, tmp_path)
+    record, runs = (read(tmp_path, CI_RECIPE.subject) for read in (read_rig_trials, read_rig_runs))
+    assert record.problems == () and runs.problems == ()
+    matched = {trial.number: trial for trial in record.trials}
+    tables, notes = reward_rows([{"trial_id": number} for number in matched], matched, None)
+    assert notes == []
+    first = record.trials[:3]
+    assert [len(trial.rewards) for trial in first] == [1, 1, 2] and first[1].rewards[0].capped is True
+    assert first[2].rewards[1].size == "exchange" and first[2].tokens.changes[-1].spent == 2
+    assert -1 in {trial.tokens.end for trial in record.trials}
+    assert {trial.reward_sizes for trial in record.trials} == {"animal", "task"}
+    assert True in {trial.task_amounts_changed for trial in record.trials}
+    assert [run.reward_record["token_balance"] for run in runs.runs][:2] == [0, -1]
+    assert runs.runs[-1].stopped_because == "stopped by member (wl.works)"
