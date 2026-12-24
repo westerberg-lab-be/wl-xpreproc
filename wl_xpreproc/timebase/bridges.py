@@ -588,7 +588,21 @@ def _scanned(session_dir: Path, system: str, through: str) -> Device | None:
     `ValueError` or an `OSError`: a camera sidecar cut off mid-write raises
     yaml's `ScannerError`, and each system's reader parses its own format.
     A device is a bridge's means, so no stage of the session fails for it
-    (Review Focus 3)."""
+    (Review Focus 3).
+
+    **A wl-xeyes folder landing refuses is no device**, though a recording in
+    it could be read alone: a person can land its session without it, and then
+    nothing in it is used (design spec `2026-12-23-eye-waiver-design.md`
+    section 3). Judged from the folder, as landing judges it, never from the
+    waiver, so this needs no database."""
+    if system == XEYES_SYSTEM and (session_dir / system).is_dir():
+        from wl_xpreproc.ingest.xeyes import check_xeyes
+
+        refusal, _notes = check_xeyes(session_dir / system, session_dir.name)
+        if refusal is not None:
+            logger.warning("%s's folder is left out of the bridges, since landing refuses it: %s", through,
+                           refusal.words)
+            return None
     scans = []
     for path in find_recordings(system, session_dir / system):
         try:
@@ -629,10 +643,13 @@ def placement_inputs(session_dir: Path) -> str:
     `mtime_ns`, stat only. Every sync box log; every NI file and its
     `.meta`; every Intan recording's `digitalin.dat` and `info.rhs`; every
     OpenIris file; every wl-xeyes recording's `live.bin` and `live.json`,
-    never its pieces' paths, which name no file; every camera sidecar; the
+    never its pieces' paths, which name no file, and, where there is an
+    `xeyes/` folder, its `recordings.json`, there or not, by which the folder
+    is refused as a whole (`_scanned`); every camera sidecar; the
     manifest; and the rig's `runs.jsonl`, `config.json`,
     `parameter_changes.jsonl` and `controls.jsonl`."""
     from wl_xpreproc.eye.xeyes import _numbered
+    from wl_xpreproc.ingest.xeyes import RECORDINGS_FILENAME
 
     paths = [
         *find_recordings("syncbox", session_dir / "syncbox"),
@@ -641,6 +658,7 @@ def placement_inputs(session_dir: Path) -> str:
           for path in (recording / RHS_DIGITAL_IN_FILENAME, recording / INFO_FILENAME)),
         *find_recordings(OPENIRIS_SYSTEM, session_dir / OPENIRIS_SYSTEM),
         *(folder / name for folder in _numbered(session_dir / XEYES_SYSTEM) for name in ("live.bin", "live.json")),
+        *([session_dir / XEYES_SYSTEM / RECORDINGS_FILENAME] if (session_dir / XEYES_SYSTEM).is_dir() else []),
         *find_recordings("bcam", session_dir / "bcam"),
         session_dir / MANIFEST_FILENAME,
         *(session_dir / XCON_DIRNAME / name for name in _RIG_FILES),

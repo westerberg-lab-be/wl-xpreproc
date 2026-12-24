@@ -935,8 +935,13 @@ class Segment(dj.Computed):
     def _write_refused(key: dict, system_dir: pathlib.Path, refused: list) -> None:
         """Each refused wl-xeyes piece (`segments.RefusedPiece`): a
         `RejectedSegment` `xeyes_refused` at its `"n/r"`, its words logged,
-        and an `EyeRecordingNote` `piece_refused` where it is, in those words.
-        Idempotent: a piece refused again on a later pass adds nothing."""
+        and an `EyeRecordingNote` `piece_refused` where it is, in those words
+        less the session's own folder, which a fault of the disk names and the
+        listing and the NWB file must not (`eye/waiver.py::stored_words`).
+        Idempotent: a piece refused again on a later pass adds nothing, and
+        one refused in other words has its note say those instead, so a waiver
+        of the old words no longer covers it."""
+        from wl_xpreproc.eye.waiver import stored_words
         from wl_xpreproc.timebase import segments
 
         if not refused:
@@ -946,7 +951,12 @@ class Segment(dj.Computed):
             logger.warning("%s: piece %s is refused: %s", system_dir, at, piece.words)
         RejectedSegment.insert([{**key, "file_path": at, "reason": segments.XEYES_REFUSED} for at in where],
                                skip_duplicates=True)
-        insert_eye_notes(key, [("piece_refused", at, piece.words) for at, piece in zip(where, refused, strict=True)])
+        words = {at: stored_words(piece.words, system_dir.parent) for at, piece in zip(where, refused, strict=True)}
+        stored = {**{k: key[k] for k in AcquisitionSystem.primary_key}, "note_code": "piece_refused"}
+        for note in (EyeRecordingNote & stored).to_dicts():
+            if words.get(note["note_where"], note["note_text"]) != note["note_text"]:
+                EyeRecordingNote.update1({**note, "note_text": words[note["note_where"]]})
+        insert_eye_notes(key, [("piece_refused", at, text) for at, text in words.items()])
 
     @staticmethod
     def _write_recording_notes(key: dict, scans: list) -> None:

@@ -372,6 +372,7 @@ def _writing_commands(tmp_path):
         "land-without": ["land-without", "--session", str(session), "--system", XCON_DIRNAME, "--actor", "a",
                          "--reason", "r"],
         "add-nidq": ["add-nidq", "--session", str(session), "--actor", "a", "--reason", "r"],
+        "waive-eye": ["waive-eye", "--session", str(session), "--actor", "a", "--reason", "r"],
         "hold": ["hold", "--session", str(session), "--verdict", "hold", "--actor", "a", "--reason", "r"],
         "clocks backfill": ["clocks", "backfill"],
         "nwb build": ["nwb", "build", "--subject", "pico", "--session-datetime", "2027-03-14T09:00:00",
@@ -382,7 +383,8 @@ def _writing_commands(tmp_path):
     }
 
 
-_WRITING = ("archive", "reclaim", "reclaim-kiosk", "rehydrate", "land-without", "add-nidq", "hold",
+_WRITING = ("archive", "reclaim", "reclaim-kiosk", "rehydrate", "land-without", "add-nidq", "waive-eye",
+            "hold",
             "clocks backfill", "nwb build", "behaviour rerun", "daemon", "ingest")
 
 

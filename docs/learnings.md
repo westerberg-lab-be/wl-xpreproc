@@ -21,6 +21,11 @@ Numbers computed through `sin`, `cos`, `atan2` or `hypot` on macOS can differ in
 runners; this failed `main` three times (2026-10-20, 2026-11-06, 2026-11-07). Compare such numbers to a tolerance,
 never exactly or as text, and rebuild fixtures field by field.
 
+A neural network's output needs a wider limit than a time does: U'n'Eye computes in float32, and one score in a frozen
+file moved by 1.2e-6 on Linux, past a limit of 1e-6 (2026-12-23). The full suite had passed on macOS, and the fourth
+red `main` of this kind followed.
+- **Rule:** before merging a new frozen file or fixture with computed floats, run its test on Linux: a pull request does.
+
 ## A wl-xcon subject name may not fit the subject table
 
 element-animal's `subject` is `varchar(8)`. wl-xcon names a session's animal by its folder (`config.json` `subject`),
@@ -253,3 +258,13 @@ no drinker at a real kiosk: each drinker's folder would have kept its kiosk fold
 - **Cost:** wl-xcon's XC-790, found by its session reading our code (2026-12-20); no test of ours could see it.
 - **Rule:** the synthetic kiosk writes the roster empty, as wl-xcon's console does. A kiosk's group is its `opened`
   row's `enrolled` together with its `roster`; never read the roster alone.
+
+## The words of a disk fault name the file in full
+
+`str()` of an `OSError` ends with the file's whole path. A reader that puts it in its own message ("no live.json that
+can be read: [Errno 13] Permission denied: '/...'") sends the lab host's folders wherever those words go: a refused eye
+piece's went to `GET /sessions` and the notes published beside an NWB file.
+
+- **Cost:** found by the eye waiver's whole-branch review (2026-12-23). Every test refused a piece in words with no path.
+- **Rule:** cut the session's folder out where the words are stored (`eye/waiver.py::stored_words`), not where they are
+  shown, so everything that compares or repeats them has the same words. Test with a file that cannot be read.

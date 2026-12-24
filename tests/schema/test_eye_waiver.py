@@ -48,6 +48,27 @@ def test_stored_words_leave_out_the_sessions_own_folder_and_fit_the_column():
     assert len(waiver.stored_words("w" * 5000, "/s")) == waiver.WORDS_MAX_LEN
 
 
+def _row(fault, system=XEYES_SYSTEM):
+    return {"system": system, "fault": fault}
+
+
+@pytest.mark.parametrize("rows, placed, sentence", [
+    ([], True, ""),
+    ([_row("piece_refused")], True,
+     " Part of the eye recording was refused and a person waived it: the notes name it."),
+    ([_row("no_recording", OPENIRIS_SYSTEM)], True,
+     " One eye tracker recorded nothing and a person waived it: the notes name it."),
+    ([_row("no_recording", OPENIRIS_SYSTEM), _row("timing_rejected")], True,
+     " Part of the eye recording was refused and a person waived it: the notes name it."),
+    ([_row("folder_unreadable")], False,
+     " The eye recording was refused and a person waived it, so the file has no eye data."),
+    ([_row("no_recording")], False,
+     " The eye tracker recorded nothing and a person waived it, so the file has no eye data."),
+])
+def test_the_files_description_says_refused_only_of_what_was(rows, placed, sentence):
+    assert waiver.description_sentence(rows, placed=placed) == sentence
+
+
 # --- The table ----------------------------------------------------------------------------------------------------
 
 
@@ -131,6 +152,48 @@ def test_a_waived_refusal_leaves_the_tier_the_rest_earned(landed, refused):  # n
 def test_a_piece_refused_in_other_words_holds_the_session_again(refused):
     _give(refused, Fault(XEYES_SYSTEM, "1/0", "piece_refused", "other words"))
     assert _retime(refused)[0] == "D"
+
+
+@pytest.fixture
+def refuse_again(landed, refused):  # noqa: F811
+    """The stage's own writer, given the `refused` session's piece in other words; put back when the test ends."""
+    from wl_xpreproc.schema import core
+    from wl_xpreproc.timebase.segments import RefusedPiece
+
+    xeyes = landed.session_dir("refused") / XEYES_SYSTEM
+
+    def refuse(words):
+        core.Segment._write_refused({**refused, "system": XEYES_SYSTEM}, xeyes, [RefusedPiece(xeyes / "1" / "0", words)])
+
+    yield refuse
+    where = {**refused, "system": XEYES_SYSTEM, "note_code": "piece_refused", "note_where": "1/0"}
+    core.EyeRecordingNote.update1({**where, "note_text": REFUSED_WORDS})
+
+
+def test_a_refused_pieces_words_leave_out_the_sessions_folder(landed, refused, refuse_again):  # noqa: F811
+    """The final review's I1: a fault of the disk names the file in full, and the words reach the waiver, the listing
+    and the NWB file."""
+    from wl_xpreproc.listing.entry import session_entry
+
+    session_dir = landed.session_dir("refused")
+    refuse_again(f"1: no live.json that can be read: [Errno 13] Permission denied: '{session_dir}/xeyes/1/live.json'")
+    (fault,) = _faults(refused)
+    assert fault.words == "1: no live.json that can be read: [Errno 13] Permission denied: 'xeyes/1/live.json'"
+    _give(refused, fault)
+    flags = [flag for flag in session_entry(refused)["flags"]
+             if flag["code"] in ("eye_recording_waived", "eye_recording_warning")]
+    assert len(flags) == 2 and str(session_dir) not in str(flags)
+
+
+def test_a_piece_refused_for_a_new_reason_is_no_longer_covered(refused, refuse_again):
+    """The final review's M5: the piece's note says why it is refused now, so the old waiver does not cover it."""
+    from wl_xpreproc.schema import core
+
+    _give(refused, *_faults(refused))
+    refuse_again("a new reason")
+    assert [fault.words for fault in _faults(refused)] == ["a new reason"]
+    assert _retime(refused)[0] == "D" and waiver.in_force([refused]) == {}
+    assert len(core.EyeRecordingNote & refused & {"note_code": "piece_refused"}) == 1
 
 
 def test_another_systems_rejected_file_still_holds_it(refused):
@@ -267,6 +330,43 @@ def test_the_listing_and_the_report_name_a_waiver(landed, refused, prefix, tmp_p
     (flag,) = [flag for flag in entry["flags"] if flag["code"] == "eye_recording_waived"]
     assert flag["segment_id"] == "1/0" and "J. W." not in str(entry) and "restarted" not in str(entry)
     assert [row["reason"] for row in entry["rejected_segments"]] == ["xeyes_refused"] and entry["tier"] != "D"
+
+
+def test_a_freed_sessions_eye_faults_are_not_judged_from_the_disk(landed, refused, prefix, tmp_path, monkeypatch):  # noqa: F811
+    """The final review's M4: with the files gone, a folder's own state says nothing. The stored refusals are named,
+    and the person is sent to rehydrate first; a stray empty `xeyes/` beside OpenIris is not called a fault."""
+    from wl_xpreproc.archive import scratch
+    from wl_xpreproc.cli.report import build_report
+    from wl_xpreproc.schema import core, eye, timebase
+
+    monkeypatch.setattr(scratch, "currently_freed", lambda **_: [dict(refused)])
+    monkeypatch.setattr(eye, "eye_system", lambda *a, **k: pytest.fail("the disk was read"))
+    # As a waived folder's session: the only case whose folder is looked at.
+    _give(refused, Fault(XEYES_SYSTEM, "", "folder_unreadable", "recordings.json: not there"))
+    session_dir = str(landed.session_dir("refused"))
+
+    def held() -> list[str]:
+        body = build_report(tmp_path, prefix=prefix, now=AT.replace(tzinfo=datetime.UTC))
+        section = body.partition("## Eye recordings holding a session")[2].partition("\n## ")[0]
+        return [line for line in section.splitlines() if session_dir in line]
+
+    (line,) = held()
+    assert f"xeyes piece 1/0: {REFUSED_WORDS}" in line and "rehydrate it first" in line
+    assert line.index(f"wlxpp rehydrate --session {session_dir}") < line.index("wlxpp waive-eye")
+
+    stored = (timebase.SystemTimebase & refused & {"system": XEYES_SYSTEM}).fetch1()
+    core.AcquisitionSystem.insert1({**refused, "system": OPENIRIS_SYSTEM})
+    core.RejectedSegment.insert1({**refused, "system": OPENIRIS_SYSTEM, "file_path": "a.txt", "reason": "too_short"})
+    (core.RejectedSegment & refused & {"system": XEYES_SYSTEM}).delete(prompt=False)
+    timebase.SystemTimebase.update1({**stored, "fit_status": "no_recording"})
+    try:
+        (line,) = held()
+        assert "ohdpi piece a.txt: too_short" in line
+    finally:
+        (core.AcquisitionSystem & refused & {"system": OPENIRIS_SYSTEM}).delete(prompt=False)
+        timebase.SystemTimebase.update1(stored)
+        core.RejectedSegment.insert1({**refused, "system": XEYES_SYSTEM, "file_path": "1/0",
+                                      "reason": "xeyes_refused"})
 
 
 def test_an_unreadable_folders_quarantine_names_the_command():

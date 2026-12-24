@@ -123,6 +123,20 @@ def in_force(keys: list[dict]) -> dict[tuple, list[dict]]:
     return found
 
 
+def description_sentence(rows: list[dict], *, placed: bool) -> str:
+    """What the NWB file's description says of the waivers in force, `rows`:
+    "refused" only where something was, and "no eye data" only where no eye
+    piece is `placed`. Empty with no waiver."""
+    if not rows:
+        return ""
+    refused = any(row["fault"] != NO_RECORDING for row in rows)
+    if placed:
+        what = "Part of the eye recording was refused" if refused else "One eye tracker recorded nothing"
+        return f" {what} and a person waived it: the notes name it."
+    what = "The eye recording was refused" if refused else "The eye tracker recorded nothing"
+    return f" {what} and a person waived it, so the file has no eye data."
+
+
 def left_out(row: dict) -> str:
     """One `ingest.EyeWaiver` row in words, for the listing and the NWB file:
     what is left out, why it was refused, and that a person waived it and

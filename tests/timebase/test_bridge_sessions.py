@@ -32,6 +32,7 @@ from wl_xpreproc.timebase.bridges import (
     THROUGH_NIDQ,
     THROUGH_OHDPI,
     THROUGH_TASK_PC,
+    THROUGH_XEYES,
     bridged_session,
     device_recordings,
     place_clocks,
@@ -309,6 +310,41 @@ def test_the_eye_tracker_places_a_restart_before_the_behaviour_camera(tmp_path):
     assert eye.limit_s == pytest.approx(1 / eye.nominal_rate_hz)
     (placement,) = place_clocks(session_dir)
     assert (placement.bridge, placement.through, placement.n_pairs) == (BRIDGE_DEVICE, THROUGH_OHDPI, 5)
+
+
+def test_an_xeyes_folder_landing_refuses_places_no_clock(tmp_path):
+    """The eye waiver's final review, I2: a person can land a session without a wl-xeyes folder that cannot be read,
+    and then nothing in it is used, though a recording in it could be read alone. The answer is cached, so
+    `recordings.json` is part of what it is cached on."""
+    session_dir, _truth = _generated(tmp_path, systems=("syncbox", "xeyes"), syncbox_restart=RESTART.syncbox_restart)
+    (eye,) = device_recordings(session_dir)
+    (placement,) = place_clocks(session_dir)
+    assert eye.through == placement.through == THROUGH_XEYES and placement.bridge == BRIDGE_DEVICE
+
+    path = session_dir / "xeyes" / "recordings.json"
+    good = path.read_text(encoding="utf-8")
+    path.write_text(json.dumps({**json.loads(good), "version": 99}), encoding="utf-8")
+    assert device_recordings(session_dir) == ()
+    (placement,) = place_clocks(session_dir)
+    assert placement.bridge == BRIDGE_NONE
+    path.unlink()
+    assert device_recordings(session_dir) == ()
+    path.write_text(good, encoding="utf-8")
+    (placement,) = place_clocks(session_dir)
+    assert placement.through == THROUGH_XEYES
+
+
+def test_a_session_without_xeyes_is_digested_as_before(tmp_path, monkeypatch):
+    """`recordings.json` is digested only where there is an `xeyes/` folder, so no other session's digest moves."""
+    session_dir, _truth = _generated(tmp_path, systems=("syncbox",))
+    seen = []
+    real = json.dumps
+    monkeypatch.setattr(bridges.json, "dumps", lambda value, **k: seen.append(value) or real(value, **k))
+    bridges.placement_inputs(session_dir)
+    assert not [path for path, _size, _time in seen[-1] if path.startswith("xeyes")]
+    (session_dir / "xeyes").mkdir()
+    bridges.placement_inputs(session_dir)
+    assert ["xeyes/recordings.json", None, None] in seen[-1]
 
 
 def test_another_subjects_rig_record_gives_the_task_pc_nothing(tmp_path):

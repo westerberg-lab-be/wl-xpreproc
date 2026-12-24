@@ -404,7 +404,8 @@ learnings:
     what: >-
       What this repository paid to learn: Linux ps cutting command lines to
       $COLUMNS (use ps -ww), and trigonometric floats differing on CI's Linux
-      runners, each with how to prove a fix where macOS cannot; a wl-xcon
+      runners, each with how to prove a fix where macOS cannot; a neural
+      network's scores needing a wider limit than times there; a wl-xcon
       subject longer than element-animal's eight characters; nwbinspector
       refusing a session dated in the future; the guardrail scan flagging
       importlib; git add skipping ignored fixtures while local tests read
@@ -441,7 +442,8 @@ learnings:
       refuses U'n'Eye's 2020 networks under weights_only=True while the
       local interpreters' older torch reads them; and a kiosk opening
       with an empty roster, which the synthetic kiosk hid by writing it
-      equal to the enrolled animals.
+      equal to the enrolled animals; and a disk fault's words naming the
+      file's full path, which reached the listing and the NWB notes.
 
 tools:
   - name: kiosk-lane-whole-lines

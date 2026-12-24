@@ -34,20 +34,24 @@ _NOT_ON_SCRATCH = "its files are not on scratch; rehydrate it first (wlxpp rehyd
 
 class Waived(NamedTuple):
     """What a waiver did: every eye fault it covers; what landing made of a
-    session it had refused, else None; and a landed session's tier now with
-    what still holds it, in words."""
+    session it had refused, else None; a landed session's tier now with what
+    still holds it, in words; and why a session that was to land did not,
+    empty where it did."""
 
     faults: list[waiver.Fault]
     outcome: Outcome | None
     tier: str | None
     holds: list[str]
+    not_landed: str = ""
 
 
 def waive_eye(session_dir: Path, *, actor: str, reason: str, prefix: str = DEFAULT_PREFIX,
               now: datetime.datetime | None = None) -> Waived:
     """Record that `actor` published the session at `session_dir` without the
     eye data that holds it, for `reason`, and let it go on. `Refused`, with
-    nothing stored, where no eye fault holds it or its faults cannot be known."""
+    nothing stored, where no eye fault holds it or its faults cannot be known.
+    `nwb.lock.Busy`, with the waiver stored and nothing else done, while
+    another process builds NWB files: run again, it finishes."""
     from wl_xpreproc import daemon
 
     at = now or datetime.datetime.now(datetime.UTC)
@@ -63,8 +67,20 @@ def waive_eye(session_dir: Path, *, actor: str, reason: str, prefix: str = DEFAU
     if not landing.already_ingested(key, prefix=prefix):
         fault = _landing_fault(session_dir, manifest, key, prefix)
         _store(key, [fault], record)
-        return Waived([fault], _scan_one(session_dir, prefix, True, at), None, [])
+        outcome = _scan_one(session_dir, prefix, True, at)
+        return Waived([fault], outcome, None, [], _not_landed(session_dir, outcome))
     return _waive_landed(key, record, prefix)
+
+
+def _not_landed(session_dir: Path, outcome: Outcome) -> str:
+    """Why the watcher did not land the session, in its own words; empty where
+    it did."""
+    if outcome in (Outcome.INGESTED, Outcome.ALREADY):
+        return ""
+    rows = (ingest.Quarantine & {"session_dir": str(session_dir)}).to_dicts() if outcome is Outcome.QUARANTINED else []
+    if not rows:
+        return "it was not evaluated to the end; the watcher's next pass looks at it again"
+    return f"{rows[0]['reason']}: {rows[0]['detail']}"
 
 
 def _landing_fault(session_dir: Path, manifest: SessionManifest, key: dict, prefix: str) -> waiver.Fault:
@@ -90,6 +106,7 @@ def _landing_fault(session_dir: Path, manifest: SessionManifest, key: dict, pref
 
 def _waive_landed(key: dict, record: dict, prefix: str) -> Waived:
     from wl_xpreproc.archive.scratch import currently_freed
+    from wl_xpreproc.nwb import lock
     from wl_xpreproc.nwb.build import discard_tier_d
     from wl_xpreproc.schema import core, timebase
 
@@ -107,13 +124,19 @@ def _waive_landed(key: dict, record: dict, prefix: str) -> Waived:
         tier = (timebase.TimingProvenance & key).fetch1("tier")
         raise Refused(f"no eye fault holds it; its timing tier is {tier}")
     _store(key, faults, record)
-    tier, holds = timebase.TimingProvenance().retime(key)
-    if tier != "D":
-        discard_tier_d(key)
+    # Under the NWB stages' lock: a build that began at tier D would record its
+    # refusal after the row was removed, and nothing would build the file.
+    with lock.exclusive(prefix):
+        tier, holds = timebase.TimingProvenance().retime(key)
+        if tier != "D":
+            discard_tier_d(key)
     return Waived(faults, None, tier, holds)
 
 
 def _store(key: dict, faults: list[waiver.Fault], record: dict) -> None:
-    """One `ingest.EyeWaiver` row for each fault no waiver of it covers yet."""
+    """One `ingest.EyeWaiver` row for each fault no waiver of it covers yet.
+    Another command's row of the same piece and second stands, as
+    `land_without`'s does."""
     already = waiver.covered(key, faults)
-    ingest.EyeWaiver.insert([{**key, **fault._asdict(), **record} for fault in faults if fault not in already])
+    ingest.EyeWaiver.insert([{**key, **fault._asdict(), **record} for fault in faults if fault not in already],
+                            skip_duplicates=True)
