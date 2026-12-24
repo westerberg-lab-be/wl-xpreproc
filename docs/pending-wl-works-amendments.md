@@ -1,9 +1,30 @@
 # Amendments to wl-works
 
-**Twenty-eight are outstanding: one opened 2026-12-23, one opened 2026-12-20, two opened 2026-08-22, one 2026-09-28, one 2026-09-29, two 2026-09-30, one 2026-10-01, one 2026-10-05, one 2026-10-14, one 2026-10-18, one 2026-11-07, one 2026-11-20, two 2026-11-24, two 2026-11-28, one 2026-11-29, one 2026-11-30, one 2026-12-01, one 2026-12-02, two 2026-12-03, two 2026-12-05, one 2026-12-07, one 2026-12-14.** The earlier two
+**Twenty-nine are outstanding: two opened 2026-12-23, one opened 2026-12-20, two opened 2026-08-22, one 2026-09-28, one 2026-09-29, two 2026-09-30, one 2026-10-01, one 2026-10-05, one 2026-10-14, one 2026-10-18, one 2026-11-07, one 2026-11-20, two 2026-11-24, two 2026-11-28, one 2026-11-29, one 2026-11-30, one 2026-12-01, one 2026-12-02, two 2026-12-03, two 2026-12-05, one 2026-12-07, one 2026-12-14.** The earlier two
 batches are closed; their records are kept below, because
 [`specs/2026-08-12-wl-preproc-design.md`](superpowers/specs/2026-08-12-wl-preproc-design.md)
 §14 items 10–11 point at it and a reference that dead-ends teaches nothing.
+
+---
+
+# OPEN — warnings about a session's NI recording, and no positions for a session with no probe
+
+**Added by the NI checks (2026-12-23).** Opened with
+[`specs/2026-12-23-ni-checks-design.md`](superpowers/specs/2026-12-23-ni-checks-design.md). **Ships at that merge**, not
+before. wl.works' session says its reader takes any flag `code` (read in its code, not run), so the new codes break no
+page. **Still to check there:** how its pages show a session with a recording that is `not_needed` with no
+`PUT /positions`.
+
+- **Five flag codes, blocking nothing:** `ni_termination_not_nrse`, `ni_termination_not_stated` and
+  `ni_rate_unexpected`, each with the NI file in `segment_id`; and `nidq_missing`, once, with `segment_id` null. A
+  nidq file that arrives after its session landed is not picked up yet, so that flag stays: adding it is a later piece.
+  The fifth, `probe_files_unread`, once, with `segment_id` null: probe files that no probe was read from.
+- **`positions_status` is `not_needed` for a session whose SpikeGLX recorded no probe** (and no probe file, and with
+  no Intan), once its
+  census is complete: one montage over every run, at once, with no `PUT /positions`. Positions sent for it are still
+  taken and placed.
+- `session_listing.json` is re-exported (the five codes), and `session_manifest.json` (an optional `synthetic`, which
+  only this package's generator sets). No listing field is added.
 
 ---
 
@@ -11,7 +32,8 @@ batches are closed; their records are kept below, because
 
 **Added by the eye waiver (2026-12-23).** Opened with
 [`specs/2026-12-23-eye-waiver-design.md`](superpowers/specs/2026-12-23-eye-waiver-design.md). **Ships at that merge**,
-not before. wl.works must take the new code before a session is first waived, or it refuses the page that lists one.
+not before. wl.works' session says its reader takes any flag `code` (read in its code, not run), so the new code breaks
+no page.
 
 - **One flag code, blocking nothing:** `eye_recording_waived`, one for each refused piece of the eye recording, or
   whole eye recording, that a person waived. Its message gives the piece, why it was refused and the date. Its

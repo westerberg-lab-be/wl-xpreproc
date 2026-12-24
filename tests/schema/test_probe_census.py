@@ -136,6 +136,23 @@ def test_a_run_with_no_probe_is_still_marked_read(landed):
     assert not _parts(key)
 
 
+def _unmatched(key) -> list[str]:
+    from wl_xpreproc.schema import ephys
+
+    return (ephys.ProbeCensus.Unmatched & key).to_arrays("file_path", order_by="file_path").tolist()
+
+
+def test_a_probes_files_that_name_no_probe_are_recorded(landed):
+    """`none` lost `imec0`'s `.meta` files and kept its data, so no probe was read, and one was recorded."""
+    recipe, key = landed["none"]
+    assert _unmatched(key) == [f"{recipe.session_id}_imec0.ap.bin", f"{recipe.session_id}_imec0.lf.bin"]
+
+
+def test_every_file_of_a_read_probe_is_matched(landed):
+    """Two runs in one folder: neither's census names the other's probes."""
+    assert [_unmatched(landed[name][1]) for name in ("two", "unknown", "mixed", "conflict")] == [[]] * 4
+
+
 def test_a_serial_registered_as_another_type_is_a_problem_not_a_second_identity(landed):
     """A serial is one physical probe, so its type cannot change. The
     registered type stands, and this recording's sites are not recorded

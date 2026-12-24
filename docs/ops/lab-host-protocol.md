@@ -369,7 +369,7 @@ than something one side can do quietly.
   design spec `2026-11-28-reopen-positions-design.md` §4.5): the `positions_seq` of the `GET /sessions` entry it
   was built from. This key exists in this prose only: `selection` is an untyped object in
   [`docs/schemas/job_request.json`](../schemas/job_request.json), which did not change.
-  - **A session with stored positions** sends its listed `positions_seq`; **a session with none** (no ephys)
+  - **A session with stored positions** sends its listed `positions_seq`; **a session with none** (no ephys or no probe)
     sends it absent or null. An absent key is null.
   - A value that is not null or one integer from 0 to 4294967295 (`true`, `"1"`, `-1` and `2**32` among them)
     is a `422` that names `selection['positions_seq']`, with no `code`.
@@ -1099,7 +1099,8 @@ Authorization: Bearer <token>
     from it;
   - **The montages** (since 2026-11-24, `2026-11-24-montages-design.md` §4.5): what this host derived from
     the positions sent to `PUT /positions` and the recording, stored by the daemon and listed as stored:
-    - `positions_status`: `not_needed` (no ephys was recorded: one montage over every run, no probes, and no
+    - `positions_status`: `not_needed` (no ephys was recorded, or, since 2026-12-23, SpikeGLX recorded the NI
+      alone, with no probe and no probe file, and there is no Intan: one montage over every run, no probes, and no
       positions to wait for), `waiting` (positions not sent yet, or `t0_datetime`, the probe census or the
       runs not stored yet), `placed` (every position's edges are in a gap between runs) or `ambiguous` (an edge
       could not be placed, or two placements contradict; the flags say which, and no montage is listed). It is
@@ -1174,6 +1175,16 @@ Authorization: Bearer <token>
     without. Its message gives the piece, why it was refused and the date, and never who waived it or their reason. It
     carries `segment_id` (`"1/0"`) for a wl-xeyes piece, and null otherwise. The piece stays in `rejected_segments`.
     Until it is waived the session is at tier D and has no NWB file.
+    Five more, **with the NI checks (2026-12-23)**, none blocking anything or moving the tier:
+    `ni_termination_not_nrse` (the NI card's analog inputs were not recorded on NRSE, so its analog channels are
+    suspect), `ni_termination_not_stated` (the file does not say) and `ni_rate_unexpected` (its rate is more than
+    0.1 % from 50 000 Hz), each naming its NI file in `segment_id`; and `nidq_missing`, once, with `segment_id` null,
+    for a session that was timed and has no nidq file. A nidq file that arrives before the session lands is taken in with
+    it; **one that arrives after landing is not picked up yet**: keep it with the session, and adding it is a later
+    piece. A demo, and a session this package generated, get none of these four; a kiosk day never gets
+    `nidq_missing`. The fifth is `probe_files_unread`, once, with `segment_id` null: the session's SpikeGLX folder
+    holds probe files that no probe was read from (a lost `.ap.meta`, say), so its `probes` may be short of one. Such
+    a session is never `not_needed`; the message names up to three of the files.
     **The three new fields, by flag** (since 2026-11-28), so a person can be asked to say which gap of which edge
     without anyone reading the message: an edge flag (an edge that touches more than one gap, names a gap its time
     does not touch, names a run that is not measured, or falls inside a run) carries the position's `serial` and

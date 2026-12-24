@@ -268,3 +268,25 @@ piece's went to `GET /sessions` and the notes published beside an NWB file.
 - **Cost:** found by the eye waiver's whole-branch review (2026-12-23). Every test refused a piece in words with no path.
 - **Rule:** cut the session's folder out where the words are stored (`eye/waiver.py::stored_words`), not where they are
   shown, so everything that compares or repeats them has the same words. Test with a file that cannot be read.
+
+## A command that repairs a landed session must list everything worked out from what it changes
+
+`wlxpp add-nidq` gave a landed session a system it had landed without. It timed the file and worked the tier out again,
+and its tests passed. The review found the coverage rows, which hang from the same `core.AcquisitionSystem` row, still
+`absent`; an archive running at that moment recorded as complete without the file; and a run during a daemon pass
+leaving tier D for good. The daemon never computes a row twice, so what is not remade by hand stays wrong in silence.
+
+- **Cost:** a command built, reviewed and taken out (the NI checks, 2026-12-23).
+- **Rule:** before writing such a command, list every table below what it changes (`Table.descendants()`), every lock
+  its readers take, and every copy already made (archive, tape, NWB file). Compare that list with landing the session
+  again from nothing. Test it against a daemon pass already running, not only between passes.
+
+## No probe read is not no probe recorded
+
+SpikeGLX's probes are found by their `.ap.meta`, whose name must have the NI file's stem. A folder with an `.ap.bin`
+and no `.ap.meta` gave 0 probes, the same as a session with none, and a rule that acted on 0 would have published it as
+having none.
+
+- **Cost:** found by the NI checks' whole-branch review (2026-12-23), run on a folder made by hand.
+- **Rule:** before acting on an absence, look for what the reader passed over (`ProbeCensus.Unmatched`), and test with
+  a folder that is damaged, not only one that is empty.

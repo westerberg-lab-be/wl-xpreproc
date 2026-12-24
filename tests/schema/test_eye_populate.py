@@ -278,6 +278,7 @@ def _land(root, recipe, session_datetime, *, acquisition_systems: tuple[str, ...
             "integrity": "verified",
             "topology": {system: "present" for system in acquisition_systems},
             "manifest_hash": "blake3:test",
+            "synthetic": 1,
         },
         skip_duplicates=True,
     )

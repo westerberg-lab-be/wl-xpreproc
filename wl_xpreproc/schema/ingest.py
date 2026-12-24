@@ -103,6 +103,7 @@ class Ingestion(dj.Manual):
     integrity     : enum('verified','declared_only','skipped')
     topology      : <blob>        # the full per-system state map, read as a unit
     manifest_hash : varchar(64)   # blake3 of the manifest FILE'S BYTES
+    synthetic = 0 : tinyint       # 1 for a session this package's generator made, as its manifest says
     """
 
 

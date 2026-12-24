@@ -99,6 +99,10 @@ A new request, **`PUT /positions`**, carries the *whole* set of one session's pr
   all its runs, at once, and behaviour-only sessions are unchanged. **Every other session waits for a
   `PUT /positions`**, even one whose census finds no probe, because an Intan probe is never in the census
   (`ProbeCensus` reads SpikeGLX only) and could have moved. An empty `positions` list is a valid answer.
+  - *Amended 2026-12-23* (the requester: "yes, don't wait"; `2026-12-23-ni-checks-design.md` section 5): **a session
+    whose SpikeGLX recorded no probe, with no Intan, is `not_needed` too**, once its census is complete with at least
+    one segment read, every segment holds 0 probes, no probe file was left unread (`ProbeCensus.Unmatched`) and no
+    SpikeGLX file was rejected. The reason above holds only where there is Intan. Until then it is `waiting`; positions sent for it are placed as any are.
 
 ### 4.2 Placing an edge
 

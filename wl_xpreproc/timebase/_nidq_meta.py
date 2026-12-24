@@ -34,6 +34,7 @@ from pathlib import Path
 _SAMPLE_RATE_KEY = "niSampRate"
 _CENSUS_KEY = "snsMnMaXaDw"
 _CREATED_KEY = "fileCreateTime"
+_TERMINATION_KEY = "niAiTermination"
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +61,10 @@ class NidqMeta:
     # `n_analog_channels - n_xa_channels` up to `n_analog_channels`. The eye
     # tracker's analog copy is looked for on them (amendment 78).
     n_xa_channels: int = 0
+    # How the analog inputs were referenced, as SpikeGLX writes it: RSE, NRSE,
+    # Differential, PseudoDifferential or Default. None where not stated. Read
+    # to be checked (`timebase/ni_checks.py`), never to extract anything.
+    ai_termination: str | None = None
 
     @property
     def n_channels(self) -> int:
@@ -126,6 +131,7 @@ def read_nidq_meta(path: Path) -> NidqMeta:
         n_digital_words=dw,
         file_created=_file_created(fields.get(_CREATED_KEY)),
         n_xa_channels=xa,
+        ai_termination=fields.get(_TERMINATION_KEY, "").strip() or None,
     )
 
 

@@ -672,6 +672,21 @@ class Segment(dj.Computed):
 
         return timebase.SystemTimebase & "fit_status != 'no_recording'"
 
+    @staticmethod
+    def _write_nidq_headers(key: dict, system_dir: pathlib.Path, scans) -> None:
+        """Each scanned NI file's `NidqHeader`, whatever becomes of the file.
+        Replaced, not kept: a system whose files are all refused is scanned
+        on every pass, and a file transferred again may say otherwise."""
+        from wl_xpreproc.timebase._nidq_meta import read_nidq_meta
+
+        rows = []
+        for scan in scans:
+            meta = read_nidq_meta(scan.path.with_suffix(".meta"))
+            rows.append({**key, "file_path": str(scan.path.relative_to(system_dir)),
+                         "sample_rate_hz": meta.sample_rate_hz,
+                         "ai_termination": meta.ai_termination and meta.ai_termination[:32]})
+        NidqHeader.insert(rows, replace=True)
+
     def make(self, key: dict) -> None:
         """One row per alignable recording, and a RejectedSegment for the rest.
 
@@ -718,6 +733,8 @@ class Segment(dj.Computed):
         if collisions:
             raise ValueError(f"{system_dir}: files whose paths differ only in case would share one segment_id: "
                              + "; ".join(f"{a} and {b}" for a, b in collisions))
+        if key["system"] == "spikeglx":
+            self._write_nidq_headers(key, system_dir, scans)
 
         fit = (timebase.SystemTimebase & key).fetch1()
         # A row exists for every attempted system, fitted or not, so the check
@@ -1049,6 +1066,22 @@ class EyeRecordingNote(dj.Manual):
     note_where : varchar(64)    # "recording 2", or a piece "1/0"
     ---
     note_text  : varchar(1024)
+    """
+
+
+@schema
+class NidqHeader(dj.Manual):
+    definition = """
+    # How the NI card was set for one nidq file, from its .meta (design spec
+    # 2026-12-23-ni-checks-design.md section 2), stored as the file is scanned
+    # since scratch is freed. Placed or refused, every NI file has a row.
+    # Checked by timebase/ni_checks.py. Key: (subject, session_datetime,
+    # system, file_path).
+    -> AcquisitionSystem
+    file_path : varchar(255)     # as core.Segment.segment_id
+    ---
+    sample_rate_hz      : double         # niSampRate
+    ai_termination=null : varchar(32)    # niAiTermination, null where the .meta does not state it
     """
 
 
