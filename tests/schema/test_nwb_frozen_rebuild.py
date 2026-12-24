@@ -43,6 +43,23 @@ def rebuilt(daemon_module, prefix, tmp_path_factory):
                        lambda case: FOLDERS[case] / "inputs" / "xcon")
 
 
+def _naming_no_one(case: str, texts):
+    """Why each run stopped (`runs.stopped_because`) as a file names it since layout 5: wl-xcon's sentence says who
+    (`stopped by {by}`), and each person of the case's own record is their actor's kind (design spec
+    `2026-12-24-rewards-and-tokens-design.md`, goal 1). The frozen files of layouts 1 to 4 keep the name typed at
+    the synthetic rig; nothing else in them is read otherwise, so any other text that moved is still seen."""
+    import numpy as np
+
+    from tests.schema.frozen_cases import CASES as SPECS
+    from wl_xsavefile.events.rigrecords import session_people, without_people
+
+    # A replacement's inputs are those of the case it is of.
+    who = session_people(FOLDERS[SPECS[case].get("of", case)] / "inputs")
+    said = [without_people(text.decode() if isinstance(text, bytes) else text, who) for text in texts]
+    return np.asarray([text.encode() if isinstance(was, bytes) else text for was, text in zip(texts, said)],
+                      dtype=np.asarray(texts).dtype)
+
+
 def test_there_are_frozen_files():
     assert CASES
 
@@ -61,7 +78,9 @@ def test_the_writer_still_means_what_it_meant(rebuilt, case):
     now = read_session(result.path)
     assert now.layout == LAYOUT
     expected["identity"]["layout"] = LAYOUT
-    moved = compare(expected, summary(now), {"identity"}) + differences(read_session(frozen), now, RECORD_TABLES)
+    was = read_session(frozen)
+    was.runs["stopped_because"] = _naming_no_one(case, was.runs["stopped_because"])
+    moved = compare(expected, summary(now), {"identity"}) + differences(was, now, RECORD_TABLES)
 
     assert not moved, [f"the writer changed what layout {LAYOUT} means for {line}: a new layout is needed (spec §6)"
                        for line in moved]
@@ -323,6 +342,8 @@ def test_an_earlier_file_is_byte_stable_but_for_layout(rebuilt, case):
     assert result.status == "written", (result.reason, result.findings)
     (frozen,) = FOLDERS[case].glob("*.nwb")
     old = _in_layout_4_words(_every_value(frozen))
+    why = "intervals/runs/stopped_because"
+    old[why] = _naming_no_one(case, old[why])
     new = _as_frozen_serials(old, _every_value(result.path))
     identity = IDENTITY_PATH.lstrip("/")
     layout = f"{identity}/layout"

@@ -427,3 +427,102 @@ def test_a_kiosk_day_keeps_its_own_days_rows_naming_no_one_and_a_settings_value_
     assert problems == ["parameter_changes.jsonl line 4: names no instant, so on a kiosk it is on no lab day and is "
                         "left out"]
     assert kiosk_day_rows(rows, None, "parameter_changes.jsonl", problems) == rows
+
+
+# --- no person's name in published text (design spec `2026-12-24-rewards-and-tokens-design.md`, goal 1)
+
+PERSON = {"kind": "member", "name": "Example Person", "account": "example.person@lab", "issuer": "https://wl.works",
+          "token_id": "tok-9"}
+
+
+def test_people_are_every_box_and_member_actors_name_and_account_at_any_depth():
+    """A system actor (`pump`) is a part of the rig, a mapping with a name but
+    no actor's kind is a setting's value, and a name two kinds share is a
+    person's."""
+    from wl_xsavefile.events.rigrecords import people
+
+    rows = [{"by": PERSON}, {"asked": [{"by": {"kind": "box", "name": "Ann"}}]},
+            {"by": {"kind": "system", "name": "pump"}}, {"now": {"name": "disc"}},
+            {"by": {"kind": "member", "name": "Ann", "account": None}}, {"by": {"kind": "box", "name": "  "}},
+            {"by": {"kind": "box", "name": ""}}, {"by": {"kind": "person", "name": "staff-1"}}]
+    assert people(rows) == {"Example Person": "member", "example.person@lab": "member", "Ann": "person",
+                            "staff-1": "person"}
+
+
+def test_a_name_is_replaced_by_its_kind_wherever_it_stands_as_a_whole_word():
+    from wl_xsavefile.events.rigrecords import without_people
+
+    who = {"Example Person": "member", "Ann": "box", "Ann Example": "member", "a.b@lab": "member"}
+    assert without_people("paid out by Example Person (wl.works)", who) == "paid out by member (wl.works)"
+    assert without_people("Annex, JoAnn, Ann's and ann", who) == "Annex, JoAnn, box's and ann"
+    assert without_people("Ann Example, then Ann", who) == "member, then box"  # the longest name first
+    assert without_people("told a.b@lab, not axb@lab", who) == "told member, not axb@lab"
+    assert without_people({"Ann": ["Ann", 3, None, True, {"why": "by Ann"}]}, who) == {
+        "Ann": ["box", 3, None, True, {"why": "by box"}]}
+    assert without_people("by the rig (pump process)", who) == "by the rig (pump process)"
+
+
+def test_a_replaced_name_is_never_replaced_again_and_an_empty_one_replaces_nothing():
+    from wl_xsavefile.events.rigrecords import without_people
+
+    assert without_people("by Ann", {"Ann": "member", "member": "box"}) == "by member"
+    assert without_people("by  someone", {"": "box", " ": "box"}) == "by  someone"
+    assert without_people("by Ann", {}) == "by Ann"
+
+
+def test_a_pay_outs_reason_names_its_person_by_kind_only(tmp_path):
+    """wl-xcon writes `paid out by {by}` (`wl_xcon/exchange.py::PAID_OUT`), a
+    member printing as their name and `(wl.works)`. The stored line stays as
+    written on a rig."""
+    from wl_xsavefile.events.rigrecords import read_rig_records
+
+    line = _control("payout", by=PERSON, event_code=4148, trial_number=4, spent=5, kept=0, ml=0.5, doses=10,
+                    size="exchange", completed=3, reason="paid out by Example Person (wl.works)")
+    (control,) = read_rig_records(_record(tmp_path, controls=[line])).controls
+    assert json.loads(control.detail)["reason"] == "paid out by member (wl.works)"
+    assert (control.by_name, control.row) == ("Example Person", line)
+
+
+def test_a_name_only_in_another_rows_text_is_replaced_too(tmp_path):
+    """A note that names someone, whose own act is in another file's row."""
+    from wl_xsavefile.events.rigrecords import read_rig_records
+
+    record = _record(tmp_path, changes=[_change(by=PERSON, now="Example Person")],
+                     controls=[_control("note", event_code=None, text="Example Person adjusted the chair")])
+    records = read_rig_records(record)
+    assert json.loads(records.controls[0].detail) == {"text": "member adjusted the chair"}
+    # A setting's value is the setting's, never a person.
+    assert json.loads(records.changes[0].now) == "Example Person"
+
+
+def test_a_change_rows_detail_names_no_one():
+    from wl_xsavefile.events.rigrecords import change_fields
+
+    row = _change(kind="clear", change=1, why="asked by Example Person", block="Ann")
+    (fields,), problems = change_fields([row], {"Example Person": "member"})
+    assert json.loads(fields.detail) == {"why": "asked by member", "block": "Ann"} and problems == []
+
+
+def test_the_names_of_all_four_files_are_collected(tmp_path):
+    from wl_xsavefile.events.rigrecords import session_people
+
+    record = _record(tmp_path, changes=[_change(by={"kind": "box", "name": "One"}), "{torn"],
+                     controls=[_control(by={"kind": "box", "name": "Two"})])
+    (tmp_path / "xcon" / "warnings.jsonl").write_text(
+        json.dumps({"code": "x", "by": {"kind": "box", "name": "Three"}}) + "\n")
+    (tmp_path / "xcon" / "runs.jsonl").write_text(json.dumps(
+        {"event": "end", "run": 0, "block_ends": [{"by": {"kind": "box", "name": "Four"}}]}) + "\n[1]\n")
+    assert set(session_people(record)) == {"One", "Two", "Three", "Four"}
+    assert session_people(tmp_path / "nothing") == {}
+
+
+def test_a_kiosk_days_kept_line_names_no_one_in_its_text():
+    """A staff member's name is never stored for a kiosk, so its line's own
+    text is cleaned too; a setting's value and what the row is are kept."""
+    from wl_xsavefile.events.rigrecords import kiosk_day_rows
+
+    row = {"kind": "note", "name": "Ann", "at": 100.0, "text": "Ann was here", "now": "Ann"}
+    (_line, text, kept), = kiosk_day_rows([(1, json.dumps(row), row)], (0.0, 200.0), "controls.jsonl", [],
+                                          frozenset({"now"}), {"Ann": "box", "note": "box"})
+    assert kept["text"] == "box was here" and (kept["kind"], kept["now"]) == ("note", "Ann")
+    assert json.loads(text) == kept

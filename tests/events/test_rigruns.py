@@ -461,3 +461,17 @@ def test_a_paradigm_also_in_it_cannot_read_is_none_not_empty(tmp_path):
                                             _new_start(1, paradigm_also_in=[1]), _new_end(1, None)]), "s")
     assert [run.paradigm_also_in for run in runs.runs] == [None, None]
     assert runs.problems == ("2 run rows: `paradigm_also_in` is not a list of text, so it is read as none",)
+
+
+def test_why_a_run_stopped_names_no_one(tmp_path):
+    """wl-xcon writes `stopped by {by}`, `session ended by {by}` and `scheduled
+    stop (...) set by {by}` (its `taskd.py`), and the runs table and the listing
+    publish the sentence (design spec `2026-12-24-rewards-and-tokens-design.md`,
+    goal 1): the actor of the act's own control row is named by kind."""
+    from wl_xsavefile.events.rigruns import read_rig_runs
+
+    record = _record(tmp_path, [_start(0, "rf_map"), _end(0, "stopped by Example Person (wl.works)", "operator")])
+    (tmp_path / "xcon" / "controls.jsonl").write_text(json.dumps(
+        {"kind": "stop", "by": {"kind": "member", "name": "Example Person", "account": "e-1"}}) + "\n")
+    (run,) = read_rig_runs(record, "pico").runs
+    assert run.stopped_because == "stopped by member (wl.works)"

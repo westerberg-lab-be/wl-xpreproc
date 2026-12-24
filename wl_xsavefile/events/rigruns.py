@@ -38,6 +38,11 @@ vocabulary). Its rows carry no subject, so the session's `config.json` is
 checked instead: a record whose `config.json` names another subject is not
 read at all. It names the animal's folder (`Ziggy`), which is the same animal
 as its ID (`ziggy`): `contracts/animals.py`.
+
+**Why a run stopped names no one**: wl-xcon's sentence says who (`stopped by
+{by}`), and the file and the listing publish it, so each person in it is their
+actor's kind (`rigrecords.session_people`; design spec
+`2026-12-24-rewards-and-tokens-design.md`, goal 1).
 """
 
 from __future__ import annotations
@@ -53,6 +58,7 @@ from wl_xsavefile.contracts.kiosk import LAB_ZONE, KioskDay, read_kiosk_day
 from wl_xsavefile.contracts.paths import XCON_DIRNAME
 from wl_xsavefile.events.kiosk import day_lines, read_numbered
 from wl_xsavefile.events.rigfields import ANY, BOOLEAN, MAPPING, OBJECTS, TEXT, TEXTS, WHOLE, Fields
+from wl_xsavefile.events.rigrecords import session_people, without_people
 
 RECORD_NAME = "runs.jsonl"
 CONFIG_NAME = "config.json"
@@ -430,6 +436,7 @@ def read_rig_runs(session_dir: Path, subject: str) -> RigRuns | None:
     fields: dict[int, dict] = {}
     problems = []
     optional = Fields(("run row", "run rows"))
+    who = session_people(session_dir)
     for where, line in lines:
         if not line.strip():
             continue
@@ -479,7 +486,7 @@ def read_rig_runs(session_dir: Path, subject: str) -> RigRuns | None:
                     problems.append(f"{RECORD_NAME}: run {row['run']}'s start row has {_names(stray)} but no "
                                     "`task_file`, so it is not read")
         else:
-            run["stopped_because"] = _text(row.get("stopped_because"))
+            run["stopped_because"] = without_people(_text(row.get("stopped_because")), who)
             run["stop_kind"] = _text(row.get("stop_kind"))
             run["end_at"] = _instant(row.get("at"))
             run.update(rig_trials=optional.read(row, "trials", WHOLE),

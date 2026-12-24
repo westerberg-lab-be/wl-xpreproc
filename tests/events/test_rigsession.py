@@ -303,3 +303,16 @@ def test_an_empty_gaze_is_null_and_said(tmp_path):
     session = read_rig_session(_record(tmp_path, {"subject": "REFERENCE", "demo": {**DEMO, "gaze": ""}}), "REFERENCE")
     assert session.demo.gaze is None
     assert session.problems == ("config.json: `demo.gaze` is not non-empty text, so it is read as null",)
+
+
+def test_an_accepted_warnings_sentence_names_no_one(tmp_path):
+    """The name is another file's actor's (design spec
+    `2026-12-24-rewards-and-tokens-design.md`, goal 1); who accepted the
+    warning is still kept in its own columns."""
+    from wl_xsavefile.events.rigsession import read_rig_session
+
+    record = _record(tmp_path, {"subject": "pico"}, [_warning("reward capped", detail="set by Example Person")])
+    (tmp_path / "xcon" / "controls.jsonl").write_text(
+        json.dumps({"kind": "pause", "by": {"kind": "member", "name": "Example Person", "account": "e-1"}}) + "\n")
+    (warning,) = read_rig_session(record, "pico").warnings
+    assert (warning.detail, warning.by_name) == ("set by member", "jw")
