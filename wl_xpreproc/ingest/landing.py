@@ -392,6 +392,7 @@ def land_session(
             "integrity": str(integrity),
             "topology": {system: str(state) for system, state in topology.items()},
             "manifest_hash": manifest_hash,
+            "synthetic": int(manifest.synthetic),
         },
         skip_duplicates=True,
     )

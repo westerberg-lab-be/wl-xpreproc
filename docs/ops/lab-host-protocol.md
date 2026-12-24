@@ -369,7 +369,7 @@ than something one side can do quietly.
   design spec `2026-11-28-reopen-positions-design.md` §4.5): the `positions_seq` of the `GET /sessions` entry it
   was built from. This key exists in this prose only: `selection` is an untyped object in
   [`docs/schemas/job_request.json`](../schemas/job_request.json), which did not change.
-  - **A session with stored positions** sends its listed `positions_seq`; **a session with none** (no ephys)
+  - **A session with stored positions** sends its listed `positions_seq`; **a session with none** (no ephys or no probe)
     sends it absent or null. An absent key is null.
   - A value that is not null or one integer from 0 to 4294967295 (`true`, `"1"`, `-1` and `2**32` among them)
     is a `422` that names `selection['positions_seq']`, with no `code`.
@@ -1099,8 +1099,9 @@ Authorization: Bearer <token>
     from it;
   - **The montages** (since 2026-11-24, `2026-11-24-montages-design.md` §4.5): what this host derived from
     the positions sent to `PUT /positions` and the recording, stored by the daemon and listed as stored:
-    - `positions_status`: `not_needed` (no ephys was recorded: one montage over every run, no probes, and no
-      positions to wait for), `waiting` (positions not sent yet, or `t0_datetime`, the probe census or the
+    - `positions_status`: `not_needed` (no ephys was recorded, or, since 2026-12-23, SpikeGLX recorded the NI
+      alone, no probe, and there is no Intan: one montage over every run, no probes, and no positions to wait
+      for), `waiting` (positions not sent yet, or `t0_datetime`, the probe census or the
       runs not stored yet), `placed` (every position's edges are in a gap between runs) or `ambiguous` (an edge
       could not be placed, or two placements contradict; the flags say which, and no montage is listed). It is
       `waiting` until the daemon has passed the session.
@@ -1174,6 +1175,12 @@ Authorization: Bearer <token>
     without. Its message gives the piece, why it was refused and the date, and never who waived it or their reason. It
     carries `segment_id` (`"1/0"`) for a wl-xeyes piece, and null otherwise. The piece stays in `rejected_segments`.
     Until it is waived the session is at tier D and has no NWB file.
+    Four more, **with the NI checks (2026-12-23)**, none blocking anything or moving the tier:
+    `ni_termination_not_nrse` (the NI card's analog inputs were not recorded on NRSE, so its analog channels are
+    suspect), `ni_termination_not_stated` (the file does not say) and `ni_rate_unexpected` (its rate is more than
+    0.1 % from 50 000 Hz), each naming its NI file in `segment_id`; and `nidq_missing`, once, with `segment_id` null,
+    for a session that was timed and has no nidq file. `nidq_missing` goes by itself once a late file is added (below).
+    A demo, and a session this package generated, get none of the four; a kiosk day never gets `nidq_missing`.
     **The three new fields, by flag** (since 2026-11-28), so a person can be asked to say which gap of which edge
     without anyone reading the message: an edge flag (an edge that touches more than one gap, names a gap its time
     does not touch, names a run that is not measured, or falls inside a run) carries the position's `serial` and
@@ -1182,6 +1189,22 @@ Authorization: Bearer <token>
     `edge` null, and its message names both; `probe_without_position` carries the serial only.
     **The split rule is fixed** (since 2026-11-28): a position that covers no measured run splits nothing and is
     no serial's first, so a failed insertion in the middle of a session no longer cuts every probe's montage.
+
+### Adding a nidq file that arrived late
+
+A session whose manifest declares SpikeGLX waits for `spikeglx/DONE`, so a file that arrives before then lands with it.
+**After landing nothing looks for the file again.** Then:
+
+1. Copy the files into the session's `spikeglx/` folder on scratch, with a `DONE` that lists every file there, as the
+   transfer writes it. If the session was freed, `wlxpp rehydrate` it first.
+2. Run `wlxpp add-nidq --session <folder> --actor <who> --reason <why>`. It checks each file against `DONE`, times the
+   NI, and prints the session's timing tier. If it stops partway, run it again.
+3. The daemon does the rest on its next pass: it archives the session again (the archive made without the file is
+   forgotten, so it cannot free scratch), and `nidq_missing` leaves the listing.
+
+The tier is the one the session would have had with the file there from the start, so a file that cannot be timed makes
+it D. Refused, with the reason: a session timed by lab time, one whose sync box restarted, and one with an accepted
+request, whose montages and NWB files are fixed.
 
 ### `t0_datetime` is fixed when it is stored: re-timing a session
 

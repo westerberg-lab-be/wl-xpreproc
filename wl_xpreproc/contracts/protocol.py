@@ -748,6 +748,10 @@ ListedFlagCode = Literal[
     "eye_cross_check_outside",
     "eye_system_unknown",
     "eye_recording_waived",
+    "ni_termination_not_nrse",
+    "ni_termination_not_stated",
+    "ni_rate_unexpected",
+    "nidq_missing",
 ]
 
 

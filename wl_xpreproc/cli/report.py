@@ -1535,6 +1535,37 @@ def _eye_holds(prefix: str = DEFAULT_PREFIX) -> list[str]:
     return lines
 
 
+#: How long the report names a landed session for its NI recording. A session
+#: that never had a nidq file never will, so without an end the list only
+#: grows; the listing keeps the flag for good.
+_NI_WINDOW_DAYS = 7
+
+
+def _ni_lines(since: datetime.datetime) -> tuple[list[str], list[str]]:
+    """Each session landed since `since` that has no nidq file, with the
+    command that adds one; and each NI file recorded with the card set another
+    way (design spec `2026-12-23-ni-checks-design.md` section 3)."""
+    from wl_xpreproc.listing.ni import gather_ni
+    from wl_xpreproc.schema import ingest
+    from wl_xpreproc.timebase.ni_checks import header_problems
+
+    rows = (ingest.Ingestion & f"ingested_at > '{since:%Y-%m-%d %H:%M:%S}'").proj("session_dir").to_dicts(
+        order_by=("subject", "session_datetime"))
+    if not rows:
+        return [], []
+    facts = gather_ni([{name: row[name] for name in ("subject", "session_datetime")} for row in rows])
+    missing, settings = [], []
+    for row in rows:
+        found = facts[(row["subject"], row["session_datetime"])]
+        who = f"- `{Path(row['session_dir']).name}` — `{row['subject']}` @ {row['session_datetime']:%Y-%m-%d %H:%M} — "
+        if found.missing:
+            missing.append(f"{who}if the file turns up: `wlxpp add-nidq --session {row['session_dir']} "
+                           "--actor <name> --reason <why>`")
+        settings += [f"{who}{header['file_path']}: {problem.words}" for header in found.headers
+                     for problem in header_problems(header["sample_rate_hz"], header["ai_termination"])]
+    return missing, settings
+
+
 def _eye_waived(since: datetime.datetime) -> list[str]:
     """Each eye waiver given since `since`: what was waived, by whom, when and
     why, as `_landed_without` says of a landing."""
@@ -2045,6 +2076,13 @@ def build_report(
     lines += ["", f"## Eye recordings holding a session — {len(holds)}", "", *(holds or ["- none"])]
     given = _eye_waived(landing.to_naive_utc(at - datetime.timedelta(hours=24)))
     lines += ["", f"## Eye recordings waived (24 h) — {len(given)}", "", *(given or ["- none"])]
+
+    # Design spec `2026-12-23-ni-checks-design.md` section 3.
+    missing_ni, ni_settings = _ni_lines(landing.to_naive_utc(at - datetime.timedelta(days=_NI_WINDOW_DAYS)))
+    lines += ["", f"## Sessions with no nidq file ({_NI_WINDOW_DAYS} days) — {len(missing_ni)}", "",
+              *(missing_ni or ["- none"])]
+    lines += ["", f"## NI card settings to check ({_NI_WINDOW_DAYS} days) — {len(ni_settings)}", "",
+              *(ni_settings or ["- none"])]
 
     restarts = _syncbox_restarts(prefix)
     lines += ["", f"## Sync box restarts — {len(restarts)}", ""]

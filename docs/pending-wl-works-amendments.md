@@ -1,9 +1,26 @@
 # Amendments to wl-works
 
-**Twenty-eight are outstanding: one opened 2026-12-23, one opened 2026-12-20, two opened 2026-08-22, one 2026-09-28, one 2026-09-29, two 2026-09-30, one 2026-10-01, one 2026-10-05, one 2026-10-14, one 2026-10-18, one 2026-11-07, one 2026-11-20, two 2026-11-24, two 2026-11-28, one 2026-11-29, one 2026-11-30, one 2026-12-01, one 2026-12-02, two 2026-12-03, two 2026-12-05, one 2026-12-07, one 2026-12-14.** The earlier two
+**Twenty-nine are outstanding: two opened 2026-12-23, one opened 2026-12-20, two opened 2026-08-22, one 2026-09-28, one 2026-09-29, two 2026-09-30, one 2026-10-01, one 2026-10-05, one 2026-10-14, one 2026-10-18, one 2026-11-07, one 2026-11-20, two 2026-11-24, two 2026-11-28, one 2026-11-29, one 2026-11-30, one 2026-12-01, one 2026-12-02, two 2026-12-03, two 2026-12-05, one 2026-12-07, one 2026-12-14.** The earlier two
 batches are closed; their records are kept below, because
 [`specs/2026-08-12-wl-preproc-design.md`](superpowers/specs/2026-08-12-wl-preproc-design.md)
 §14 items 10–11 point at it and a reference that dead-ends teaches nothing.
+
+---
+
+# OPEN — warnings about a session's NI recording, and no positions for a session with no probe
+
+**Added by the NI checks (2026-12-23).** Opened with
+[`specs/2026-12-23-ni-checks-design.md`](superpowers/specs/2026-12-23-ni-checks-design.md). **Ships at that merge**, not
+before. wl.works must take the new codes before then, or it refuses a page that lists one.
+
+- **Four flag codes, blocking nothing:** `ni_termination_not_nrse`, `ni_termination_not_stated` and
+  `ni_rate_unexpected`, each with the NI file in `segment_id`; and `nidq_missing`, once, with `segment_id` null. The
+  last goes by itself, and the digest moves, when a file that arrived late is added.
+- **`positions_status` is `not_needed` for a session whose SpikeGLX recorded no probe** (and with no Intan), once its
+  census is complete: one montage over every run, at once, with no `PUT /positions`. Positions sent for it are still
+  taken and placed.
+- `session_listing.json` is re-exported (the four codes), and `session_manifest.json` (an optional `synthetic`, which
+  only this package's generator sets). No listing field is added.
 
 ---
 

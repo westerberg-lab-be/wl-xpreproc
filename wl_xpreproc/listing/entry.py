@@ -33,10 +33,12 @@ from wl_xpreproc.eye.waiver import in_force, left_out
 from wl_xpreproc.events.rigrecords import acts, change_fields
 from wl_xpreproc.events.runs import starts_inside
 from wl_xpreproc.listing import order
+from wl_xpreproc.listing.ni import gather_ni
 
 from wl_xpreproc.contracts.paths import EYE_SYSTEMS
 from wl_xpreproc.contracts.protocol import SessionEntry
 from wl_xpreproc.montage.stored import StoredMontages, read_stored
+from wl_xpreproc.timebase import ni_checks
 
 
 # A listed run's paradigm and config (the paradigms piece), as `core.RunConfig`
@@ -119,6 +121,10 @@ class SessionFacts:
     eye_cross_checks: list[dict] = ()
     # The `ingest.EyeWaiver` rows that cover something stored now (`eye/waiver.py::in_force`), from the database alone.
     eye_waivers: list[dict] = ()
+    # Its `core.NidqHeader` rows as {file_path, sample_rate_hz, ai_termination}, and whether it should have a nidq file
+    # and has none (`listing/ni.py`); empty and False for a demo and a synthetic session.
+    nidq_headers: list[dict] = ()
+    nidq_missing: bool = False
 
 
 _PIECE_ID = re.compile(r"\d+/\d+")
@@ -288,7 +294,7 @@ def build_entry(facts: SessionFacts) -> dict:
         entry["kiosk"] = facts.kiosk
     if facts.eye_system is not None:
         entry["eye_system"] = facts.eye_system
-    entry["flags"] = [*entry["flags"], *_eye_flags(facts)]
+    entry["flags"] = [*entry["flags"], *_eye_flags(facts), *_ni_flags(facts)]
     return SessionEntry.model_validate(entry).model_dump(mode="json")
 
 
@@ -310,6 +316,17 @@ def _eye_flags(facts: SessionFacts) -> list[dict]:
     flags += [_flag("eye_recording_waived", left_out(row),
                     segment_id=row["piece"] if _PIECE_ID.fullmatch(row["piece"]) else None)
               for row in facts.eye_waivers]
+    return flags
+
+
+def _ni_flags(facts: SessionFacts) -> list[dict]:
+    """One flag per thing an NI file's header says that the lab's setting does not, naming the file; and one
+    `nidq_missing`. Warnings: none holds the session (design spec `2026-12-23-ni-checks-design.md`)."""
+    flags = [_flag(problem.code, f"the NI file {header['file_path']}: {problem.words}", segment_id=header["file_path"])
+             for header in sorted(facts.nidq_headers, key=lambda header: header["file_path"])
+             for problem in ni_checks.header_problems(header["sample_rate_hz"], header["ai_termination"])]
+    if facts.nidq_missing:
+        flags.append(_flag(ni_checks.MISSING, ni_checks.MISSING_WORDS))
     return flags
 
 
@@ -483,6 +500,7 @@ def gather_all(keys: list[dict]) -> dict[tuple[str, datetime.datetime], SessionF
     clocks = {_session(row): row["source"] for row in (timebase.SessionClock & keys).proj("source").to_dicts()}
     references = {_session(row): row for row in (timebase.ClockReference & keys).proj(
         "reference_time", "reference_source").to_dicts()}
+    ni_facts = gather_ni(keys)
     stored_eyes = collections.defaultdict(set)
     for table in (core.Segment, core.RejectedSegment):
         for row in (table & keys & [{"system": system} for system in EYE_SYSTEMS]).proj().to_dicts():
@@ -513,6 +531,8 @@ def gather_all(keys: list[dict]) -> dict[tuple[str, datetime.datetime], SessionF
             eye_cross_checks=[{name: row[name] for name in ("segment_id", "n_rows", "max_residual_us", "bound_us")}
                               for row in eye_checks.get(session, [])],
             eye_waivers=eye_waivers.get(session, []),
+            nidq_headers=ni_facts[session].headers,
+            nidq_missing=ni_facts[session].missing,
             blocks=blocks.get(session, []),
             block_attributes=dict(attributes.get(session, {})),
             trial_counts=trials.get(session, {}),
