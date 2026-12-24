@@ -173,6 +173,7 @@ def test_the_daily_report_names_them_for_a_week(sessions, prefix, tmp_path):
 
     missing = section("Sessions with no nidq file", now)
     assert [name for name in names if sessions[name]["subject"] in missing] == ["behaviour"]
+    assert "is not picked up yet: keep it with the session" in missing and "wlxpp" not in missing
     settings = section("NI card settings to check", now)
     assert [name for name in names if sessions[name]["subject"] in settings] == ["differential"]
     assert "Differential" in settings

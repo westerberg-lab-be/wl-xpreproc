@@ -1550,8 +1550,7 @@ _NI_WINDOW_DAYS = 7
 
 
 def _ni_lines(since: datetime.datetime) -> tuple[list[str], list[str]]:
-    """Each session landed since `since` that has no nidq file, with the
-    command that adds one; and each NI file recorded with the card set another
+    """Each session landed since `since` that has no nidq file; and each NI file recorded with the card set another
     way (design spec `2026-12-23-ni-checks-design.md` section 3)."""
     from wl_xpreproc.listing.ni import gather_ni
     from wl_xpreproc.schema import ingest
@@ -1567,8 +1566,7 @@ def _ni_lines(since: datetime.datetime) -> tuple[list[str], list[str]]:
         found = facts[(row["subject"], row["session_datetime"])]
         who = f"- `{Path(row['session_dir']).name}` — `{row['subject']}` @ {row['session_datetime']:%Y-%m-%d %H:%M} — "
         if found.missing:
-            missing.append(f"{who}if the file turns up: `wlxpp add-nidq --session {row['session_dir']} "
-                           "--actor <name> --reason <why>`")
+            missing.append(f"{who}a file that arrives now is not picked up yet: keep it with the session")
         settings += [f"{who}{header['file_path']}: {problem.words}" for header in found.headers
                      for problem in header_problems(header["sample_rate_hz"], header["ai_termination"])]
     return missing, settings

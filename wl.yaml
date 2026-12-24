@@ -443,7 +443,12 @@ learnings:
       local interpreters' older torch reads them; and a kiosk opening
       with an empty roster, which the synthetic kiosk hid by writing it
       equal to the enrolled animals; and a disk fault's words naming the
-      file's full path, which reached the listing and the NWB notes.
+      file's full path, which reached the listing and the NWB notes; and
+      a command that repaired a landed session in place leaving coverage
+      rows, a running archive and a daemon pass behind it wrong, so list
+      everything below what it changes or land the session again; and 0
+      probes read from a folder whose .ap.meta was lost looking the same
+      as no probe recorded.
 
 tools:
   - name: kiosk-lane-whole-lines

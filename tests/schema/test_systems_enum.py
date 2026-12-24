@@ -371,7 +371,6 @@ def _writing_commands(tmp_path):
         "rehydrate": ["rehydrate", "--session", str(session), "--nas-root", str(nas)],
         "land-without": ["land-without", "--session", str(session), "--system", XCON_DIRNAME, "--actor", "a",
                          "--reason", "r"],
-        "add-nidq": ["add-nidq", "--session", str(session), "--actor", "a", "--reason", "r"],
         "waive-eye": ["waive-eye", "--session", str(session), "--actor", "a", "--reason", "r"],
         "hold": ["hold", "--session", str(session), "--verdict", "hold", "--actor", "a", "--reason", "r"],
         "clocks backfill": ["clocks", "backfill"],
@@ -383,8 +382,7 @@ def _writing_commands(tmp_path):
     }
 
 
-_WRITING = ("archive", "reclaim", "reclaim-kiosk", "rehydrate", "land-without", "add-nidq", "waive-eye",
-            "hold",
+_WRITING = ("archive", "reclaim", "reclaim-kiosk", "rehydrate", "land-without", "waive-eye", "hold",
             "clocks backfill", "nwb build", "behaviour rerun", "daemon", "ingest")
 
 

@@ -180,22 +180,6 @@ class LandedWithout(dj.Manual):
     """
 
 
-@schema
-class LateNidq(dj.Manual):
-    definition = """
-    # A nidq file added after its session landed without one, by `wlxpp
-    # add-nidq` (design spec 2026-12-23-ni-checks-design.md section 4): who,
-    # why and when. Key: (subject, session_datetime).
-    -> pipeline.Session
-    ---
-    actor       : varchar(64)
-    reason      : varchar(512)
-    recorded_at : datetime
-    files       : varchar(1024)          # the NI files found, relative to spikeglx/
-    landed_without = null : varchar(700) # the land-without of SpikeGLX this undid, in words
-    """
-
-
 _SYSTEM_ENUM = "enum(" + ",".join(f"'{name}'" for name in SYSTEMS) + ")"
 
 
