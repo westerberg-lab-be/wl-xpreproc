@@ -918,7 +918,7 @@ def test_a_record_of_another_animal_keeps_no_kind_and_no_warnings(events_activat
     # for what this returns (the minors' review, Minor 4).
     from wl_xsavefile.nwb.gather import _rig_record as gathered
 
-    assert gathered(key, {1, 2}) is None
+    assert gathered(key, {1, 2}, {}) is None
     assert "config.json names subject 'zorro', not 'slkind9', so its kind, calibration and warnings are not this " \
            "session's" in [row["problem"] for row in (core.RunRecordProblem & key).to_dicts()]
 
@@ -1016,3 +1016,19 @@ def test_a_recorded_task_code_the_stream_contradicts_is_said_and_each_new_form_r
     assert f"run 2: the rig's record says task code {strobed + 1}, the stream strobed {strobed}" in problems
     configs = (core.RunConfig & key).to_dicts(order_by="run_number")
     assert [(row["run_number"], row["config"]) for row in configs] == [(1, "standard"), (2, None)]
+
+
+def test_the_token_codes_are_stored_by_name_and_any_other_task_code_by_number(events_activated, dj_conn, tmp_path):
+    """Design spec `2026-12-24-rewards-and-tokens-design.md` goal 7, in
+    element-event's `Event` as in the file (`contracts/task_codes.py`)."""
+    from wl_xsavefile.schema import pipeline
+    from wl_xsavefile.synth.recipe import RigControlSpec, RigRecordSpec
+
+    codes = (4146, 4147, 4148, 4149, 256, 4150)
+    record = RigRecordSpec(controls=tuple(RigControlSpec(trial=trial, kind="note", event_code=code)
+                                          for trial, code in zip((1, 1, 2, 2, 3, 3), codes)))
+    _recipe, key = _populate_generated(tmp_path, "tokcode1", datetime.datetime(2027, 9, 3, 9, 0), runs=True,
+                                       rig_record=record.model_dump())
+    stored = {row["event_type"] for row in (pipeline.event.Event & key).to_dicts()}
+    named = {"TOKEN_GAINED", "TOKEN_LOST", "TOKEN_EXCHANGED", "HAND_TOKEN", "CODE_256", "CODE_4150"}
+    assert {name for name in stored if name.startswith(("TOKEN_", "HAND_", "CODE_"))} == named
