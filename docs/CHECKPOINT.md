@@ -1,7 +1,34 @@
 # Where this build actually is
 
-**Last updated 2026-12-23**, describing `main` at `6bdcef4`: the merges of `feat/xeyes-reader`,
-`docs/ni-cards-not-ordered` and `fix/uneye-score-tolerance`.
+**Last updated 2026-12-24**, describing `main` at `edc8b584`: the merges of `feat/eye-waiver` and `feat/ni-checks`.
+- **A person can publish a session without its refused eye recording** (`b740d947`; spec
+  `2026-12-23-eye-waiver-design.md`): the `waive-eye` command, with their name and reason.
+- **The NI recording is checked** (`edc8b584`; spec `2026-12-23-ni-checks-design.md`): five warnings, blocking nothing, and
+  no wait for probe positions where no probe was recorded.
+- **Adding a nidq file after its session landed was built and taken out** (that spec's section 6 lists what it needs). The
+  owner ruled that it must be possible, so it is owed before the first real NI recording.
+- CI is green on `edc8b584` (`gh run view 51588104158`): 5257 passed, 43 skipped, 1 xfailed.
+- Next, in order:
+  1. The rename to wl-xsavefile, with NWB layout 4 for the label inside the file.
+  2. Rewards and tokens: codes 4146 to 4149 and the trial line's reward fields (wl-xcon's XC-802).
+  3. **The half of Phase 2b that needs no GPU: recording readers, filtering, LFP and multiunit activity.** A design
+     comes first; packaging the stages in containers waits for the server.
+  4. The kiosk end-to-end test, on wl-xcon's sample.
+  5. The raw-data storage and tape design.
+- Not placed in that order yet:
+  - A nidq file that arrives after its session landed (above).
+  - **Trim-and-export (24b, for DANDI):** Phase 3 of the 2026-08-12 design (its section 12.1), not built.
+  - wl-xeyes' files version 2, which also lines up two eyes recorded some triggers apart; until then such a recording is
+    refused. Our design comes first.
+  - The kiosk camera's picture logs: the clock fit and the join to camera frames. A design comes first.
+  - Lab time: comparing each computer's with the sync box, each device's delay for tier L (wl-time's design, sections
+    5.3 and 5.4), and calling a start `lab_time` only where the clock was checked. Our own design comes first.
+- Waiting on others: the eye maps (`feat/eye-maps-per-rerun`) need code 101 on wl-xtasks' `main` and wl-xcon's
+  calibration block on its `main`, whose sample session tests them; the behaviour job needs wl-xeval's build on its
+  `main`. Sorting and everything after it need the server.
+
+**Before that, `6bdcef4`**: the merges of `feat/xeyes-reader`, `docs/ni-cards-not-ordered` and
+`fix/uneye-score-tolerance`.
 - **wl-xeyes' files are read, version 1** (`63be313`; spec `2026-12-19-xeyes-reader-design.md`): landing, placing on
   session time, calibration, the pupil, the NWB file and the listing. OpenIris stays for old sessions.
 - **No NI card or server is ordered** (`4793930`): the task card is a PCIe-6353, the signal card a PXIe-6353. The first
@@ -10,25 +37,6 @@
   at `4793930` (`gh run view 51445825578`). Lesson in `docs/learnings.md`.
 - Full suite on the reader's branch, on 3.13 with every reference: 5157 passed. CI is green on `6bdcef4`
   (`gh run view 51482718787`).
-- Next, in the owner's order of 2026-12-23:
-  1. A waiver for a refused eye recording (`feat/eye-waiver`): built and reviewed, in CI as pull request 1; the merge
-     waits on the owner's OK.
-  2. The recording NI's checks, and no positions for a session with no probe (`feat/ni-checks`): built, in review.
-  3. The rename to wl-xsavefile, with a new NWB layout for the label inside the file.
-  4. **The half of Phase 2b that needs no GPU: recording readers, filtering, LFP and multiunit activity.** A design
-     comes first; packaging the stages in containers waits for the server.
-  5. The kiosk end-to-end test, on wl-xcon's sample.
-  6. The raw-data storage and tape design.
-- Not placed in that order yet:
-  - **Trim-and-export (24b, for DANDI):** Phase 3 of the 2026-08-12 design (its section 12.1), not built.
-  - wl-xeyes' files version 2, which also lines up two eyes recorded some triggers apart; until then such a recording is
-    refused. Our design comes first.
-  - Rewards and tokens: codes 4146 to 4149 and the trial line's reward fields (wl-xcon's XC-802).
-  - The kiosk camera's picture logs: the clock fit and the join to camera frames. A design comes first.
-  - Lab time: comparing each computer's with the sync box, each device's delay for tier L (wl-time's design, sections
-    5.3 and 5.4), and calling a start `lab_time` only where the clock was checked. Our own design comes first.
-- Waiting on others: the eye maps need code 101 on wl-xtasks' `main` and wl-xcon's calibration demo; the behaviour job
-  needs wl-xeval's build on its `main`. Sorting and everything after it need the server.
 
 **Before that, `20561b0`**: the merges of `fix/manifest-blake3` and `ci/python-313-only`.
 - **Python 3.13 only** (`20561b0`, the lab's rule of 2026-12-20): CI's matrix, `requires-python` and `wl.yaml`.
