@@ -9,7 +9,8 @@
   owner ruled that it must be possible, so it is owed before the first real NI recording.
 - CI is green on `edc8b584` (`gh run view 51588104158`): 5257 passed, 43 skipped, 1 xfailed.
 - Next, in order:
-  1. The rename to wl-xsavefile, with NWB layout 4 for the label inside the file.
+  1. The rename to wl-xsavefile, with NWB layout 4 for the label inside the file: built on `feat/rename-xsavefile`
+     (`handoffs/2026-12-24-rename-xsavefile.md`), waiting for CI and the owner's yes.
   2. Rewards and tokens: codes 4146 to 4149 and the trial line's reward fields (wl-xcon's XC-802).
   3. **The half of Phase 2b that needs no GPU: recording readers, filtering, LFP and multiunit activity.** A design
      comes first; packaging the stages in containers waits for the server.
@@ -24,8 +25,12 @@
   - Lab time: comparing each computer's with the sync box, each device's delay for tier L (wl-time's design, sections
     5.3 and 5.4), and calling a start `lab_time` only where the clock was checked. Our own design comes first.
 - Waiting on others: the eye maps (`feat/eye-maps-per-rerun`) need code 101 on wl-xtasks' `main` and wl-xcon's
-  calibration block on its `main`, whose sample session tests them; the behaviour job needs wl-xeval's build on its
+  calibration block on its `main` (nineteen dots in direct view, thirteen in the stereoscope), whose sample session
+  tests them, and become layout 5; the behaviour job needs wl-xeval's build on its
   `main`. Sorting and everything after it need the server.
+
+**The entries below name this package as it was when each was written**: wl-xpreproc (`wl_xpreproc`, `wlxpp`) until
+2026-12-24, and wl-preproc (`wl_preproc`, `wlpp`) until 2026-12-06.
 
 **Before that, `6bdcef4`**: the merges of `feat/xeyes-reader`, `docs/ni-cards-not-ordered` and
 `fix/uneye-score-tolerance`.
@@ -1432,13 +1437,13 @@ so that January validates rather than discovers.
 | Repo | Visibility | State |
 |---|---|---|
 | **wl-sync** | **public**, CI green on 3.11/3.13 | Session identity, barcode codec, log format, backend protocol, PIO FIFO decoding. **Task 5b — the PIO program and `piolib` binding — awaits a Pi 5.** |
-| **wl-xpreproc** | private, CI green on 3.11 and 3.13 (verified 2026-09-02 off `gh run list`, see above), **1284 tests, 5 skipped, 1 deselected, 1 xfailed** — 1288 passed with `WLXPP_OHDPI_REFERENCE` set, which flips four gated real-recording tests. **Stale**: `main` has since taken the conjunction-shape and defaults-carries-its-own-paramset merges (now at `19daf07`, see header) and this row was not re-counted against it — do not trust it without a fresh `gh run list` and test run. | Phase 0 contracts, 1a synthetic generator, 1b Intan RHS, 1b2 the RHS header, 1c-1 schemas, 1c-2 ingest watcher, 1c-3 responder — all merged. **1c-4, 1c-5, 2a, 2b-2's front half, archival-and-compression, the eye reader/calibration/gaze, second-order calibration, the saccade-detection substrate (stage 1), **saccade detection stage 2A** and wl-expcontroller's five asks are all merged.** Phase 1c is done. |
+| **wl-xsavefile** | private, CI green on 3.11 and 3.13 (verified 2026-09-02 off `gh run list`, see above), **1284 tests, 5 skipped, 1 deselected, 1 xfailed** — 1288 passed with `WLXSF_OHDPI_REFERENCE` set, which flips four gated real-recording tests. **Stale**: `main` has since taken the conjunction-shape and defaults-carries-its-own-paramset merges (now at `19daf07`, see header) and this row was not re-counted against it — do not trust it without a fresh `gh run list` and test run. | Phase 0 contracts, 1a synthetic generator, 1b Intan RHS, 1b2 the RHS header, 1c-1 schemas, 1c-2 ingest watcher, 1c-3 responder — all merged. **1c-4, 1c-5, 2a, 2b-2's front half, archival-and-compression, the eye reader/calibration/gaze, second-order calibration, the saccade-detection substrate (stage 1), **saccade detection stage 2A** and wl-expcontroller's five asks are all merged.** Phase 1c is done. |
 | **wl-works** | — | The ELN and lab site. **Another worker owns it, including its remote.** Do not push, do not create branches; check `git branch --show-current` before any read. |
 
 **The dependency runs one way only.** `wl-sync` owns everything the sync box produces —
-session identity, the barcode codec, the log format — and `wl-xpreproc` depends on it via a
-direct git reference. `wl-sync` must never import from `wl-xpreproc`. CI enforces this: a
-step asserts `wl_sync.session` and `wl_sync.log` do not resolve inside `wl_xpreproc`.
+session identity, the barcode codec, the log format — and `wl-xsavefile` depends on it via a
+direct git reference. `wl-sync` must never import from `wl-xsavefile`. CI enforces this: a
+step asserts `wl_sync.session` and `wl_sync.log` do not resolve inside `wl_xsavefile`.
 
 ---
 
@@ -1448,26 +1453,26 @@ step asserts `wl_sync.session` and `wl_sync.log` do not resolve inside `wl_xprep
 Python; `pigpio` is gone and `piolib` sits behind an optional extra, so the whole suite runs
 with no Pi libraries installed.
 
-**wl-xpreproc Phase 0** — every frozen interface in spec §3.5 is executable, except the NWB
+**wl-xsavefile Phase 0** — every frozen interface in spec §3.5 is executable, except the NWB
 target layout (Phase 3). Six JSON Schemas are committed under `docs/schemas/`, and CI fails
 if a model changes without re-exporting them. Three of those schemas are **published
 contracts other projects build against**: `behavior_camera_sidecar.json` for the separate
 FLIR project, and `job_request.json` / `health_response.json` for wl.works, whose 18b tests
-run against a *fake* wl-xpreproc.
+run against a *fake* wl-xsavefile.
 
-**wl-xpreproc Phase 1a** — `wl_xpreproc/synth/`. `wlxpp synth generate --profile ci` writes a
+**wl-xsavefile Phase 1a** — `wl_xsavefile/synth/`. `wlxsf synth generate --profile ci` writes a
 complete session directory that SpikeInterface opens; `--profile benchmark` writes a
 realistic 384-channel hour for the P6000 benchmark. **A SpikeGLX run emits two streams** — the
 imec AP pair and an NI (`nidq`) pair — and **the barcode is on the NI digital line**, per §4.5,
 with the imec SY channel emitted but undriven. That was corrected in 1c-4; see the trap below.
 
-**wl-xpreproc Phase 1b** — `wl_xpreproc/synth/{stim,rhs}.py`. `wlxpp synth generate --profile
+**wl-xsavefile Phase 1b** — `wl_xsavefile/synth/{stim,rhs}.py`. `wlxsf synth generate --profile
 stim` writes a **standalone-Intan** session: no NI, no SpikeGLX, stim planted as ground truth
 and rendered into both the stim words and the amplifier artifacts so the two cannot disagree.
 Three tick origins now exist (sync box 1.0 s, SpikeGLX 0.7 s, RHS 0.45 s), so a pipeline that
 never computes an offset fails.
 
-**wl-xpreproc Phase 1b2** — `wl_xpreproc/synth/rhs_header.py`. `info.rhs` was a 20-byte
+**wl-xsavefile Phase 1b2** — `wl_xsavefile/synth/rhs_header.py`. `info.rhs` was a 20-byte
 identification stub that `spikeinterface.read_intan` could not open; it is now a **byte-correct
 Standard Intan RHS header**, transcribed from the vendor document and cross-checked field by
 field against neo's own tables. `read_intan` opens the emitted sessions, returns the four
@@ -1483,20 +1488,20 @@ The strict xfail that pinned the gap is gone, having done its job.
 > failing. It is checked in the writer rather than the recipe because `model_copy(update=...)`
 > does not re-run pydantic validators.
 
-**wl-xpreproc Phase 1c-1** — `wl_xpreproc/schema/`. DataJoint 2.3.2 plus four Elements
+**wl-xsavefile Phase 1c-1** — `wl_xsavefile/schema/`. DataJoint 2.3.2 plus four Elements
 (lab/animal/session/event), all five git dependencies commit-pinned. Custom tables for sync,
 segments, requests and paramsets. A guardrail sweep auto-discovers every schema module and
-fails on a bare `longblob`; `wlxpp delete` prints a cascade and defaults to a dry run.
+fails on a bare `longblob`; `wlxsf delete` prints a cascade and defaults to a dry run.
 
-**wl-xpreproc Phase 1c-2** — `wl_xpreproc/ingest/`. `wlxpp ingest --root` scans a storage root
+**wl-xsavefile Phase 1c-2** — `wl_xsavefile/ingest/`. `wlxsf ingest --root` scans a storage root
 once: a session is complete when a `DONE` marker names every file with a blake3 digest, and
 **quiescence is an alarm, never a trigger** — a stalled transfer and a finished one are both
-quiet. Device absence never blocks ingest; transfer integrity does. `wlxpp report` writes the
+quiet. Device absence never blocks ingest; transfer integrity does. `wlxsf report` writes the
 daily status file. The watcher deliberately never calls `submit()`: landing the parent rows
 *is* the trigger, which is what let it avoid needing a montage it cannot measure.
 
-**wl-xpreproc Phase 1c-3** — `wl_xpreproc/responder/`. `wlxpp responder --port --root` serves
-`GET /health` and `POST /jobs` behind a bearer token from `WLXPP_RESPONDER_TOKEN` and one
+**wl-xsavefile Phase 1c-3** — `wl_xsavefile/responder/`. `wlxsf responder --port --root` serves
+`GET /health` and `POST /jobs` behind a bearer token from `WLXSF_RESPONDER_TOKEN` and one
 process-wide lock that is load-bearing for correctness, not only thread safety. Stdlib only —
 no web framework. An AST guardrail over the whole package enforces §11.1, that this host never
 initiates a connection. **It also ships `docs/ops/lab-host-protocol.md`**, the cross-repo
@@ -1505,7 +1510,7 @@ endpoints, status codes, the token, the verdict values, and the three timing con
 Plan 10 leaves unfilled. **It is proposed, not agreed** — the token and `408` are real work on
 their side.
 
-**wl-xpreproc Phase 1c-4** — `wl_xpreproc/timebase/` and `wl_xpreproc/schema/timebase.py`. Every
+**wl-xsavefile Phase 1c-4** — `wl_xsavefile/timebase/` and `wl_xsavefile/schema/timebase.py`. Every
 system's recordings become session time: one extraction function per system (`EXTRACTORS`, whose
 set equality against `SYSTEMS` is the phase's completeness claim), then shared decode, rate fit
 per `(system, session)`, offset fit per `(system, segment)`, rejection, coverage and provenance.
@@ -1521,25 +1526,25 @@ per system on every run, currently 100% on clean fixtures for all five including
 
 ---
 
-**wl-xpreproc archival and compression** — merged 2026-08-27 (`25cd7bf`). `wl_xpreproc/archive/`.
+**wl-xsavefile archival and compression** — merged 2026-08-27 (`25cd7bf`). `wl_xsavefile/archive/`.
 A session compresses to a Zarr store, verifies the store reconstructs the original bytes,
 publishes to the NAS, confirms the copy and stamps a sentinel. A five-condition predicate
-decides when the scratch copy may be freed. **`wlxpp reclaim` previews and deletes nothing**,
+decides when the scratch copy may be freed. **`wlxsf reclaim` previews and deletes nothing**,
 deliberately: rehydration is what makes reclamation safe and it is not built. Ingest now
 refuses new sessions below the scratch floor `doctor.py` already owned.
 
 *Corrected 2026-09-26: true when written. Rehydration is now built on
-`spec/rehydration`, and `wlxpp reclaim --no-dry-run --confirm <session>
+`spec/rehydration`, and `wlxsf reclaim --no-dry-run --confirm <session>
 --nas-root <mount>` deletes, behind a proof against the NAS copy — see this
 file's own header.*
 
-**wl-xpreproc eye: reader, calibration, gaze** — merged 2026-08-31 (`e7c8ea4`).
-`wl_xpreproc/eye/`. Reads the real OpenIrisDPI format, fits a per-eye map over the
+**wl-xsavefile eye: reader, calibration, gaze** — merged 2026-08-31 (`e7c8ea4`).
+`wl_xsavefile/eye/`. Reads the real OpenIrisDPI format, fits a per-eye map over the
 dual-Purkinje vector, exposes canonical gaze as a **computation, never a stored array**.
 Records per session how the calibration was obtained — fitted, borrowed from the map in
 use online during acquisition, carried forward, or refused with a stated reason.
 
-**wl-xpreproc second-order calibration** — merged 2026-08-31 (`2b75720`), eight
+**wl-xsavefile second-order calibration** — merged 2026-08-31 (`2b75720`), eight
 tasks. Replaces the eye branch's
 affine choice with a **model ladder**: second-order first, affine where the geometry
 cannot constrain twelve parameters, both `calibration_source = fitted`. Twelve schema
@@ -1984,7 +1989,7 @@ unusable. The ephys tables are custom. See
    synthetic generator had no spatial structure at all, so none of Phase 2b's questions were
    measurable against it. Correcting that fixture is now built
    — the generator plants unit identity, multi-channel spike footprints with a real amplitude-decay
-   bias, spatially correlated noise, and an LF band. **`wl_xpreproc/ephys/` is no longer only
+   bias, spatially correlated noise, and an LF band. **`wl_xsavefile/ephys/` is no longer only
    `geometry.py`** — `sorter_geometry.py` now sits beside it, deriving Kilosort's
    `dminx`/`max_channel_distance` from the probe rather than accepting its 32 µm default. The
    decomposition's §0.1 claim that *"no signal reading exists yet"* **still holds**: neither module
@@ -2168,7 +2173,7 @@ defensible call, but it is a reversal rather than a gap.
   the DDL, only by review.
 - **The hand-listed-module shape bit a THIRD time, in a file no plan mentioned.**
   `ingest` (1c-2) and `timebase` (1c-4) are recorded below. Phase 2a added `ephys` as a
-  **seventh** schema module and missed `wl_xpreproc/daemon.py`'s `_PROJECT_SCHEMA_MODULES`
+  **seventh** schema module and missed `wl_xsavefile/daemon.py`'s `_PROJECT_SCHEMA_MODULES`
   tuple — a list the phase spec never named, while that same spec claimed vendoring
   "retires that risk". **What saved it was the guard written after the second bite**:
   `test_every_schema_module_is_swept_for_job_tables` compares the hand-list against
@@ -2356,7 +2361,7 @@ leaves something behind that does:
 
   The original ask, for context — wl-expcontroller's
   `ADR-0007-event-vocabulary-ownership.md` was *"Accepted 2026-08-31, with one clause
-  pending wl-xpreproc"*. The rule — ownership splits on
+  pending wl-preproc"*. The rule — ownership splits on
   **decodability versus meaning**, so framing/escapes/checksum/payload-counts/DVA and
   `Marker` 1–255 are ours while `TaskEvent`, `TaskTypeCode` and the task-specific range are
   wl-exptasks' — is accepted and is now recorded in `contracts/events.py`'s own docstring
@@ -2366,7 +2371,7 @@ leaves something behind that does:
   4096–32767, whose ownership is undisputed, so a decline costs them no rework.
 
   That ADR exists because two manifests contradicted each other: `wl-exptasks/wl.yaml`
-  published `task-event-vocabulary` claiming *"wl-xpreproc reads event handling from here
+  published `task-event-vocabulary` claiming *"wl-preproc reads event handling from here
   rather than defining it"*, while `contracts/events.py` was already the frozen interface
   defining it. **`wlo validate` cannot catch that** — it checks that a published name
   resolves to exactly one publisher, not that a description is true. It was found by
@@ -2389,7 +2394,7 @@ leaves something behind that does:
   PXIe-6353 at 12-13 weeks, now has the least slack on that list. The 6321/6323 went end-of-life 31 Dec 2024 — and the 6323 is the board
   NIMH's own documentation uses in its examples, so it is easy to inherit by accident.
 - **Items 9 and 10 are closed (2026-08-13), and together they hand Phase 1c a requirement.**
-  Block rows are created by the session planner in wl.works; wl-xpreproc cross-validates its
+  Block rows are created by the session planner in wl.works; wl-xsavefile cross-validates its
   decoded boundaries and **never writes**. An absent row quarantines and reports, carrying the
   decoded boundaries so the person entering the row has the machine's work in front of them.
   The canonical delay is **12 hours** — the tight end, buying morning availability and paying
@@ -2456,7 +2461,7 @@ leaves something behind that does:
 
 ## Working notes
 
-- Both `wl-sync` and `wl-xpreproc` use `uv` with a `.venv`; develop against **3.11**, the
+- Both `wl-sync` and `wl-xsavefile` use `uv` with a `.venv`; develop against **3.11**, the
   floor, since CI also tests 3.13.
 - **The `.venv` has no `pip`, and that does NOT mean packages cannot be installed into
   it.** This file and `wl.yaml` both concluded the opposite — "this project's `.venv` has
@@ -2483,15 +2488,15 @@ leaves something behind that does:
     durable fix is excluding `.venv` from whatever syncs `~/Documents/GitHub`; the tell is the
     duplicate `__editable__… 2.pth` collision artifacts.
   - **It hides itself well**: `python -m pytest` from the repo root is immune, because
-    `sys.path[0]` is the repo. So the suite stays green while the shipped `wlxpp` console script
+    `sys.path[0]` is the repo. So the suite stays green while the shipped `wlxsf` console script
     is broken, and any CLI test that shells out via `PYTHONPATH=<repo> python -m
-    wl_xpreproc.cli.main` cannot see it either. **Anything measuring the CLI as an operator will
+    wl_xsavefile.cli.main` cannot see it either. **Anything measuring the CLI as an operator will
     use it must invoke the real entry point.**
   - This supersedes two earlier notes that recorded the symptoms as separate facts: that
     `.venv/bin/pytest` "does not put the package on `sys.path`" (it does — the `.pth` was
     hidden), and that `wl-sync` had to be installed non-editable because "an editable install's
     `.pth` did not execute" (same cause).
-- `wl-xpreproc` depends on `wl-sync` by **pinned git SHA** in `pyproject.toml`, not a local path
+- `wl-xsavefile` depends on `wl-sync` by **pinned git SHA** in `pyproject.toml`, not a local path
   — one of the five commit pins CI enforces. Installed non-editably as a real package directory.
 - **Run the suite as `.venv/bin/python -m pytest`, from the repo root**, which is immune to the
   above regardless of the flag's state.

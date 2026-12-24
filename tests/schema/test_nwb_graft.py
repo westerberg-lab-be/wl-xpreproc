@@ -100,7 +100,7 @@ def test_a_wl_xcon_demo_with_eye_codes_pairs_its_holds_and_refuses_one_place(dae
     """wl-xcon's eye codes end to end (its main from 57c99ec9): each hold's
     TARGET_POSITION, FIXATION_ACQUIRED and FIXATION_END reach the file, and
     calibration pairs the holds but refuses a fit from one place, saying the
-    targets coincide. A 9-point calibration block will test the fit
+    targets coincide. wl-xcon's calibration block will test the fit
     (tests/fixtures/xcon/PROVENANCE.md)."""
     from tests.schema.test_eye_populate import _land
     from wl_xsavefile.nwb.build import build

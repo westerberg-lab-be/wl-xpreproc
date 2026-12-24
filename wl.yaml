@@ -451,7 +451,8 @@ learnings:
       rows, a running archive and a daemon pass behind it wrong, so list
       everything below what it changes or land the session again; and 0
       probes read from a folder whose .ap.meta was lost looking the same
-      as no probe recorded.
+      as no probe recorded; and a rename changing the words inside
+      quotations of other repositories, which then quote nothing.
 
 tools:
   - name: kiosk-lane-whole-lines
@@ -952,15 +953,17 @@ publishes:
 
   - name: nwb-session
     kind: nwb
-    at: docs/fixtures/nwb/layout-3.json
+    at: docs/fixtures/nwb/layout-4.json
     stability: provisional
     what: >-
       One file per activation: the session's record (runs, blocks, trials,
       task events, conditions, controls, parameter changes, stimuli), its eye
       (gaze, pupils, every detector's saccades and their agreement, validity)
       and its probes, on one clock, stamped with a layout number in
-      /processing/wl_xpreproc/file_identity. layout-3.json declares every
-      object layout 3 writes, with a meaning for each column; the parts it
+      /processing/wl_xsavefile/file_identity (layouts 1 to 3 have it under
+      /processing/wl_xpreproc, which only this repository's frozen samples
+      and synthetic files carry). layout-4.json declares every object
+      layout 4 writes, with a meaning for each column; the parts it
       marks covered are what wl-xeval's ask P1 reads. Layout 2 is layout 1
       with a group-cage kiosk animal's lab day: three columns of trials
       (trial_in_animal, identity_source, lab_day), rig_outcome's left and
@@ -973,6 +976,7 @@ publishes:
       validity_coarse_{eye}, and the pieces and gaps (eye_pieces); its notes
       name each piece's barcode cross-check, the recording's notes and
       session over. An OpenIris file is layout 2's in all but its number.
+      Layout 4 is layout 3 with the identity under the package's new name.
       Files already published keep their layout. Units (Kilosort output) are
       still planned. Read it through nwb-reader, not by path.
 
@@ -998,8 +1002,8 @@ publishes:
       sessions and a reference session grafted onto synthetic sync-box
       sessions, a replacement, an eye session with every detector, a demo,
       and one session's two montages; v2/: a kiosk animal's lab day; v3/: a
-      wl-xeyes session, fine and coarse both calibrated), each
-      with expected.json, what the
+      wl-xeyes session, fine and coarse both calibrated; v4/: the same
+      file as layout 4 writes it), each with expected.json, what the
       reader returned when it was frozen, and inputs.json, how it was built.
       wl-xeval's ask P2. Versioned, and never edited once published.
 
