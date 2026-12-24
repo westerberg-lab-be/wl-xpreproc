@@ -272,7 +272,8 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
-include = ["wl_xsavefile*", "wl_preproc"]  # wl_preproc: an old name, kept as an alias
+# The two old names, `wl_preproc` and `wl_xpreproc`, are aliases of one file each (tests/test_rename_shim.py).
+include = ["wl_xsavefile*", "wl_preproc", "wl_xpreproc"]
 
 # U'n'Eye's trained networks and their notes, which are not Python and so are
 # not packaged without this (design spec `2026-10-06-uneye-design.md` section 2).
