@@ -63,6 +63,18 @@ def _census_complete(key: dict, systems: set[str]) -> bool:
     return not segments - ephys.ProbeCensus
 
 
+def _recorded_no_probe(key: dict, systems: set[str]) -> bool:
+    """Whether the session's SpikeGLX is known to have recorded no probe (design spec
+    `2026-12-23-ni-checks-design.md` section 5), its census being complete: a segment was read, every one holds 0
+    probes, and no file was refused, which may have held one. With Intan never: its probes are in no census."""
+    from wl_xpreproc.schema import core, ephys
+
+    if systems & set(_EPHYS_SYSTEMS) != {"spikeglx"} or core.RejectedSegment & {**key, "system": "spikeglx"}:
+        return False
+    counts = (ephys.ProbeCensus & key).to_arrays("n_probes").tolist()
+    return bool(counts) and not any(counts)
+
+
 def _selections(key: dict, runs: tuple[RunSpan, ...]) -> tuple[dict[tuple[int, str], RunSelection], frozenset[str]]:
     """D6: each run's selection per serial, from the first and the last SpikeGLX segment (by start) that overlaps
     the run and places that serial's sites; and every serial the census names."""
@@ -110,15 +122,18 @@ def gather_input(session_key: dict) -> DerivationInput:
     references = (timebase.ClockReference & key).to_dicts()
     systems = {str(system) for system in (core.AcquisitionSystem & key).to_arrays("system")}
     selections, recorded = _selections(key, runs)
+    census_complete = _census_complete(key, systems)
     return DerivationInput(
-        has_ephys=bool(systems & set(_EPHYS_SYSTEMS)),
+        # A session that recorded no probe needs no positions, unless wl.works sent some.
+        has_ephys=bool(systems & set(_EPHYS_SYSTEMS)) and (
+            bool(positions) or not census_complete or not _recorded_no_probe(key, systems)),
         runs=runs,
         positions=positions,
         positions_seq=None if stored is None else stored[0],
         set_seq=None if stored is None else stored[2],
         t0=references[0]["reference_time"] if references else None,
         t0_source=str(references[0]["reference_source"]) if references else None,
-        census_complete=_census_complete(key, systems),
+        census_complete=census_complete,
         selections=selections,
         recorded_serials=recorded,
     )
