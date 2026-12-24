@@ -127,3 +127,28 @@ def test_differences_hold_floats_to_a_microsecond_and_the_rest_exactly():
     assert differences(_session_with(controls={**base, "session_time": np.array([np.nan, 12.5])}),
                        changed(session_time=np.array([np.nan, 12.5])), {"controls"}) == []
     assert differences(frozen, changed(kind=np.array(["x", "y"])), {"trials"}) == []
+
+
+def test_differences_give_a_network_score_the_room_its_single_precision_needs():
+    """U'n'Eye's score is worked out in float32, and CI's Linux moved one by 1.2e-6 (2026-12-23). Only that detector's
+    score gets the wider limit: its times, and every other detector's score, keep the microsecond."""
+    import types
+
+    import numpy as np
+
+    from wl_xpreproc.nwb.read_layouts.expected import differences
+
+    base = {"start_time": np.array([1.0, 2.0, 3.0]), "reliability": np.array([0.5, 0.7091473738352457, 0.9])}
+
+    def held(detector, **columns):
+        session = _session_with()
+        return types.SimpleNamespace(**{**vars(session), "detections": {(detector, "left"): {**base, **columns}}})
+
+    linux = np.array([0.5, 0.7091485559940338, 0.9])
+    assert differences(held("uneye"), held("uneye", reliability=linux), {"detections"}) == []
+    assert differences(held("uneye"), held("uneye", start_time=base["start_time"] + 1.2e-6), {"detections"}) != []
+    assert differences(held("bmd"), held("bmd", reliability=linux), {"detections"}) != []
+    # A failure names the furthest row, not the first.
+    assert differences(held("uneye"), held("uneye", reliability=np.array([0.5001, 0.7091473738352457, 0.91])),
+                       {"detections"}) == [
+        "detections/uneye/left: reliability differs beyond 1e-05 at row 2 (0.9, now 0.91)"]
