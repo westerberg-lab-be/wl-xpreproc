@@ -100,10 +100,11 @@ def _ni_flags(key) -> list[str]:
 
 @pytest.fixture(scope="module")
 def sessions(daemon_module, prefix, tmp_path_factory):
-    """Each by name, after one daemon pass. Every NI file is the generator's, at 30 kHz."""
+    """Each by name, after one daemon pass. Every NI file is the generator's, at 30 kHz. Deleted when the module ends:
+    their rows change after the pass, so the next module's pass would list them again among its own."""
     import datetime
 
-    from wl_xpreproc.schema import core, ingest
+    from wl_xpreproc.schema import core, ingest, pipeline
 
     ephys, behaviour = ("syncbox", "spikeglx"), ("syncbox",)
     keys = {name: _landed(tmp_path_factory, systems) for name, systems in {
@@ -122,7 +123,9 @@ def sessions(daemon_module, prefix, tmp_path_factory):
     ingest.KioskCopy.insert1({**keys["kiosk"], "kiosk_dir": "/scratch/kiosk", "kiosk_session": "2024-01-01_01",
                               "animal_folder": "Zz", "lab_day": datetime.date(2024, 1, 1),
                               "copied_at": datetime.datetime(2024, 1, 2)})
-    return keys
+    yield keys
+    for key in keys.values():
+        (pipeline.Session & key).delete(prompt=False)
 
 
 @pytest.mark.parametrize(("name", "codes"), [
