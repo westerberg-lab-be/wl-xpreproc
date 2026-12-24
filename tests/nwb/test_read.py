@@ -74,7 +74,7 @@ def _session_table(session, path: str):
     identity record, which is read into `identity`."""
     from wl_xsavefile.nwb.read_layouts import v1
 
-    if path == "/processing/wl_xpreproc/file_identity":
+    if path == "/processing/wl_xsavefile/file_identity":
         return ...
     if path.startswith("/intervals/"):
         return getattr(session, path.rsplit("/", 1)[1])
@@ -166,7 +166,7 @@ def test_read_session_returns_every_covered_table(files):
             assert _rows(table) == n_rows, (case, where)
             seen.add(key)
     # Every covered table but the identity record is in some built file.
-    assert seen == set(_covered_tables()) - {"/processing/wl_xpreproc/file_identity"}
+    assert seen == set(_covered_tables()) - {"/processing/wl_xsavefile/file_identity"}
 
 
 def test_the_tables_hold_what_the_file_holds(files):
@@ -361,7 +361,7 @@ def test_an_unstamped_file_is_refused_by_name(files, tmp_path):
 
     path = _copy(files, "rig", tmp_path)
     with h5py.File(path, "r+") as handle:
-        del handle["/processing/wl_xpreproc"]
+        del handle["/processing/wl_xsavefile"]
 
     for read in (layout_of, read_identity, read_session):
         with pytest.raises(LayoutUnknown, match=re.escape(_identifier(path))):
@@ -373,7 +373,7 @@ def test_an_unknown_layout_is_refused(files, tmp_path):
 
     path = _copy(files, "rig", tmp_path)
     with h5py.File(path, "r+") as handle:
-        handle["/processing/wl_xpreproc/file_identity/layout"][0] = 99
+        handle["/processing/wl_xsavefile/file_identity/layout"][0] = 99
 
     with pytest.raises(LayoutUnknown, match="99") as raised:
         read_session(path)
@@ -470,7 +470,7 @@ def test_a_branch_reads_what_its_declaration_covers(layout):
     assert declaration["layout"] == branch.LAYOUT == branch.BRANCH.layout == layout
     assert branch.TABLES is branch.BRANCH.tables
     assert set(branch.TABLES) == covered
-    assert v1.ALWAYS == {key for key in covered if "when" not in objects[key]}
+    assert getattr(branch, "ALWAYS", v1.ALWAYS) == {key for key in covered if "when" not in objects[key]}
     for key in covered:
         spec = objects[key]
         assert branch.TABLES[key] == ({c: s["kind"] for c, s in spec["required"].items()},
@@ -499,9 +499,9 @@ def test_the_identity_record_s_demo_is_parsed(files, tmp_path):
     path = _copy(files, "rig", tmp_path)
     demo = {"gaze": "mouse", "noise_deg": 0.02}
     with h5py.File(path, "r+") as handle:
-        handle["/processing/wl_xpreproc/file_identity/demo"][0] = json.dumps(demo)
-        handle["/processing/wl_xpreproc/file_identity/supersedes_activation_id"][0] = 4
-        handle["/processing/wl_xpreproc/file_identity/rig"][0] = ""
+        handle["/processing/wl_xsavefile/file_identity/demo"][0] = json.dumps(demo)
+        handle["/processing/wl_xsavefile/file_identity/supersedes_activation_id"][0] = 4
+        handle["/processing/wl_xsavefile/file_identity/rig"][0] = ""
 
     identity = read_identity(path)
 

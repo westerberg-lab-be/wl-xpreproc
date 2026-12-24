@@ -114,7 +114,7 @@ def test_an_xeyes_file_has_its_marks_coarse_and_pieces(xeyes_file):
     from wl_xsavefile.schema import eye as eye_schema
 
     result, key, _activation = xeyes_file
-    assert layout_of(result.path) == LAYOUT == 3
+    assert layout_of(result.path) == LAYOUT == 4
     assert findings(result.path, load(LAYOUT)) == []
     with h5py.File(result.path, "r") as handle:
         behavior = handle["processing/behavior"]

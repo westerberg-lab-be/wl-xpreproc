@@ -40,7 +40,7 @@ def test_a_built_file_carries_its_identity(built):
     key, activation, result = built
     assert result.status == "written", (result.reason, result.findings)
     with h5py.File(result.path, "r") as handle:
-        table = handle["/processing/wl_xpreproc/file_identity"]
+        table = handle["/processing/wl_xsavefile/file_identity"]
         value = {name: table[name][0] for name in table if name != "id"}
     text = {name: item.decode() if isinstance(item, bytes) else item for name, item in value.items()}
     assert text["layout"] == LAYOUT

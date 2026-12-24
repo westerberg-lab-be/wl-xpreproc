@@ -1,9 +1,9 @@
 """wl-xeval's reader of wl-xsavefile's NWB files (design spec
 `2026-12-08-nwb-reader-design.md` section 5).
 
-A file says which layout it was written in (`/processing/wl_xpreproc/
-file_identity`, `layout.py`); the reader reads each layout by its own frozen
-branch (`read_layouts/v<n>.py`), so a file published under layout 1 reads the
+A file says which layout it was written in (its `file_identity` table, under
+`/processing/wl_xsavefile`, or `/processing/wl_xpreproc` in layouts 1 to 3:
+`layout.py`); the reader reads each layout by its own frozen branch (`read_layouts/v<n>.py`), so a file published under layout 1 reads the
 same way forever. A file it cannot vouch for is refused, naming the file and
 the part: one with no layout number, or a number it has no branch for; a table
 its layout requires that is missing; a column its layout does not list; a
@@ -22,13 +22,13 @@ from pathlib import Path
 import h5py
 import numpy as np
 
-from wl_xsavefile.nwb.layout import IDENTITY_PATH
+from wl_xsavefile.nwb.layout import IDENTITY_PATHS, identity_path
 
 #: A table: its columns by name, in the file's column order.
 Table = dict[str, np.ndarray]
 
 # Each layout this reader has a branch for.
-_BRANCHES = (1, 2, 3)
+_BRANCHES = (1, 2, 3, 4)
 
 
 class ReadRefused(Exception):
@@ -37,7 +37,8 @@ class ReadRefused(Exception):
 
 
 class LayoutUnknown(ReadRefused):
-    """The file carries no layout number, or one this reader has no branch for."""
+    """The file carries no layout number, or one this reader has no branch for,
+    or carries it twice, or under another layout's label."""
 
 
 class PartMissing(ReadRefused):
@@ -133,10 +134,15 @@ def _named(handle: h5py.File, path: Path) -> str:
 
 
 def _layout(handle: h5py.File, named: str) -> int:
-    table = handle.get(IDENTITY_PATH)
+    """The file's layout number, read under either label this package has had
+    (`layout.py::identity_path`)."""
+    held = [path for path in IDENTITY_PATHS if path in handle]
+    if len(held) > 1:
+        raise LayoutUnknown(f"{named}: two identity tables ({' and '.join(held)}): a file has one")
+    table = handle[held[0]] if held else None
     if not isinstance(table, h5py.Group) or not isinstance(table.get("layout"), h5py.Dataset):
-        raise LayoutUnknown(f"{named}: no layout number ({IDENTITY_PATH}): a file built before layout 1 is not "
-                            "read; rebuild it")
+        raise LayoutUnknown(f"{named}: no layout number ({' or '.join(IDENTITY_PATHS)}): a file built before "
+                            "layout 1 is not read; rebuild it")
     values = table["layout"][()]
     if values.dtype.kind not in "iu" or values.shape != (1,):
         raise LayoutUnknown(f"{named}: its layout number is not one integer ({values!r})")
@@ -144,6 +150,9 @@ def _layout(handle: h5py.File, named: str) -> int:
     if number not in _BRANCHES:
         raise LayoutUnknown(f"{named}: layout {number}, which this reader has no branch for (it reads "
                             f"{', '.join(str(n) for n in sorted(_BRANCHES))})")
+    if held[0] != identity_path(number):
+        raise LayoutUnknown(f"{named}: layout {number} under {held[0]}; layout {number} has it under "
+                            f"{identity_path(number)}")
     return number
 
 
@@ -158,6 +167,9 @@ def _branch(number: int):
     if number == 3:
         from wl_xsavefile.nwb.read_layouts import v3
         return v3
+    if number == 4:
+        from wl_xsavefile.nwb.read_layouts import v4
+        return v4
     raise LayoutUnknown(f"layout {number} has no branch")  # unreachable: `_layout` refused it
 
 

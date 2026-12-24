@@ -1295,7 +1295,7 @@ def gather(activation_key: dict) -> Gathered:
 
     session_id = session_dir.name
     tasks = sorted({task_name(row["task_type"], row["task"]) for row in run_rows})
-    description = (f"wl-xpreproc {activation['role']} NWB for session {session_id}, montage {key['montage_id']}: "
+    description = (f"wl-xsavefile {activation['role']} NWB for session {session_id}, montage {key['montage_id']}: "
                    f"runs {', '.join(str(row['run_number']) for row in run_rows)} ({', '.join(tasks)}).")
     if eye is not None and eye["missing_eyes"]:
         description += " No calibration for the " + " and ".join(eye["missing_eyes"]) + " eye, so its gaze is absent."

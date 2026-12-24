@@ -51,7 +51,7 @@ def kiosk_file(daemon_module, prefix, tmp_path_factory):
 
 def _identity(path) -> dict:
     with h5py.File(path, "r") as handle:
-        table = handle["/processing/wl_xpreproc/file_identity"]
+        table = handle["/processing/wl_xsavefile/file_identity"]
         return {name: (table[name][0].decode() if isinstance(table[name][0], bytes) else table[name][0])
                 for name in table if name != "id"}
 

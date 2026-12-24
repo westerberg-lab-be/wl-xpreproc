@@ -33,6 +33,8 @@ CASES: dict[str, dict] = {
     "kiosk-day": {"kind": "kiosk", "animals": ["frzkioa", "frzkiob"], "drinker": "frzkioc", "first_day": "2024-02-05",
                   "animal": "frzkiob", "lab_day": "2024-02-06", "staff_control": True, "layout": 2},
     "xeyes": {"kind": "xeyes", "subject": "frzxey01", "session_id": "2024-02-04_01", "layout": 3},
+    # The same session's file as `xeyes`, as layout 4 writes it: beside layout 3's, the two show all that moved.
+    "xeyes-relabelled": {"kind": "relabelled", "of": "xeyes", "layout": 4},
 }
 
 
@@ -61,6 +63,8 @@ KINDS = {
              "XEYES_RECIPE under the sync box alone, its trials in one run), its gaze held on four dots its record "
              "names (tests/schema/test_xeyes_calibration.py's), so fine and coarse are both calibrated; landed and "
              "built canonical over montage 0",
+    "relabelled": "the same activation as the case it is of, built again: what the package's rename (2026-12-24) "
+                  "moved in a file, and nothing else",
 }
 
 
@@ -310,6 +314,8 @@ def build_cases(daemon_module, prefix, tmp_path_factory, names, source_of) -> di
             activation = _canonical(daemon_module, prefix, key, f"frozen-{case}", [],
                                     selection_extra={"role": "canonical",
                                                      "supersedes_activation_id": activations[spec["of"]]["activation_id"]})
+        elif kind == "relabelled":
+            key, activation = sessions[spec["of"]], activations[spec["of"]]
         elif kind == "eye":
             key, activation = _eye(daemon_module, prefix, tmp_path_factory, case, spec)
         elif kind == "demo":

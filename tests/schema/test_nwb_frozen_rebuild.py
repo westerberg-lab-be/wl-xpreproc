@@ -251,6 +251,45 @@ def _as_frozen_serials(old: dict, new: dict) -> dict:
     return {read(name): read(value) if isinstance(value, str) else value for name, value in new.items()}
 
 
+#: The label layouts 1 to 3 keep the identity under, and layout 4's (the rename of 2026-12-24).
+OLD_LABEL, NEW_LABEL = "processing/wl_xpreproc", "processing/wl_xsavefile"
+#: The texts in a file that name this package, by their place in a layout 4 file.
+NAMING_TEXTS = frozenset({"session_description", f"{NEW_LABEL}@description"})
+
+
+def _in_layout_4_words(old: dict) -> dict:
+    """An earlier layout's file as layout 4 says the same: its identity under the new label, and this package's
+    name in the texts that give it. Nothing else, so any other text that changed is still seen."""
+    out = {}
+    for name, value in old.items():
+        if name.startswith(OLD_LABEL):
+            name = NEW_LABEL + name.removeprefix(OLD_LABEL)
+        if name in NAMING_TEXTS:
+            text = value.decode() if isinstance(value, bytes) else value
+            assert "wl-xpreproc" in text, name
+            text = text.replace("wl-xpreproc", "wl-xsavefile")
+            value = text.encode() if isinstance(value, bytes) else text
+        out[name] = value
+    return out
+
+
+def test_a_layout_4_file_is_its_layout_3_twin_but_for_the_name():
+    """The two frozen files of one session and one activation, `xeyes` in layout 3 and `xeyes-relabelled` in layout
+    4: the label, the layout number and the texts that name the package, and nothing else, floats and all."""
+    (old_path,), (new_path,) = (FOLDERS[case].glob("*.nwb") for case in ("xeyes", "xeyes-relabelled"))
+    old, new = _every_value(old_path), _every_value(new_path)
+    layout = f"{NEW_LABEL}/file_identity/layout"
+
+    assert old_path.name == new_path.name
+    assert not any(name.startswith(NEW_LABEL) for name in old) and not any(name.startswith(OLD_LABEL) for name in new)
+    said = _in_layout_4_words(old)
+    assert sorted(said) == sorted(new)
+    assert _moved(said, new) == [layout]
+    assert (said[layout].tolist(), new[layout].tolist()) == ([3], [4])
+    # Without that reading, what moved is exactly the texts named here: the comparison is not blind to them.
+    assert _moved(old, new) == ["session_description"]
+
+
 def test_the_stable_comparison_sees_a_changed_description(tmp_path):
     """The review of task 14 (I1): a description, a unit, colnames and neurodata_type are attributes, so a
     comparison of datasets alone would let an OpenIris file's meaning move unseen."""
@@ -269,10 +308,11 @@ def test_the_stable_comparison_sees_a_changed_description(tmp_path):
     assert _moved(_every_value(frozen), _every_value(copy)) == [f"{pupil}/data@unit", f"{pupil}@description"]
 
 
-@pytest.mark.parametrize("case", [case for case in CASES if FOLDERS[case].parent.name != "v3"])
-def test_an_openiris_file_is_byte_stable_but_for_layout(rebuilt, case):
-    """Design spec `2026-12-19-xeyes-reader-design.md` section 9: a file of a session with no wl-xeyes recording
-    -- OpenIris's, or none -- changes in nothing but its layout number. Every dataset and every attribute of
+@pytest.mark.parametrize("case", [case for case in CASES if FOLDERS[case].parent.name != "v4"])
+def test_an_earlier_file_is_byte_stable_but_for_layout(rebuilt, case):
+    """Design spec `2026-12-19-xeyes-reader-design.md` section 9, and the rename of 2026-12-24: a file of an earlier
+    layout, built today, changes in nothing but its layout number, and what layout 4 renamed in every file: the
+    identity's label and the texts that name this package (`_in_layout_4_words`). Every dataset and every attribute of
     the rebuild is the frozen file's, floats to a tolerance (Linux rounds a fit otherwise in its last digits),
     and only the identity's layout has moved. A layout 1 file gains only what layout 2 added to every file: the
     identity's two kiosk columns ('' for a rig's session), their attributes, and their two names at the end of
@@ -282,7 +322,7 @@ def test_an_openiris_file_is_byte_stable_but_for_layout(rebuilt, case):
     result, _activation = rebuilt[case]
     assert result.status == "written", (result.reason, result.findings)
     (frozen,) = FOLDERS[case].glob("*.nwb")
-    old = _every_value(frozen)
+    old = _in_layout_4_words(_every_value(frozen))
     new = _as_frozen_serials(old, _every_value(result.path))
     identity = IDENTITY_PATH.lstrip("/")
     layout = f"{identity}/layout"
@@ -303,7 +343,7 @@ def test_an_openiris_file_is_byte_stable_but_for_layout(rebuilt, case):
         # Layout 2 reworded these two in every file, for the kiosk's two outcomes and its trials of no
         # condition: each must now read as the layout 2 frozen file does, so nothing since has moved them.
         (layout_2,) = FOLDERS["kiosk-day"].glob("*.nwb")
-        reworded = _every_value(layout_2)
+        reworded = _in_layout_4_words(_every_value(layout_2))
         for name in LAYOUT_2_REWORDED:
             assert new[name] == reworded[name], name
         skip |= LAYOUT_2_REWORDED

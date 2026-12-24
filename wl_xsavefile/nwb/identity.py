@@ -71,8 +71,8 @@ def identity_row(data) -> dict:
 
 
 def add_file_identity(nwb: NWBFile, row: dict) -> None:
-    """`/processing/wl_xpreproc/file_identity`: one row, in `_FIELDS`' order."""
+    """`/processing/wl_xsavefile/file_identity`: one row, in `_FIELDS`' order."""
     module = nwb.create_processing_module(
-        name=IDENTITY_MODULE, description="What wl-xpreproc says this file is: its layout number and identity.")
+        name=IDENTITY_MODULE, description="What wl-xsavefile says this file is: its layout number and identity.")
     module.add(DynamicTable(name=IDENTITY_TABLE, description="The file's layout number and identity, one row.",
                             columns=[column(name, text, [row[name]]) for name, text in _FIELDS]))
