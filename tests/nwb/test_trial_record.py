@@ -203,3 +203,18 @@ def test_the_reward_columns_are_written_only_where_a_line_carries_them():
     assert notes == [] and "tokens" not in columns and "rewards" not in columns
     old = record_columns(_trials(1), {1: _rig(1, 0, fluid_ml=0.1)}, {})[0]
     assert sorted(old) == ["fluid_ml", "rig_outcome"]
+
+
+def test_every_column_a_line_gives_is_one_the_trials_table_writes():
+    """`nwb/intervals.py` writes the columns it has a description for, in that
+    order, and leaves any other out without a word: `tokens_start` and
+    `tokens_end` were computed and never written (2026-12-24)."""
+    from wl_xsavefile.events.rigtrials import OPTIONAL, Tokens
+    from wl_xsavefile.nwb.intervals import _trial_columns
+    from wl_xsavefile.nwb.trial_record import record_columns
+
+    line = RigTrial(number=1, index=0, outcome="correct", block="main", condition="c", params={}, run=0,
+                    planned=Planned(), tokens=Tokens(), carries=frozenset({*OPTIONAL, "stimuli", "rewards", "tokens"}))
+    columns, _notes = record_columns(_trials(1), {1: line}, {})
+    assert {"tokens_start", "tokens_end", "planned_cycle", "run_s"} <= set(columns)
+    assert set(columns) - set(_trial_columns()) == set()
