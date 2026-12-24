@@ -26,6 +26,23 @@ Three tests hold them:
 A case is frozen once, under the layout that first had something to show by it, and every later
 writer must still rebuild it.
 
+## The two labels
+
+A file's identity (its layout number, subject, session and activation) is one table, `file_identity`, under this
+package's name:
+- **`/processing/wl_xsavefile/file_identity` from layout 4 on**, the package's name since 2026-12-24;
+- **`/processing/wl_xpreproc/file_identity` in layouts 1 to 3**, its name before that.
+
+No real session was published before layout 4: only the frozen samples here and synthetic files carry the old label.
+The reader looks under both. It refuses a file that has both, or whose number is under the other layouts' label. Read
+files through `wl_xsavefile/nwb/read.py`, not by path.
+
+## v4's case
+
+| case | what it is |
+|---|---|
+| `xeyes-relabelled` | v3's `xeyes`, the same session and activation, as layout 4 writes it. The two differ in the label, the layout number, and the two texts that name the package (`session_description`, and the label's own description): `tests/schema/test_nwb_frozen_rebuild.py` compares every value |
+
 ## v3's case
 
 | case | what it is |
