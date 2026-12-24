@@ -148,7 +148,7 @@ def test_a_late_file_is_not_seen_until_it_is_added(late, probes):
     _archived(session.key)
     added = session.add()
     assert added.tier == (timebase.TimingProvenance & session.key).fetch1("tier") != "D"
-    assert (tier, added.tier) == ("D" if probes else "B", "A")
+    assert (tier, added.tier) == ("D" if probes else "C", "A")
     assert session.segments() == 1 and "nidq_missing" not in session.flags()
     assert not len(archive.ArchiveArtifact & session.key), "an archive made without the file must not free scratch"
     row = (ingest.LateNidq & session.key).fetch1()

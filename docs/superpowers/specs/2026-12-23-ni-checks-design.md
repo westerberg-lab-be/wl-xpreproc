@@ -61,8 +61,9 @@ daemon archives the session again. A `land-without` of SpikeGLX is undone, its w
 that stopped partway is finished by running the command again.
 
 It refuses, saying why: a session not landed, a kiosk day, files not on scratch, no NI file, a `DONE` that is missing,
-lists no NI file or does not match, a session that already has its nidq, **one timed by lab time** and **one with an accepted
-request**, whose montages and NWB files are fixed. The last two are left for a later piece.
+lists no NI file or does not match, and a session that already has its nidq. **Three more are left for a later piece:**
+one timed by lab time, one whose sync box restarted (what follows the restart was placed without the NI), and one with
+an accepted request, whose montages and NWB files are fixed.
 
 ## 5. A session whose SpikeGLX recorded no probe
 
