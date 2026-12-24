@@ -48,6 +48,27 @@ def test_stored_words_leave_out_the_sessions_own_folder_and_fit_the_column():
     assert len(waiver.stored_words("w" * 5000, "/s")) == waiver.WORDS_MAX_LEN
 
 
+def _row(fault, system=XEYES_SYSTEM):
+    return {"system": system, "fault": fault}
+
+
+@pytest.mark.parametrize("rows, placed, sentence", [
+    ([], True, ""),
+    ([_row("piece_refused")], True,
+     " Part of the eye recording was refused and a person waived it: the notes name it."),
+    ([_row("no_recording", OPENIRIS_SYSTEM)], True,
+     " One eye tracker recorded nothing and a person waived it: the notes name it."),
+    ([_row("no_recording", OPENIRIS_SYSTEM), _row("timing_rejected")], True,
+     " Part of the eye recording was refused and a person waived it: the notes name it."),
+    ([_row("folder_unreadable")], False,
+     " The eye recording was refused and a person waived it, so the file has no eye data."),
+    ([_row("no_recording")], False,
+     " The eye tracker recorded nothing and a person waived it, so the file has no eye data."),
+])
+def test_the_files_description_says_refused_only_of_what_was(rows, placed, sentence):
+    assert waiver.description_sentence(rows, placed=placed) == sentence
+
+
 # --- The table ----------------------------------------------------------------------------------------------------
 
 

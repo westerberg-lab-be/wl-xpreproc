@@ -86,7 +86,7 @@ class Gathered:
     # `2026-12-19-xeyes-reader-design.md` section 9): each piece's barcode
     # cross-check, each `core.EyeRecordingNote`, "session over", and any of
     # coarse's tables the file cannot hold. See `_xeyes_notes`. And, for either
-    # tracker, each eye fault a person waived (`_waiver_notes`). Empty for any
+    # tracker, each eye fault a person waived (`_waivers`). Empty for any
     # other session.
     eye_notes: list[str] = dataclasses.field(default_factory=list)
 
@@ -768,12 +768,16 @@ def xeyes_notes(checks: list[dict], recording_notes: list[dict], over: bool) -> 
     return notes + ([SESSION_OVER_NOTE] if over else [])
 
 
-def _waiver_notes(session_key: dict) -> list[str]:
+def _waivers(session_key: dict) -> tuple[list[str], str]:
     """Each eye fault a person waived, in words, without the person's name or
-    reason (`eye/waiver.py::left_out`). Empty for a session with no waiver."""
+    reason (`eye/waiver.py::left_out`), and the description's sentence of
+    them all. Both empty for a session with no waiver."""
     from wl_xpreproc.eye import waiver
+    from wl_xpreproc.schema import core
 
-    return [waiver.left_out(row) for rows in waiver.in_force([session_key]).values() for row in rows]
+    rows = [row for rows in waiver.in_force([session_key]).values() for row in rows]
+    placed = bool(len(core.Segment & session_key & [{"system": system} for system in EYE_SYSTEMS]))
+    return [waiver.left_out(row) for row in rows], waiver.description_sentence(rows, placed=placed)
 
 
 def _xeyes_notes(session_key: dict, session_dir: Path) -> list[str]:
@@ -1298,12 +1302,8 @@ def gather(activation_key: dict) -> Gathered:
     # What a person published the session without (design spec
     # `2026-12-23-eye-waiver-design.md` section 6). Named here, not by
     # `_xeyes_notes`, which is silent where no piece was accepted.
-    waiver_notes = _waiver_notes(session_key)
-    if waiver_notes:
-        placed_eye = len(core.Segment & session_key & [{"system": system} for system in EYE_SYSTEMS])
-        description += (" Part of the eye recording was refused and a person waived it: the notes name it."
-                        if placed_eye else
-                        " The eye recording was refused and a person waived it, so the file has no eye data.")
+    waiver_notes, waiver_sentence = _waivers(session_key)
+    description += waiver_sentence
     if activation["role"] == "canonical":
         description += _shared_groups_sentence(key["montage_id"], stored_montages)
     requested_by, payload = (request.Request & {"idempotency_key": activation["request_key"]}).fetch1(
