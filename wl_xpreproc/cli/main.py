@@ -456,6 +456,12 @@ def main(argv: list[str] | None = None) -> int:
     waive_p.add_argument("--reason", required=True)
     waive_p.add_argument("--prefix", default=DEFAULT_PREFIX)
 
+    late_p = subparsers.add_parser("add-nidq", help="add a nidq file that arrived after its session landed")
+    late_p.add_argument("--session", required=True, help="path to the session directory")
+    late_p.add_argument("--actor", required=True)
+    late_p.add_argument("--reason", required=True)
+    late_p.add_argument("--prefix", default=DEFAULT_PREFIX)
+
     hold_p = subparsers.add_parser("hold", help="block or force reclamation")
     hold_p.add_argument("--session", required=True, help="path to the session directory")
     hold_p.add_argument("--verdict", choices=("hold", "force"), required=True)
@@ -912,6 +918,25 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{args.session}: waived by {args.actor}: timing tier {waived.tier}")
             for hold in waived.holds:
                 print(f"still held: {hold}")
+        return 0
+
+    if args.group == "add-nidq":
+        # Design spec `2026-12-23-ni-checks-design.md` section 4.
+        from wl_xpreproc.ingest.late_nidq import add_nidq
+        from wl_xpreproc.ingest.without import Refused
+
+        if refusal := _behind(args.prefix):
+            print(refusal)
+            return 1
+        try:
+            added = add_nidq(Path(args.session), actor=args.actor, reason=args.reason, prefix=args.prefix)
+        except Refused as exc:
+            print(f"refusing: {exc}")
+            return 1
+        print(f"{args.session}: added {', '.join(added.files)}, by {args.actor}: "
+              + ("the daemon times it" if added.tier is None else f"timing tier {added.tier}"))
+        for hold in added.holds:
+            print(f"held: {hold}")
         return 0
 
     if args.group == "hold":
