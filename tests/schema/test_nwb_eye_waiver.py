@@ -3,7 +3,8 @@ watcher, timed by the daemon, refused a file for tier D, waived by the command, 
 
 - `refused`: wl-xeyes' one piece contradicts itself, so no eye data is left;
 - `short`: OpenIris was restarted at the end, and its second file is too short to place; the first is good (W1);
-- `unreadable`: wl-xeyes' folder cannot be read, so the session is quarantined until the command lands it."""
+- `unreadable`: wl-xeyes' folder cannot be read, so the session is quarantined until the command lands it;
+- `disk`: wl-xeyes' `live.json` cannot be read once the session has landed, and the disk's words name its full path."""
 
 from __future__ import annotations
 
@@ -18,7 +19,7 @@ from wl_xpreproc.contracts.paths import OPENIRIS_SYSTEM, XEYES_SYSTEM, SessionLa
 
 AT = datetime.datetime(2026, 12, 23, 11, 30, tzinfo=datetime.UTC)
 ACTOR, REASON = "Waiving Person", "a reason typed by hand"
-NAMES = ("refused", "short", "unreadable")
+NAMES = ("refused", "short", "unreadable", "disk")
 
 
 def _recipes():
@@ -30,7 +31,8 @@ def _recipes():
     return {"refused": (SessionRecipe.model_validate({**xeyes, "xeyes_edits": (("left_fine_x", 10, 11, math.nan),)}),
                         None),
             "short": (eye.model_copy(update={"eye_split_at_s": eye.duration_s - 1.5}), words),
-            "unreadable": (SessionRecipe.model_validate(xeyes), None)}
+            "unreadable": (SessionRecipe.model_validate(xeyes), None),
+            "disk": (SessionRecipe.model_validate(xeyes), None)}
 
 
 @pytest.fixture(scope="module")
@@ -65,6 +67,8 @@ def waived(dj_conn, prefix, tmp_path_factory):
             key = landing.manifest_session_key(SessionManifest.from_yaml(layout.manifest_path.read_text("utf-8")))
             out[name] = {"key": key, "layout": layout,
                          "landing": watcher.scan_once(root, prefix=prefix).outcomes[str(layout.dir)]}
+            if name == "disk":
+                (layout.system_dir(XEYES_SYSTEM) / "1" / "live.json").chmod(0)
 
     def waive(name):
         out[name]["done"] = waive_eye(out[name]["layout"].dir, actor=ACTOR, reason=REASON, prefix=prefix, now=AT)
@@ -95,6 +99,7 @@ def waived(dj_conn, prefix, tmp_path_factory):
         else:
             case["build"] = case["build_before"]
         case["tier"] = (timebase.TimingProvenance & key).fetch1("tier")
+    (out["disk"]["layout"].system_dir(XEYES_SYSTEM) / "1" / "live.json").chmod(0o644)
     yield out
     for name in NAMES:
         (pipeline.Session & out[name]["key"]).delete(prompt=False)
@@ -126,18 +131,20 @@ def test_each_is_held_until_it_is_waived(waived):
     from wl_xpreproc.ingest.watcher import Outcome
     from wl_xpreproc.nwb.gather import TIER_D_REFUSAL
 
-    assert [waived[name]["landing"] for name in NAMES] == [Outcome.INGESTED, Outcome.INGESTED, Outcome.QUARANTINED]
-    for name in ("refused", "short"):
+    assert [waived[name]["landing"] for name in NAMES] == [
+        Outcome.INGESTED, Outcome.INGESTED, Outcome.QUARANTINED, Outcome.INGESTED]
+    for name in ("refused", "short", "disk"):
         assert waived[name]["before"]["tier"] == "D"
         assert (waived[name]["build_before"].status, waived[name]["build_before"].reason) == ("refused", TIER_D_REFUSAL)
 
 
 def test_the_command_waives_what_holds_each(waived):
-    ((refused,), (short,), (unreadable,)) = (waived[name]["done"].faults for name in NAMES)
+    ((refused,), (short,), (unreadable,), (disk,)) = (waived[name]["done"].faults for name in NAMES)
     assert refused[:3] == (XEYES_SYSTEM, "1/0", "piece_refused") and "a mark and its number disagree" in refused.words
     assert short == (OPENIRIS_SYSTEM, "OpenIris-synthetic-2.txt", "timing_rejected", "too_short")
     assert unreadable[:3] == (XEYES_SYSTEM, "", "folder_unreadable") and "version 99" in unreadable.words
-    for name in ("refused", "short"):
+    assert disk[:3] == (XEYES_SYSTEM, "1/0", "piece_refused") and "'xeyes/1/live.json'" in disk.words
+    for name in ("refused", "short", "disk"):
         assert waived[name]["done"].holds == [] and waived[name]["done"].tier == waived[name]["tier"] != "D"
         assert waived[name]["rows_after"] == 0, "the row refused for tier D is gone, so the daemon builds it"
 
@@ -157,7 +164,7 @@ def test_the_file_is_built_and_says_what_was_left_out(waived, name):
         assert fault.piece in text
 
 
-@pytest.mark.parametrize("name", ("refused", "unreadable"))
+@pytest.mark.parametrize("name", ("refused", "unreadable", "disk"))
 def test_a_file_with_no_eye_data_left_says_why(waived, name):
     found = _file(waived[name])
     assert not [path for path in found["names"] if "gaze" in path or "pupil" in path]

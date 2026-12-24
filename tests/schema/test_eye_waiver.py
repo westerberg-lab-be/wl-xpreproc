@@ -133,6 +133,48 @@ def test_a_piece_refused_in_other_words_holds_the_session_again(refused):
     assert _retime(refused)[0] == "D"
 
 
+@pytest.fixture
+def refuse_again(landed, refused):  # noqa: F811
+    """The stage's own writer, given the `refused` session's piece in other words; put back when the test ends."""
+    from wl_xpreproc.schema import core
+    from wl_xpreproc.timebase.segments import RefusedPiece
+
+    xeyes = landed.session_dir("refused") / XEYES_SYSTEM
+
+    def refuse(words):
+        core.Segment._write_refused({**refused, "system": XEYES_SYSTEM}, xeyes, [RefusedPiece(xeyes / "1" / "0", words)])
+
+    yield refuse
+    where = {**refused, "system": XEYES_SYSTEM, "note_code": "piece_refused", "note_where": "1/0"}
+    core.EyeRecordingNote.update1({**where, "note_text": REFUSED_WORDS})
+
+
+def test_a_refused_pieces_words_leave_out_the_sessions_folder(landed, refused, refuse_again):  # noqa: F811
+    """The final review's I1: a fault of the disk names the file in full, and the words reach the waiver, the listing
+    and the NWB file."""
+    from wl_xpreproc.listing.entry import session_entry
+
+    session_dir = landed.session_dir("refused")
+    refuse_again(f"1: no live.json that can be read: [Errno 13] Permission denied: '{session_dir}/xeyes/1/live.json'")
+    (fault,) = _faults(refused)
+    assert fault.words == "1: no live.json that can be read: [Errno 13] Permission denied: 'xeyes/1/live.json'"
+    _give(refused, fault)
+    flags = [flag for flag in session_entry(refused)["flags"]
+             if flag["code"] in ("eye_recording_waived", "eye_recording_warning")]
+    assert len(flags) == 2 and str(session_dir) not in str(flags)
+
+
+def test_a_piece_refused_for_a_new_reason_is_no_longer_covered(refused, refuse_again):
+    """The final review's M5: the piece's note says why it is refused now, so the old waiver does not cover it."""
+    from wl_xpreproc.schema import core
+
+    _give(refused, *_faults(refused))
+    refuse_again("a new reason")
+    assert [fault.words for fault in _faults(refused)] == ["a new reason"]
+    assert _retime(refused)[0] == "D" and waiver.in_force([refused]) == {}
+    assert len(core.EyeRecordingNote & refused & {"note_code": "piece_refused"}) == 1
+
+
 def test_another_systems_rejected_file_still_holds_it(refused):
     """Ruling W1: a SpikeGLX or RHS file rejected for its timing is no eye fault. It is named, and a waiver naming it,
     which no command writes, excuses nothing."""
