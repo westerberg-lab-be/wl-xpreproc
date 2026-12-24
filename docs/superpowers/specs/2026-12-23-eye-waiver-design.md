@@ -105,12 +105,19 @@ comes from the rest of the session's evidence, by the rules that exist.
   whether a session "has been timed" is read from it (`timebase/clock.py`).
 - An NWB row that was refused **for tier D** is removed, so the daemon builds the file on its next pass. A row refused
   for any other reason is left alone, and so is a written file.
+- Of those rows, one whose activation is superseded, or whose montage a positions reopen retired, stays with its
+  history: the daemon never builds it again (final review, M1).
 - The waiver is stored first. If the command dies after that, running it again finishes the work and adds no second row.
+- The timing and the removal happen under the NWB stages' lock (`nwb/lock.py`), so a build begun at tier D cannot record
+  its refusal after the row is removed. While another process holds the lock, the command stores the waiver, does
+  nothing else, asks to be run again and exits 1 (final review, M1).
+- A quarantined session that still doesn't land, for another reason, is said with that reason, and exits 1 (M2).
 
 ## 6. What the NWB file says
 
 - Each waived fault is named in the file's notes: the piece, the reader's words, and that it was left out by a person's
   waiver, with the date.
+- The description says "refused" only where something was: a tracker that recorded nothing is said to have (M3).
 - With no accepted eye piece, the file has no eye data and says why. This needs its own code: today's wl-xeyes notes are
   written only when a piece was accepted (`gather._xeyes_notes`), so the file would otherwise be silent.
 - **The person's name and typed reason are not in the file (choice).** Files are shared outside the lab, and a positions
@@ -124,7 +131,8 @@ comes from the rest of the session's evidence, by the rules that exist.
 - wl.works must be told of the new flag code before it is sent.
 - The daily report names each waiver with who, when and why, beside the sessions landed without a system.
 - The daily report lists each landed session that an eye fault holds at tier D, and names the command there and on an
-  `xeyes_unreadable` quarantine, so the way out can be found.
+  `xeyes_unreadable` quarantine, so the way out can be found. A session whose files are freed is judged from its stored
+  rows alone, and the report says to rehydrate it first (M4).
 
 ## 8. If things change later
 
@@ -141,6 +149,10 @@ none.
 ## 9. What it must never do
 
 - Let any sample of a refused piece be used, for gaze, calibration, detection or the cross-check.
+- Let a wl-xeyes folder that landing refuses place the sync box's clocks after a restart, though a recording in it could
+  be read alone (final review, I2; `timebase/bridges.py`).
+- Carry the session's folder path into the words: they are stored without it, in `EyeRecordingNote` and `EyeWaiver`
+  alike, since the listing and the file repeat them (final review, I1).
 - Excuse another system's failure or its `RejectedSegment` rows (W1), lost code words, a failed eye-copy check, or lab time's hold for unplaced devices.
 - Be given by the pipeline, by a setting, or for sessions to come.
 - Leave the refused files out of the archive. They are raw data: archived, verified and counted before scratch is freed.

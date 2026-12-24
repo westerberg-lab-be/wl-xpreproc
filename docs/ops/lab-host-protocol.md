@@ -1183,6 +1183,31 @@ Authorization: Bearer <token>
     **The split rule is fixed** (since 2026-11-28): a position that covers no measured run splits nothing and is
     no serial's first, so a failed insertion in the middle of a session no longer cuts every probe's montage.
 
+### Publishing a session without its eye recording: `wlxpp waive-eye` (since 2026-12-23)
+
+A refused eye recording holds its session, quarantined or at tier D with no NWB file. A person at the lab host can
+let it go without that recording:
+
+```
+wlxpp waive-eye --session <session folder> --actor <name> --reason "<why>"
+```
+
+The daily report names each session held this way, with this command. The command prints each eye fault it waived.
+It lands a quarantined session, and works out a landed one's timing tier again; the daemon's next pass builds the
+file. It covers eye faults only, each in the words it was refused in: a session something else holds stays held, and
+the command names what.
+
+- **Exit 0:** the waiver is stored, and the session landed or its tier was worked out again. A tier still `D` is said,
+  with each `still held:` reason.
+- **Exit 1, `refusing:`** nothing was stored: no eye fault holds the session, its timing is not worked out yet, or its
+  files are not on scratch (`wlxpp rehydrate` first).
+- **Exit 1, `not landed:`** the waiver is stored, and something else stopped the landing. Put that right, and the
+  watcher lands it on a later pass.
+- **Exit 1, the NWB lock is held:** the waiver is stored, and a daemon pass is building files. Run the same command
+  again when it finishes.
+
+Who gave a waiver and why are in the daily report and the database, and never in the listing or an NWB file.
+
 ### `t0_datetime` is fixed when it is stored: re-timing a session
 
 A session's t = 0 wall time is fixed when a daemon pass stores its `timebase.ClockReference` row,
