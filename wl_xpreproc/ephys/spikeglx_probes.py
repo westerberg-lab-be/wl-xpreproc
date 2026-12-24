@@ -140,3 +140,22 @@ def read_probe(meta: Path) -> RecordedProbe:
 def read_run(nidq_bin: Path) -> list[RecordedProbe]:
     """Every probe the run whose NI stream is `nidq_bin` recorded, by stream."""
     return [read_probe(meta) for meta in _metas(Path(nidq_bin))]
+
+
+def unmatched_probe_files(spikeglx: Path, nidq_bins: list[Path]) -> list[str]:
+    """Every file or folder named `*imec*` under `spikeglx`, relative to it,
+    that belongs to no probe `read_run` reads from any of `nidq_bins`: a stream
+    whose `.ap.meta` is lost, LF files alone, another run's name. A probe may
+    have recorded it, so a session with one is never taken to have recorded
+    none (design spec `2026-12-23-ni-checks-design.md` section 5).
+
+    `nidq_bins` are all of the session's, since a restart leaves two runs in
+    one folder. A folder is named only when nothing under it is; the NI's own
+    files and folders are never a probe's, whatever the run is called."""
+    probes = tuple(meta.name.removesuffix("ap.meta") for path in nidq_bins for meta in _metas(Path(path)))
+    of_the_ni = {parent for path in nidq_bins for parent in Path(path).parents}
+    named = [path for path in sorted(spikeglx.rglob("*"))
+             if "imec" in path.name.lower() and path not in of_the_ni and ".nidq." not in path.name]
+    holding = {parent for path in named for parent in path.parents}
+    return [str(path.relative_to(spikeglx)) for path in named
+            if path not in holding and not path.name.startswith(probes)]

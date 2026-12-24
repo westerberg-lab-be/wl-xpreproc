@@ -310,6 +310,17 @@ class ProbeCensus(dj.Computed):
         imro_table = null : varchar(10240)
         """
 
+    class Unmatched(dj.Part):
+        definition = """
+        # A probe's file or folder in the session's spikeglx/ that no probe was
+        # read from, so `n_probes` does not count what it recorded (design spec
+        # 2026-12-23-ni-checks-design.md section 5). Found over the whole
+        # folder, so each segment of the session names the same ones. Key:
+        # (..., segment_id, file_path).
+        -> master
+        file_path : varchar(255)  # relative to spikeglx/, cut to fit
+        """
+
     @property
     def key_source(self):
         return core.Segment & {"system": "spikeglx"}
@@ -320,8 +331,9 @@ class ProbeCensus(dj.Computed):
         the segment on every pass and record nothing."""
         from pathlib import Path
 
-        from wl_xpreproc.ephys.spikeglx_probes import read_run
+        from wl_xpreproc.ephys.spikeglx_probes import read_run, unmatched_probe_files
         from wl_xpreproc.schema import ingest
+        from wl_xpreproc.timebase.clock import nidq_files
 
         session_key = {k: key[k] for k in pipeline.Session.primary_key}
         session_dir = Path((ingest.Ingestion & session_key).fetch1("session_dir"))
@@ -353,6 +365,10 @@ class ProbeCensus(dj.Computed):
                           "imro_table": imro_table})
         self.insert1({**key, "n_probes": len(parts)})
         self.Probe.insert(parts)
+        # Once each as the key compares them: without case, cut to its width.
+        unmatched = {path[:255].casefold(): path[:255]
+                     for path in unmatched_probe_files(session_dir / key["system"], nidq_files(session_dir))}
+        self.Unmatched.insert([{**key, "file_path": path} for path in unmatched.values()])
 
 
 @schema

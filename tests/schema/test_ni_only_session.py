@@ -29,6 +29,13 @@ def _status(key) -> tuple:
     return entry["positions_status"], None if entry["montages"] is None else len(entry["montages"])
 
 
+def _unread(key) -> int:
+    """How many `probe_files_unread` flags the listing gives the session."""
+    from wl_xpreproc.listing.entry import session_entry
+
+    return [flag["code"] for flag in session_entry(key)["flags"]].count("probe_files_unread")
+
+
 def _spikeglx(key):
     from pathlib import Path
 
@@ -39,8 +46,10 @@ def _spikeglx(key):
 
 @pytest.fixture(scope="module")
 def derived(daemon_module, prefix, tmp_path_factory):
-    """Each session's `(status, montages)` after one pass, and its key."""
+    """Each session's `(status, montages, unread)` after one pass."""
     changes = {
+        # Probe files, and no probe read from them: what the reviewer's folder held.
+        "metas_lost": ("*_imec*.meta",), "other_stem": ("*_imec*",), "empty_folder": ("*_imec*",),
         "ni_only": ("*_imec*",), "probe": (), "ni_and_intan": ("*_imec*",), "no_ni": ("*.nidq.*", "*_imec*"),
         "rejected": ("*_imec*",), "positioned": ("*_imec*",), "emptied": ("*_imec*",), "uncensused": ("*_imec*",)}
     keys = {}
@@ -53,6 +62,10 @@ def derived(daemon_module, prefix, tmp_path_factory):
         for pattern in patterns:
             for path in folder.glob(pattern):
                 path.unlink()
+        if name == "other_stem":
+            (folder / "a_g0_tcat.imec1.ap.meta").write_text("typeThis=imec\n", encoding="utf-8")
+        if name == "empty_folder":
+            (folder / "a_g0_imec0").mkdir()
         if name == "rejected":
             (whole,) = folder.glob("*.nidq.bin")
             silent = folder / "z_g1_t0.nidq.bin"
@@ -70,7 +83,7 @@ def derived(daemon_module, prefix, tmp_path_factory):
     (ephys.ProbeCensus & keys["uncensused"]).delete(prompt=False)
     for name in ("positioned", "emptied", "uncensused"):
         derive_session(keys[name])
-    return {name: _status(key) for name, key in keys.items()}
+    return {name: (*_status(key), _unread(key)) for name, key in keys.items()}
 
 
 @pytest.mark.parametrize(("name", "status"), [
@@ -78,9 +91,15 @@ def derived(daemon_module, prefix, tmp_path_factory):
     # It recorded a probe, or may have: Intan's are in no census, and a file that was refused was not read.
     ("probe", ("waiting", None)), ("ni_and_intan", ("waiting", None)), ("rejected", ("waiting", None)),
     ("no_ni", ("waiting", None)), ("uncensused", ("waiting", None)),
+    ("metas_lost", ("waiting", None)), ("other_stem", ("waiting", None)), ("empty_folder", ("waiting", None)),
     ("positioned", ("placed", 1))])
 def test_only_a_census_of_no_probe_needs_no_positions(derived, name, status):
-    assert derived[name] == status
+    assert derived[name][:2] == status
+
+
+def test_probe_files_that_were_not_read_are_flagged(derived):
+    assert {name for name, (*_, unread) in derived.items() if unread} == {"metas_lost", "other_stem", "empty_folder"}
+    assert max(unread for *_, unread in derived.values()) == 1
 
 
 def test_an_ni_only_session_gets_its_file_without_positions(daemon_module, prefix, tmp_path_factory, monkeypatch):

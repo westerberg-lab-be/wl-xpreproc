@@ -125,6 +125,8 @@ class SessionFacts:
     # and has none (`listing/ni.py`); empty and False for a demo and a synthetic session.
     nidq_headers: list[dict] = ()
     nidq_missing: bool = False
+    # Its `ephys.ProbeCensus.Unmatched` paths, each once: probe files no probe was read from.
+    unmatched_probe_files: list[str] = ()
 
 
 _PIECE_ID = re.compile(r"\d+/\d+")
@@ -320,13 +322,18 @@ def _eye_flags(facts: SessionFacts) -> list[dict]:
 
 
 def _ni_flags(facts: SessionFacts) -> list[dict]:
-    """One flag per thing an NI file's header says that the lab's setting does not, naming the file; and one
-    `nidq_missing`. Warnings: none holds the session (design spec `2026-12-23-ni-checks-design.md`)."""
+    """One flag per thing an NI file's header says that the lab's setting does not, naming the file; one
+    `nidq_missing`; and one `probe_files_unread` for every probe file no probe was read from. Warnings: none holds the session (design spec `2026-12-23-ni-checks-design.md`)."""
     flags = [_flag(problem.code, f"the NI file {header['file_path']}: {problem.words}", segment_id=header["file_path"])
              for header in sorted(facts.nidq_headers, key=lambda header: header["file_path"])
              for problem in ni_checks.header_problems(header["sample_rate_hz"], header["ai_termination"])]
     if facts.nidq_missing:
         flags.append(_flag(ni_checks.MISSING, ni_checks.MISSING_WORDS))
+    files = sorted(facts.unmatched_probe_files)
+    if files:
+        more = f" and {len(files) - 3} more" if len(files) > 3 else ""
+        flags.append(_flag("probe_files_unread", "the recording holds probe files that no probe was read from, so a "
+                                                 f"probe may be missing here: {', '.join(files[:3])}{more}"))
     return flags
 
 
@@ -501,6 +508,7 @@ def gather_all(keys: list[dict]) -> dict[tuple[str, datetime.datetime], SessionF
     references = {_session(row): row for row in (timebase.ClockReference & keys).proj(
         "reference_time", "reference_source").to_dicts()}
     ni_facts = gather_ni(keys)
+    unmatched = _by_session((ephys.ProbeCensus.Unmatched & keys).to_dicts())
     stored_eyes = collections.defaultdict(set)
     for table in (core.Segment, core.RejectedSegment):
         for row in (table & keys & [{"system": system} for system in EYE_SYSTEMS]).proj().to_dicts():
@@ -533,6 +541,7 @@ def gather_all(keys: list[dict]) -> dict[tuple[str, datetime.datetime], SessionF
             eye_waivers=eye_waivers.get(session, []),
             nidq_headers=ni_facts[session].headers,
             nidq_missing=ni_facts[session].missing,
+            unmatched_probe_files=sorted({row["file_path"] for row in unmatched.get(session, [])}),
             blocks=blocks.get(session, []),
             block_attributes=dict(attributes.get(session, {})),
             trial_counts=trials.get(session, {}),

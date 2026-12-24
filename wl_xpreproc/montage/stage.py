@@ -66,10 +66,12 @@ def _census_complete(key: dict, systems: set[str]) -> bool:
 def _recorded_no_probe(key: dict, systems: set[str]) -> bool:
     """Whether the session's SpikeGLX is known to have recorded no probe (design spec
     `2026-12-23-ni-checks-design.md` section 5), its census being complete: a segment was read, every one holds 0
-    probes, and no file was refused, which may have held one. With Intan never: its probes are in no census."""
+    probes, no probe's file was left unread, and no NI file was refused, whose run may have had one. With Intan never: its probes are in no census."""
     from wl_xpreproc.schema import core, ephys
 
     if systems & set(_EPHYS_SYSTEMS) != {"spikeglx"} or core.RejectedSegment & {**key, "system": "spikeglx"}:
+        return False
+    if ephys.ProbeCensus.Unmatched & key:
         return False
     counts = (ephys.ProbeCensus & key).to_arrays("n_probes").tolist()
     return bool(counts) and not any(counts)

@@ -752,6 +752,7 @@ ListedFlagCode = Literal[
     "ni_termination_not_stated",
     "ni_rate_unexpected",
     "nidq_missing",
+    "probe_files_unread",
 ]
 
 

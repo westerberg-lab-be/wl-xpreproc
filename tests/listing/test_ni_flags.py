@@ -60,3 +60,12 @@ def test_when_a_nidq_file_is_missing(given, missing):
     facts = {"timed": True, "has_spikeglx": given.get("fit_status") is not None, "fit_status": None, "kiosk": False,
              "exempt": False, **given}
     assert nidq_missing(**facts) is missing
+
+
+def test_probe_files_no_probe_was_read_from_are_flagged_once():
+    from wl_xpreproc.listing.entry import build_entry
+
+    files = [f"a_g0_t0.imec{n}.ap.bin" for n in range(5)]
+    (flag,) = build_entry(_facts(unmatched_probe_files=files))["flags"]
+    assert (flag["code"], flag["segment_id"]) == ("probe_files_unread", None)
+    assert files[0] in flag["message"] and files[4] not in flag["message"] and "2 more" in flag["message"]
