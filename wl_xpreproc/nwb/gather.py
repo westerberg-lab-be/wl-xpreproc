@@ -1000,7 +1000,9 @@ def _eye(session_key: dict, session_dir: Path, blocks: BlockSet, validity_idx: i
                                                             for r in source_rows], edges, blocks, placed)})
 
     agreement = agreement_rows(
-        (consensus.DetectorAgreement & {**session_key, "validity_paramset_idx": validity_idx}).to_dicts(), names)
+        # In the key's order, stated: MySQL reads by whichever index it likes.
+        (consensus.DetectorAgreement & {**session_key, "validity_paramset_idx": validity_idx}).to_dicts(
+            order_by=consensus.DetectorAgreement.primary_key), names)
 
     out = {"system": piece.system, "times": times[keep], "gaze": gaze, "pupil": pupil, "calibration": calibration,
            "validity": validity, "repairs": repairs, "detections": detections, "sources": sources,
