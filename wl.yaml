@@ -955,7 +955,7 @@ publishes:
 
   - name: nwb-session
     kind: nwb
-    at: docs/fixtures/nwb/layout-4.json
+    at: docs/fixtures/nwb/layout-5.json
     stability: provisional
     what: >-
       One file per activation: the session's record (runs, blocks, trials,
@@ -964,8 +964,8 @@ publishes:
       and its probes, on one clock, stamped with a layout number in
       /processing/wl_xsavefile/file_identity (layouts 1 to 3 have it under
       /processing/wl_xpreproc, which only this repository's frozen samples
-      and synthetic files carry). layout-4.json declares every object
-      layout 4 writes, with a meaning for each column; the parts it
+      and synthetic files carry). layout-5.json declares every object
+      layout 5 writes, with a meaning for each column; the parts it
       marks covered are what wl-xeval's ask P1 reads. Layout 2 is layout 1
       with a group-cage kiosk animal's lab day: three columns of trials
       (trial_in_animal, identity_source, lab_day), rig_outcome's left and
@@ -979,6 +979,12 @@ publishes:
       name each piece's barcode cross-check, the recording's notes and
       session over. An OpenIris file is layout 2's in all but its number.
       Layout 4 is layout 3 with the identity under the package's new name.
+      Layout 5 is layout 4 with what each trial paid and why, and its tokens:
+      rig_record's rewards, token_changes and reward_runs tables, and six
+      columns of trials (reward_sizes, task_amounts_changed, pour_wait_s,
+      run_s, tokens_start, tokens_end), each only where wl-xcon's record says
+      it; no text of the rig's record names a person, runs' stopped_because
+      included.
       Files already published keep their layout. Units (Kilosort output) are
       still planned. Read it through nwb-reader, not by path.
 

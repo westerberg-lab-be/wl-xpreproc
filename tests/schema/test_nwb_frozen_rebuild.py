@@ -15,6 +15,8 @@ from pathlib import Path
 
 import pytest
 
+from wl_xsavefile.nwb.layout import LAYOUT
+
 SETS = Path(__file__).resolve().parents[2] / "docs" / "fixtures" / "nwb"
 #: Each frozen case's folder; a case is frozen under one layout only.
 FOLDERS = {path.name: path for path in sorted(SETS.glob("v*/*")) if path.is_dir()}
@@ -66,7 +68,6 @@ def test_there_are_frozen_files():
 
 @pytest.mark.parametrize("case", CASES)
 def test_the_writer_still_means_what_it_meant(rebuilt, case):
-    from wl_xsavefile.nwb.layout import LAYOUT
     from wl_xsavefile.nwb.read import read_session
     from wl_xsavefile.nwb.read_layouts.declared import findings, load
     from wl_xsavefile.nwb.read_layouts.expected import compare, differences, summary
@@ -226,6 +227,12 @@ LAYOUT_2_REWORDED = frozenset({"intervals/trials/rig_outcome@description",
                                "processing/behavior/conditions/n_trials@description"})
 
 
+#: What layout 5 reworded in a file whose rig kept a record: the record's module (what each trial paid), the
+#: controls table, which names the rig's token rows, and that table's kinds.
+LAYOUT_5_REWORDED = frozenset({"processing/rig_record@description", "processing/rig_record/controls@description",
+                               "processing/rig_record/controls/kind@description"})
+
+
 def _same(value, now) -> bool:
     import numpy as np
 
@@ -279,6 +286,8 @@ NAMING_TEXTS = frozenset({"session_description", f"{NEW_LABEL}@description"})
 def _in_layout_4_words(old: dict) -> dict:
     """An earlier layout's file as layout 4 says the same: its identity under the new label, and this package's
     name in the texts that give it. Nothing else, so any other text that changed is still seen."""
+    if not any(name.startswith(OLD_LABEL) for name in old):
+        return dict(old)  # a file of layout 4 says it so already
     out = {}
     for name, value in old.items():
         if name.startswith(OLD_LABEL):
@@ -327,16 +336,17 @@ def test_the_stable_comparison_sees_a_changed_description(tmp_path):
     assert _moved(_every_value(frozen), _every_value(copy)) == [f"{pupil}/data@unit", f"{pupil}@description"]
 
 
-@pytest.mark.parametrize("case", [case for case in CASES if FOLDERS[case].parent.name != "v4"])
+@pytest.mark.parametrize("case", [case for case in CASES if FOLDERS[case].parent.name != f"v{LAYOUT}"])
 def test_an_earlier_file_is_byte_stable_but_for_layout(rebuilt, case):
     """Design spec `2026-12-19-xeyes-reader-design.md` section 9, and the rename of 2026-12-24: a file of an earlier
-    layout, built today, changes in nothing but its layout number, and what layout 4 renamed in every file: the
-    identity's label and the texts that name this package (`_in_layout_4_words`). Every dataset and every attribute of
+    layout, built today, changes in nothing but its layout number, what layout 4 renamed in every file, the
+    identity's label and the texts that name this package (`_in_layout_4_words`), and what layout 5 reworded
+    (`LAYOUT_5_REWORDED`) and names by kind (`_naming_no_one`). Every dataset and every attribute of
     the rebuild is the frozen file's, floats to a tolerance (Linux rounds a fit otherwise in its last digits),
     and only the identity's layout has moved. A layout 1 file gains only what layout 2 added to every file: the
     identity's two kiosk columns ('' for a rig's session), their attributes, and their two names at the end of
     the identity's colnames."""
-    from wl_xsavefile.nwb.layout import IDENTITY_PATH, LAYOUT
+    from wl_xsavefile.nwb.layout import IDENTITY_PATH
 
     result, _activation = rebuilt[case]
     assert result.status == "written", (result.reason, result.findings)
@@ -368,5 +378,6 @@ def test_an_earlier_file_is_byte_stable_but_for_layout(rebuilt, case):
         for name in LAYOUT_2_REWORDED:
             assert new[name] == reworded[name], name
         skip |= LAYOUT_2_REWORDED
+    skip |= LAYOUT_5_REWORDED
     assert _moved(old, new, skip=frozenset(skip)) == []
     assert sum("@" in name for name in old) > 100, "the attributes are compared"

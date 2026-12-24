@@ -43,7 +43,7 @@ def test_a_run_column_is_written_only_where_some_run_carries_its_field():
     assert runs[1]["record"] == {"stop_kind": "", "stopped_because": "", "rig_trials": -1, "task_hash": "",
                                  "seed": "", "marked_bad": False, "bad_reason": ""}
     assert (runs[0]["plan"], runs[0]["end_reason"], "record" in blocks[0]) == (None, None, False)
-    assert tables == {"unopened_blocks": [], "shortfalls": [], "condition_counts": []} and notes == []
+    assert tables == {"unopened_blocks": [], "shortfalls": [], "condition_counts": [], "reward_runs": []} and notes == []
 
 
 def test_a_planned_runs_columns_and_its_blocks_ends():
@@ -326,3 +326,31 @@ def test_a_recorded_task_code_the_stream_contradicts_is_a_note_in_the_file():
     _tables, notes = run_record(runs, blocks, RigRuns(runs=(_new_form(), _new_form(2, 1, task_code=150)),
                                                       problems=()), {})
     assert notes == ["run 2: the rig's record says task code 150, the stream strobed 151"]
+
+
+def test_a_run_whose_rows_say_any_of_its_rewards_or_tokens_has_one_row():
+    """Design spec `2026-12-24-rewards-and-tokens-design.md`, goal 5: a run
+    the file does not hold has none, nor one from before the reward
+    structure."""
+    import math
+
+    from wl_xsavefile.nwb.run_record import run_record
+
+    runs, blocks = _file(1, 2, 3)
+    declared = {"kind": "animal", "default": "a", "sizes": [], "rules": []}
+    rig = RigRuns(runs=(
+        _run(1, 0, reward_record={"rewards": declared, "tokens": {"class": "Tokens", "fields": {}},
+                                  "tokens_from": {"balance": 0, "completed": 0}, "token_balance": -1, "lost_at_end": 0,
+                                  "tokens_held": 0}),
+        _run(2, 1), _run(3, 2, reward_record={"rewards": None, "held_exchange": [{"balance": 1}]}),
+        _run(4, 3, reward_record={"rewards": declared})), problems=())
+    tables, _notes = run_record(runs, blocks, rig, {})
+    first, third = tables["reward_runs"]
+    assert list(first) == ["run_number", "rewards", "tokens", "reward_rules_from", "tokens_from", "token_balance",
+                           "lost_at_end", "tokens_held", "held_exchange"]
+    assert json.loads(first["rewards"]) == declared and json.loads(first["tokens_from"]) == {"balance": 0,
+                                                                                            "completed": 0}
+    assert (first["run_number"], first["token_balance"], first["lost_at_end"], first["tokens_held"]) == (1, -1.0, 0, 0)
+    assert type(first["token_balance"]) is float and (first["reward_rules_from"], first["held_exchange"]) == ("", "")
+    assert (third["run_number"], third["rewards"], third["held_exchange"]) == (3, "", '[{"balance": 1}]')
+    assert math.isnan(third["token_balance"]) and (third["lost_at_end"], third["tokens_held"]) == (-1, -1)

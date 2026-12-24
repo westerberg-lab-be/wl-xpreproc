@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -513,9 +514,21 @@ def _order_notes(key: dict, session_key: dict, role: str, run_rows: list[dict]) 
     return notes
 
 
+def _rig_clock(session_key: dict) -> Callable[[float], float] | None:
+    """The session time of an instant on the rig's clock, by the session's fit
+    (`core.RigClock`), or None where none was fitted."""
+    from wl_xsavefile.events.rigtiming import RigClock
+    from wl_xsavefile.schema import core
+
+    fits = (core.RigClock & session_key).to_dicts()
+    if not fits:
+        return None
+    return RigClock(**{field.name: fits[0][field.name] for field in dataclasses.fields(RigClock)}).session_time
+
+
 def _conditions(trials: list[dict], events: list[dict], runs: list[dict], record,
                 directions: frozenset[str] = frozenset(), run_directions: dict[int, frozenset[str]] | None = None,
-                session_trial_ids: set[int] | None = None,
+                session_trial_ids: set[int] | None = None, rig_clock: Callable[[float], float] | None = None,
                 ) -> tuple[list[dict], list[str], dict[str, list[dict]]]:
     """Each trial's condition and the settings that varied, and each run's
     conditions and trial counts, from the rig's own record joined by trial
@@ -527,11 +540,14 @@ def _conditions(trials: list[dict], events: list[dict], runs: list[dict], record
     summary taking those of the runs it holds. Returns the
     file's conditions, the notes on what did not join, and
     the stimulus tables' rows (design spec
-    `2026-11-07-rig-record-fields-design.md` section 4)."""
+    `2026-11-07-rig-record-fields-design.md` section 4), and the reward and
+    token tables' (`nwb/rewards.py`), each reward timed by `rig_clock`, the
+    session time of the rig's POSIX seconds, or None where none was fitted."""
     import collections
 
     from wl_xsavefile.nwb.conditions import block_conditions, join, long_names, stream_codes, trial_columns
     from wl_xsavefile.schema.main_sequence import CONDITION_WIDTH
+    from wl_xsavefile.nwb.rewards import reward_rows
     from wl_xsavefile.nwb.stimuli import stimulus_rows
     from wl_xsavefile.nwb.trial_record import places, record_columns
 
@@ -541,7 +557,8 @@ def _conditions(trials: list[dict], events: list[dict], runs: list[dict], record
     names, settings = trial_columns(trials, matched, codes)
     columns, record_notes = record_columns(trials, matched, places(record))
     stimuli, stimulus_objects, stimulus_notes = stimulus_rows(trials, matched)
-    notes += record_notes + stimulus_notes + long_names(matched, CONDITION_WIDTH)
+    rewards, reward_notes = reward_rows(trials, matched, rig_clock)
+    notes += record_notes + stimulus_notes + reward_notes + long_names(matched, CONDITION_WIDTH)
     for position, trial in enumerate(trials):
         trial["condition"] = names[position]
         trial["settings"] = {key: values[position] for key, values in settings.items()}
@@ -557,7 +574,7 @@ def _conditions(trials: list[dict], events: list[dict], runs: list[dict], record
         own = directions if run_directions is None else run_directions.get(run["run_number"], frozenset())
         run["conditions"] = block_conditions(inside, matched, codes, own)
     return (block_conditions(trials, matched, codes, directions), notes,
-            {"stimuli": stimuli, "stimulus_objects": stimulus_objects})
+            {"stimuli": stimuli, "stimulus_objects": stimulus_objects, **rewards})
 
 
 def _timebase(session_key: dict, provenance: dict, clock: dict, session_clock: str) -> dict:
@@ -1346,7 +1363,7 @@ def gather(activation_key: dict) -> Gathered:
     # where none of them has its number (the older minors' final review, C1).
     session_trial_ids = {int(row["trial_id"]) for row in core.measured_trials(session_key)}
     conditions, condition_notes, rig_tables = _conditions(trials, events, run_out, record, directions, run_directions,
-                                                          session_trial_ids)
+                                                          session_trial_ids, _rig_clock(session_key))
     run_tables, run_notes = run_record(run_out, blocks, rig_runs, places(record))
     rig_tables.update(run_tables)
     condition_notes += run_notes
