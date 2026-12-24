@@ -107,7 +107,7 @@ def test_token_changes_that_do_not_sum_to_the_balances_are_noted():
         return reward_rows(_trials(3), {3: _rig(3, tokens=tokens)}, None)[1]
 
     assert notes_of(0, 1, ("gain", 3)) == [
-        "1 trial(s) changed tokens by a sum that is not the difference of their tokens_start and tokens_end; both are "
+        "1 trial(s) have token changes that do not sum to the difference of their tokens_start and tokens_end; both are "
         "published as written (trial 3)"]
     assert notes_of(0, 1, ("gain", 1), ("refused", 2)) == []
     assert notes_of(0, -1, ("loss", -1)) == [] and notes_of(0, 0) == [] and notes_of(1, 0) != []
@@ -160,5 +160,23 @@ def test_the_controls_table_says_which_kinds_gave_fluid_no_trial_holds():
     """Design goal 6."""
     from wl_xsavefile.nwb.rig_record import CONTROLS_DESCRIPTION
 
-    for said in ("tokens", "exchange", "payout", "payout_refused", "tokens_lost", "reward", "no trial's fluid_ml"):
+    for said in ("tokens", "exchange", "payout", "payout_refused", "tokens_lost", "exchange_owed",
+                 "exchange_refused", "reward", "no trial's fluid_ml"):
         assert said in CONTROLS_DESCRIPTION, said
+
+
+def test_token_changes_that_could_not_be_read_are_not_a_sum_that_disagrees():
+    """An unreadable `changes` is named by the reader already; a list of none
+    that leaves a balance moved does disagree."""
+    from wl_xsavefile.events.rigtrials import RigTrial, Tokens
+    from wl_xsavefile.nwb.rewards import reward_rows
+
+    def notes(changes):
+        rig = RigTrial(number=1, index=0, outcome="correct", block="b", condition="c", params={},
+                       tokens=Tokens(start=0, end=2, changes=changes))
+        rows, said = reward_rows([{"trial_id": 1}], {1: rig}, None)
+        assert rows["token_changes"] == []
+        return said
+
+    assert notes(None) == []
+    assert len(notes(())) == 1

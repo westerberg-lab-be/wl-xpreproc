@@ -236,6 +236,12 @@ CONSOLE_COLOR_SETS = {"isohue": {
                   "xyz": {"red": [150 / 13, 300 / 13, 50 / 13], "green": [100 / 9, 200 / 9, 100 / 9]},
                   "drive": {"red": [0.9, 0.2, 0.1], "green": [0.2, 0.9, 0.1]},
                   "macaque_row": [0.1, 0.8, 0.1]}]}}
+#: The color set of a `rewards` record, whose `source` says who added a color at
+#: a console before this session (wl-xcon's `colordef.proposal`): someone none of
+#: the session's own rows names.
+REWARD_COLOR_SETS = {"isohue": {**CONSOLE_COLOR_SETS["isohue"], "source": (
+    "synthetic. red: xy (x 0.3, y 0.6), defined on rig1 by Sample Colorist (wl.works) on 2024-01-15 (wl-xcon 0.1), "
+    "proposed for review.")}}
 #: The special trials the synthetic rig's task declares, as a start row records
 #: them (the pop-out revision, XC-543; `taskd.py`'s start row).
 CONSOLE_SPECIALS = {"target_absent": {"share": "target_absent_percent", "structure": "target_absent"}}
@@ -522,7 +528,7 @@ def write_rig_runs(xcon_dir: Path, recipe: SessionRecipe, truth: GroundTruth) ->
             rows[-1].update(_end_fields(recipe, truth, run_index, faulted))
         if rig is not None and rig.rewards:
             start = next(row for row in reversed(rows) if row["event"] == "start")
-            start.update(_reward_declarations(run_index))
+            start.update(_reward_declarations(run_index), color_sets=REWARD_COLOR_SETS)
             balance = _reward_trial(run_index, spec.n_trials - 1)[2]
             rows[-1].update(token_balance=balance, lost_at_end=max(balance, 0), tokens_held=0)
         if rig is not None and rig.stopped_by is not None and run_index == len(truth.blocks) - 1:

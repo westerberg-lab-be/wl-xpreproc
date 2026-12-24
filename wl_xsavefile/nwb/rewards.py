@@ -51,7 +51,7 @@ def _fluid_disagrees(rig: RigTrial) -> bool:
 
 
 def _balance_disagrees(rig: RigTrial) -> bool:
-    if rig.tokens is None or rig.tokens.start is None or rig.tokens.end is None:
+    if rig.tokens is None or None in (rig.tokens.start, rig.tokens.end, rig.tokens.changes):
         return False
     # A change whose kind could not be read may be a refused one.
     if any(change.kind is None or change.count is None for change in rig.tokens.changes):
@@ -81,7 +81,7 @@ def reward_rows(trials: list[dict], matched: dict[int, RigTrial],
                 "groups": "" if paid.groups is None else json.dumps(list(paid.groups)),
                 "gap_s": _number(paid.gap_s), "delay_s": _number(paid.delay_s),
                 "session_time": math.nan if clock is None or paid.at is None else clock(paid.at)})
-        for place, change in enumerate(() if rig.tokens is None else rig.tokens.changes):
+        for place, change in enumerate((rig.tokens.changes if rig.tokens else None) or ()):
             changes.append({
                 "trial_id": number, "change": place, "kind": change.kind or "", "count": _number(change.count),
                 "reason": change.reason or "", "frame": _whole(change.frame), "spent": _number(change.spent),
@@ -92,4 +92,4 @@ def reward_rows(trials: list[dict], matched: dict[int, RigTrial],
             balance.append(number)
     return {"rewards": rewards, "token_changes": changes}, [
         *_said(fluid, f"paid rewards that do not sum to the fluid_ml their line gives, past {AGREE_ML:g} mL"),
-        *_said(balance, "changed tokens by a sum that is not the difference of their tokens_start and tokens_end")]
+        *_said(balance, "have token changes that do not sum to the difference of their tokens_start and tokens_end")]

@@ -324,3 +324,9 @@ names passed: no actor of theirs had stopped a run.
 - **Rule:** to keep a name out, collect the names from the record and search every text of the built file for them
   (`tests/schema/test_nwb_rewards.py`), with a session where each writer that puts a name in a sentence has run. Search
   the writer's source for `{by}`, not only its fields.
+- **The person may be in none of the session's records.** A color added at a console says who added it in its set's
+  `source`, and every later session carries that. Collecting names from the record missed it, and so did the search,
+  whose names came from the same record. Read the writer's own sentence, and put someone in the test session whom no
+  other row names (the branch's review, 2026-12-24).
+- **Do not clean fields that hold the task's own words.** A box name typed as `easy` turned the reward size `easy` into
+  `box`, with nothing said.

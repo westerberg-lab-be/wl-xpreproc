@@ -526,3 +526,21 @@ def test_a_kiosk_days_kept_line_names_no_one_in_its_text():
                                           frozenset({"now"}), {"Ann": "box", "note": "box"})
     assert kept["text"] == "box was here" and (kept["kind"], kept["now"]) == ("note", "Ann")
     assert json.loads(text) == kept
+
+
+def test_a_name_that_is_also_a_blocks_or_sizes_word_leaves_those_fields_as_written(tmp_path):
+    """The fields that are the task's own words, in a control's detail and in a
+    kiosk day's kept change line; the sentence beside them is still cleaned."""
+    from wl_xsavefile.events.rigrecords import kiosk_day_rows, read_rig_records
+
+    by = {"kind": "box", "name": "easy"}
+    xcon = tmp_path / "xcon"
+    xcon.mkdir()
+    (xcon / "controls.jsonl").write_text(json.dumps(
+        {"kind": "drum", "by": by, "at": 1.0, "block": "easy", "scope": "easy", "size": "easy",
+         "reason": "asked by easy"}) + "\n")
+    (control,) = read_rig_records(tmp_path).controls
+    assert json.loads(control.detail) == {"block": "easy", "scope": "easy", "size": "easy", "reason": "asked by box"}
+    row = {"name": "x", "at": 1.0, "by": by, "block": "easy", "from": "easy", "to": "easy", "said": "asked by easy"}
+    ((_line, _text, kept),) = kiosk_day_rows([(1, "", row)], (0.0, 2.0), "changes", [], people={"easy": "box"})
+    assert kept == {**row, "by": {"kind": "box"}, "said": "asked by box"}

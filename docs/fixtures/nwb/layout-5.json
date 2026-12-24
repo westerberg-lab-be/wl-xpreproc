@@ -1315,7 +1315,7 @@
     },
     "kind": {
      "kind": "str",
-     "means": "The control: pause, resume, mark, note, schedule, cancel, scheduled_stop, stop, end, reward, tokens, exchange, payout, payout_refused or tokens_lost, as written."
+     "means": "The control: pause, resume, mark, note, schedule, cancel, scheduled_stop, stop, end, reward, size (a reward size added or changed), tokens, exchange, exchange_owed, exchange_refused, payout, payout_refused or tokens_lost, as written."
     },
     "run_number": {
      "kind": "int",

@@ -42,7 +42,17 @@ mappings only. **`stopped_because` was already published with the name**, in the
 Every person named in the session's records (each actor's name and account) is now replaced by their kind, wherever it
 stands as a whole word, in the detail of a control, a change or a warning and in `stopped_because`. The replacement is
 made as the records are read, and again as a file is built. A rig's stored rows keep what was written, in the database
-only. Settings' values and task declarations are not searched: they are the task's, not sentences about who acted.
+only. Settings' values, task declarations, rewards and token changes are not searched: wl-xcon writes no actor into them,
+and a name typed as one of the task's own words must not change that word.
+
+**A color set's `source` is the exception among declarations.** Each color added at a console adds the sentence `defined
+on <rig> by <name> on <date>`, which every later run's `color_sets` carries, in sessions that person had no part in. The
+name is replaced by their kind from the sentence itself. A `source` that still has wl-xcon's mark of a person after
+that is left out, and the file's notes say so. If wl-xcon changes that sentence, change `rigrecords._DEFINED_BY`.
+
+A record from before 2026-10-02 gives who acted as plain text; they are `person`. The listing serves what the database
+holds, so a session read before this change keeps its old `stopped_because` until it is read again. No live database
+exists yet.
 
 Three frozen layout 1 files keep the name typed at a synthetic rig (`fuzz`, `xcon-reference`). They are not edited; the
 rebuild test reads that one column through the same cleaning.

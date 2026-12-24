@@ -134,8 +134,9 @@ def test_the_file_and_its_description_have_no_persons_name(built, tables):
         handle.visititems(keep)
     assert len(texts) > 500, "the file's text is read"
     assert any("paid out by member" in text for text in texts.values())
-    for name in (*REWARDS_MEMBER["name"].split(), REWARDS_MEMBER["account"], REWARDS_MEMBER["token_id"]):
+    for name in (*REWARDS_MEMBER["name"].split(), REWARDS_MEMBER["account"], REWARDS_MEMBER["token_id"], "Colorist"):
         assert [where for where, text in texts.items() if name in text] == [], name
+    assert all("defined on rig1 by member on 2024-01-15" in text for text in tables["runs"]["color_sets"])
     assert tables["runs"]["stopped_because"].tolist() == ["every block is finished", "stopped by member (wl.works)"]
 
 

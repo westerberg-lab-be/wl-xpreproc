@@ -191,6 +191,12 @@ def _no_names(value):
 # (`wl_xcon/actor.py`), and `person`, which this package's own synthetic kiosk
 # writes. `system` is a part of the rig, named as such.
 PERSON_KINDS = ("box", "member", "person")
+# How wl-xcon prints each kind of person (`actor.py`'s `Box` and `Member`).
+_PRINTED = {"(box, unverified)": "box", "(wl.works)": "member"}
+# The sentence `colordef.proposal` adds to a color set's `source` for a color
+# added at a console. A name holding " on " is taken whole: only the date
+# stands between the last one and the version's bracket.
+_DEFINED_BY = re.compile(r"(defined on .*? by )(.*?)( on [^()]*\(wl-xcon )", re.DOTALL)
 # The files whose rows name who acted.
 _ACTOR_FILES = (CONTROLS_NAME, CHANGES_NAME, "warnings.jsonl", "runs.jsonl")
 
@@ -198,17 +204,22 @@ _ACTOR_FILES = (CONTROLS_NAME, CHANGES_NAME, "warnings.jsonl", "runs.jsonl")
 def people(rows: Iterable[object]) -> dict[str, str]:
     """Each `name` and `account` of a person (`PERSON_KINDS`) in `rows`, at
     any depth, to the actor's kind; `person` for one that two kinds share. A
-    blank one names nobody."""
+    row whose own `by` is text, as wl-xcon wrote it before 2026-10-02, names a
+    `person`, as printed and without its mark. A blank one names nobody."""
     found: dict[str, str] = {}
+
+    def keep(name: str, kind: str) -> None:
+        name = name.strip()
+        if name:
+            found[name] = kind if found.get(name, kind) == kind else "person"
 
     def walk(value: object) -> None:
         if isinstance(value, dict):
             kind = value.get("kind")
             if isinstance(kind, str) and kind in PERSON_KINDS:
                 for name in (value.get("name"), value.get("account")):
-                    if isinstance(name, str) and name.strip():
-                        name = name.strip()
-                        found[name] = kind if found.get(name, kind) == kind else "person"
+                    if isinstance(name, str):
+                        keep(name, kind)
             for item in value.values():
                 walk(item)
         elif isinstance(value, list):
@@ -217,6 +228,10 @@ def people(rows: Iterable[object]) -> dict[str, str]:
 
     for row in rows:
         walk(row)
+        if isinstance(row, dict) and isinstance(row.get("by"), str):
+            keep(row["by"], "person")
+            for mark in _PRINTED:
+                keep(row["by"].strip().removesuffix(mark), "person")
     return found
 
 
@@ -240,6 +255,25 @@ def without_people(value, people: dict[str, str]):
         return item
 
     return clean(value)
+
+
+def color_source(source: str | None, people: dict[str, str]) -> tuple[str | None, bool]:
+    """A color set's `source` with whoever added a color as their kind, and
+    whether it was left out. The person who added it need not be in this
+    session's records, so wl-xcon's own sentence is read (`_DEFINED_BY`); a
+    text that still has its mark of a person after that is in a form unknown
+    here, and is None rather than published."""
+    if source is None:
+        return None, False
+
+    def kind(match: re.Match) -> str:
+        said = next((kind for mark, kind in _PRINTED.items() if match[2].endswith(mark)), "person")
+        return f"{match[1]}{said}{match[3]}"
+
+    cleaned = without_people(_DEFINED_BY.sub(kind, source), people)
+    if any(mark in cleaned for mark in _PRINTED):
+        return None, True
+    return cleaned, False
 
 
 def session_people(session_dir: Path) -> dict[str, str]:
@@ -281,8 +315,17 @@ def _rows(path: Path, problems: list[str], field: str, what: str) -> list[tuple[
     return rows
 
 
+# The keys that hold the task's own words, never an actor or a sentence
+# (`taskd.py`, read at `6606760a`): a name typed as one of them changes none.
+_TASK_WORDS = frozenset({"block", "scope", "size", "from", "to"})
 # A row's own keys that say what it is, never who acted or a sentence.
-_ROW_SAYS = frozenset({"kind", "name", "code", "event", "how", "by", "at", "at_local"})
+_ROW_SAYS = frozenset({"kind", "name", "code", "event", "how", "by", "at", "at_local"}) | _TASK_WORDS
+
+
+def _detail(row: dict, known: frozenset[str], people: dict[str, str]) -> str:
+    """The JSON text of `row`'s fields but the `known`, naming no person."""
+    return _json({key: _no_names(value) if key in _TASK_WORDS else without_people(_no_names(value), people)
+                  for key, value in row.items() if key not in known})
 
 
 def kiosk_day_rows(rows: list[tuple[int, str, dict]], window: tuple[float, float] | None, name: str,
@@ -338,8 +381,7 @@ def read_rig_records(session_dir: Path) -> RigRecords:
         controls.append(Control(
             line=line, kind=row["kind"], at=_number(row.get("at")), at_local=_text(row.get("at_local")),
             trial_index=_count(row.get("trial_index")), run_index=_integer(row.get("run")), event_code=code,
-            coded=coded, detail=_json(without_people(
-                {key: _no_names(value) for key, value in row.items() if key not in _CONTROL_FIELDS}, who)),
+            coded=coded, detail=_detail(row, _CONTROL_FIELDS, who),
             **_actor(row), row=text))
     return RigRecords(changes=tuple(changes), controls=tuple(controls), problems=tuple(problems))
 
@@ -418,8 +460,7 @@ def change_fields(rows: list[str], people: dict[str, str] | None = None) -> tupl
             from_draw=fields.read(row, "from", TEXT), block=fields.read(row, "block", TEXT),
             moment=fields.read(row, "moment", WHOLE),
             strobed_nothing="event_code" in row and row["event_code"] is None,
-            detail=_json(without_people(
-                {key: _no_names(value) for key, value in row.items() if key not in _CHANGE_FIELDS}, people or {})),
+            detail=_detail(row, _CHANGE_FIELDS, people or {}),
             staged_by_kind=fields.read(staged_by or {}, "kind", TEXT, field="staged_by.kind")))
     return out, [*fields.problems(), *(
         [f"{unsaid} change {'row' if unsaid == 1 else 'rows'}: `kind` is null or empty, so "

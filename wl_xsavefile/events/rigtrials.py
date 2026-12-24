@@ -77,7 +77,6 @@ from wl_xsavefile.events.rigfields import (
     Fields,
     Kind,
 )
-from wl_xsavefile.events.rigrecords import session_people, without_people
 
 RECORD_NAME = "trials.jsonl"
 _FIELDS = ("index", "subject", "outcome", "block", "condition", "params")
@@ -317,33 +316,35 @@ _CHANGE = {"kind": TEXT, "count": WHOLE, "reason": TEXT, "frame": WHOLE, "spent"
 @dataclasses.dataclass(frozen=True, slots=True)
 class Tokens:
     """A trial's token balance as it started and as its line was written,
-    which may be below zero (a task allowing debt), and each change between."""
+    which may be below zero (a task allowing debt), and each change between, ()
+    for none and None where they could not be read."""
 
     start: int | None = None
     end: int | None = None
-    changes: tuple[TokenChange, ...] = ()
+    changes: tuple[TokenChange, ...] | None = ()
 
 
-def _rewards(row: dict, fields: Fields, people: dict[str, str]) -> tuple[Reward, ...] | None:
+# wl-xcon writes no actor into a reward or a token change, so neither is
+# searched for names: a name typed as a size's own would change the size.
+def _rewards(row: dict, fields: Fields) -> tuple[Reward, ...] | None:
     entries = fields.read(row, "rewards", OBJECTS)
     if entries is None:
         return None
-    return tuple(Reward(**without_people(
-        {name: fields.read(entry, name, kind, field=f"rewards[].{name}") for name, kind in _REWARD.items()}, people))
-        for entry in entries)
+    return tuple(Reward(**{name: fields.read(entry, name, kind, field=f"rewards[].{name}")
+                           for name, kind in _REWARD.items()}) for entry in entries)
 
 
-def _tokens(row: dict, fields: Fields, people: dict[str, str]) -> Tokens | None:
+def _tokens(row: dict, fields: Fields) -> Tokens | None:
     held = fields.read(row, "tokens", MAPPING)
     if held is None:
         return None
-    changes = fields.read(held, "changes", OBJECTS, field="tokens.changes") or []
+    changes = fields.read(held, "changes", OBJECTS, field="tokens.changes")
     return Tokens(
         start=fields.read(held, "start", WHOLE, field="tokens.start"),
         end=fields.read(held, "end", WHOLE, field="tokens.end"),
-        changes=tuple(TokenChange(**without_people(
-            {name: fields.read(change, name, kind, field=f"tokens.changes[].{name}")
-             for name, kind in _CHANGE.items()}, people)) for change in changes))
+        changes=None if changes is None else tuple(
+            TokenChange(**{name: fields.read(change, name, kind, field=f"tokens.changes[].{name}")
+                           for name, kind in _CHANGE.items()}) for change in changes))
 
 
 # What a line may carry beyond its six, and how each is read.
@@ -466,7 +467,6 @@ def read_rig_trials(session_dir: Path, subject: str) -> RigRecord | None:
         if not path.is_file() and not lines:
             return None
     trials, problems = [], []
-    who = session_people(session_dir)
     fields = Fields(("trial line", "trial lines"))
     for where, line in lines:
         if not line.strip():
@@ -513,6 +513,6 @@ def read_rig_trials(session_dir: Path, subject: str) -> RigRecord | None:
                                block=str(row["block"]), condition=str(row["condition"]), params=row["params"],
                                run=fields.read(row, "run", WHOLE),
                                **{name: fields.read(row, name, kind) for name, kind in OPTIONAL.items()},
-                               stimuli=_stimuli(row, fields), rewards=_rewards(row, fields, who),
-                               tokens=_tokens(row, fields, who), carries=carries, **kiosk))
+                               stimuli=_stimuli(row, fields), rewards=_rewards(row, fields),
+                               tokens=_tokens(row, fields), carries=carries, **kiosk))
     return RigRecord(trials=tuple(trials), problems=(*problems, *fields.problems()))

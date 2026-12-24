@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 
 def _record(tmp_path, rows, config=None):
     (tmp_path / "xcon").mkdir()
@@ -515,3 +517,51 @@ def test_a_reward_field_of_a_run_row_it_cannot_read_is_none_and_said(tmp_path):
     assert record.runs[0].reward_record == {"rewards": None, "token_balance": -1, "lost_at_end": None,
                                             "held_exchange": None}
     assert [problem.split("`")[1] for problem in record.problems] == ["held_exchange", "lost_at_end", "rewards"]
+
+
+def _defined(who, on="2026-12-01", rig="rig1"):
+    return f"a sentence. teal: dkl (azimuth 90), defined on {rig} by {who} on {on} (wl-xcon 0.1), proposed for review."
+
+
+def test_a_color_sets_source_names_no_one_who_defined_a_color(tmp_path):
+    """wl-xcon's `colordef.proposal` writes `defined on <rig> by <who> on <date>
+    (wl-xcon <version>)` into a set's `source` for each color added at a
+    console, and every later run's start row carries it: who added it need not
+    be in this session's records at all."""
+    from wl_xsavefile.events.rigruns import read_rig_runs
+
+    source = " ".join(_defined(who, rig=rig) for who, rig in (
+        ("Example Person (wl.works)", "rig1"), ("jo on by lee (box, unverified)", "rig2"), ("", "rig1")))
+    record = _record(tmp_path, [_start(0, "popout", color_sets={"isohue": {**ISOHUE, "source": source}}),
+                                _end(0, "done", "completed")])
+    runs = read_rig_runs(record, "pico")
+    said = runs.runs[0].color_sets["isohue"]
+    assert said == {**ISOHUE, "source": " ".join(
+        _defined(who, rig=rig) for who, rig in (("member", "rig1"), ("box", "rig2"), ("person", "rig1")))}
+    assert runs.problems == ()
+
+
+@pytest.mark.parametrize("source", ["added by Example Person (wl.works), 2026", "jo lee (box, unverified) chose it"])
+def test_a_color_sets_source_that_may_still_name_someone_is_left_out_and_said(tmp_path, source):
+    """A sentence in a form this reader does not know, with wl-xcon's own mark
+    of a person after a name: the text is not published at all."""
+    from wl_xsavefile.events.rigruns import read_rig_runs
+
+    runs = read_rig_runs(_record(tmp_path, [_start(0, "popout", color_sets={"isohue": {**ISOHUE, "source": source}}),
+                                            _end(0, "done", "completed")]), "pico")
+    assert runs.runs[0].color_sets == {"isohue": {**ISOHUE, "source": None}}
+    assert runs.problems == ("1 run row: a color set's `source` may name a person, so it is left out",)
+
+
+@pytest.mark.parametrize(("by", "says", "reads"), [
+    ("oldname", "stopped by oldname", "stopped by person"),
+    ("jo lee (box, unverified)", "stopped by jo lee (box, unverified)", "stopped by person"),
+    ("jo lee (box, unverified)", "stopped by jo lee", "stopped by person")])
+def test_a_record_whose_by_is_plain_text_names_no_one_either(tmp_path, by, says, reads):
+    """wl-xcon wrote `by` as text before 2026-10-02 (its `actor.read`)."""
+    from wl_xsavefile.events.rigruns import read_rig_runs
+
+    record = _record(tmp_path, [_start(0, "rf_map"), _end(0, says, "operator")])
+    (tmp_path / "xcon" / "controls.jsonl").write_text(json.dumps({"kind": "stop", "by": by}) + "\n")
+    (run,) = read_rig_runs(record, "pico").runs
+    assert run.stopped_because == reads

@@ -26,7 +26,7 @@
     5.3 and 5.4), and calling a start `lab_time` only where the clock was checked. Our own design comes first.
 - Waiting on others: the eye maps (`feat/eye-maps-per-rerun`) need code 101 on wl-xtasks' `main` and wl-xcon's
   calibration block on its `main` (nineteen dots in direct view, thirteen in the stereoscope), whose sample session
-  tests them, and become layout 5; the behaviour job needs wl-xeval's build on its
+  tests them, and become layout 6; the behaviour job needs wl-xeval's build on its
   `main`. Sorting and everything after it need the server.
 
 **The entries below name this package as it was when each was written**: wl-xpreproc (`wl_xpreproc`, `wlxpp`) until

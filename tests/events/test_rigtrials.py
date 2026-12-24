@@ -532,7 +532,7 @@ def test_a_reward_field_it_cannot_read_is_none_and_said_by_its_path(tmp_path):
     assert (odd.rewards[0].size, odd.rewards[0].ml, odd.rewards[0].groups, odd.rewards[0].capped) == (
         None, None, None, None)
     assert odd.rewards[0].uncapped_ml == 0.2
-    assert (counted.tokens.start, counted.tokens.end, counted.tokens.changes) == (None, 1, ())
+    assert (counted.tokens.start, counted.tokens.end, counted.tokens.changes) == (None, 1, None)
     assert untold.tokens is None
     assert [problem.split("`")[1] for problem in record.problems] == [
         "rewards", "rewards[].capped", "rewards[].groups", "rewards[].ml", "tokens", "tokens.changes", "tokens.start"]
@@ -545,14 +545,16 @@ def test_a_line_before_the_reward_structure_carries_none_of_it(tmp_path):
     assert trial.carries == frozenset() and (trial.rewards, trial.tokens, trial.reward_sizes) == (None, None, None)
 
 
-def test_a_name_in_a_lines_text_is_its_kind(tmp_path):
-    """No line names a person today; the rule holds for every published text
-    all the same (the design's goal 1)."""
+def test_a_name_that_is_also_a_sizes_or_conditions_word_changes_no_reward(tmp_path):
+    """wl-xcon writes no actor into a reward or a token change (`sizes.py`,
+    `tokens.py`, read at its `6606760a`), so they are kept as written: a box
+    name typed as `easy` once turned the size `easy` into `box`."""
     from wl_xsavefile.events.rigtrials import read_rig_trials
 
-    session = _record(tmp_path, [_paid(0, [_reward(why="given by Example Person")], {"start": 0, "end": 1, "changes": [
-        {"kind": "gain", "count": 1, "reason": "asked by Example Person", "frame": 3}]})])
+    session = _record(tmp_path, [_paid(0, [_reward(size="easy", why="condition easy")], {
+        "start": 0, "end": 1, "changes": [{"kind": "gain", "count": 1, "reason": "condition:easy", "frame": 3}]})])
     (tmp_path / "xcon" / "controls.jsonl").write_text(
-        json.dumps({"kind": "pause", "by": {"kind": "box", "name": "Example Person"}}) + "\n")
+        json.dumps({"kind": "pause", "by": {"kind": "box", "name": "easy"}}) + "\n")
     (trial,) = read_rig_trials(session, "pico").trials
-    assert (trial.rewards[0].why, trial.tokens.changes[0].reason) == ("given by box", "asked by box")
+    assert (trial.rewards[0].size, trial.rewards[0].why, trial.tokens.changes[0].reason) == (
+        "easy", "condition easy", "condition:easy")

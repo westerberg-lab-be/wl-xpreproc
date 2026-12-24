@@ -375,7 +375,8 @@ CONTROLS_DESCRIPTION = (
     "Each console control the rig was sent, from wl-xcon's controls.jsonl, timed by the code it strobed or, for one "
     "that strobed nothing, by the rig's clock fitted to the recording. The rig writes its token rows here too: tokens "
     "(a person gave or took tokens), exchange (tokens turned into fluid), payout (a person paid held tokens out), "
-    "payout_refused and tokens_lost. Fluid given by a reward (by hand) or a payout is in no trial's fluid_ml, nor is "
+    "payout_refused, tokens_lost, exchange_owed (an exchange waits, nothing spent) and exchange_refused (it would "
+    "have passed a limit). Fluid given by a reward (by hand) or a payout is in no trial's fluid_ml, nor is "
     "that of an exchange whose trial has no line: its ml, in detail, is the only record of it here. An exchange whose "
     "trial has a line is in that trial's fluid_ml and rewards rows, so it is not to be added again.")
 
@@ -389,7 +390,8 @@ def _add_controls(module, controls: list[dict]) -> None:
             column("rig_at", "The rig's own instant, POSIX seconds on its wall clock: its bookkeeping, not a time "
                              "on the session's clock (NaN if none).", [_time(control["at"]) for control in controls]),
             column("kind", "The control: pause, resume, mark, note, schedule, cancel, scheduled_stop, stop, end, "
-                           "reward, tokens, exchange, payout, payout_refused or tokens_lost, as written.",
+                           "reward, size (a reward size added or changed), tokens, exchange, exchange_owed, "
+                           "exchange_refused, payout, payout_refused or tokens_lost, as written.",
                    [control["kind"] for control in controls]),
             column("run_number", "The run it happened in (-1: none, or a run the recording did not measure).",
                    [-1 if control["run_number"] is None else control["run_number"] for control in controls]),

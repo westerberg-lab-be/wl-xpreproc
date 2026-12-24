@@ -695,7 +695,7 @@ def slow_share(tmp_path_factory):
 
     mount = tmp_path_factory.mktemp("nwb-slow")
     (mount / NWB_DIR).mkdir()
-    return Share(tier="slow", mount=mount, host="wl-serv-nas0", name="hdd")
+    return Share(tier="slow", mount=mount, host="wl-serv-nas0", name="hdd", headroom_bytes=0)
 
 
 @pytest.fixture(scope="module")
@@ -704,7 +704,7 @@ def fast_share(tmp_path_factory):
 
     mount = tmp_path_factory.mktemp("nwb-fast")
     (mount / NWB_DIR).mkdir()
-    return Share(tier="fast", mount=mount, host="wl-serv-nas0", name="nvme")
+    return Share(tier="fast", mount=mount, host="wl-serv-nas0", name="nvme", headroom_bytes=0)
 
 
 def _set_active(*keys):
