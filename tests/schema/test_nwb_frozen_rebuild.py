@@ -114,9 +114,10 @@ def test_the_agreement_rows_are_read_in_the_keys_order(rebuilt, monkeypatch):
     _result, activation = rebuilt["eye"]
     asked = []
     connection = dj.conn()
-    real = type(connection).query
-    monkeypatch.setattr(type(connection), "query",
-                        lambda self, query, *a, **k: asked.append(query) or real(self, query, *a, **k))
+    real = connection.query
+    # On the connection itself, as the other tests that count its queries do: once one has, an attribute of its own
+    # hides anything set on its class.
+    monkeypatch.setattr(connection, "query", lambda query, *a, **k: asked.append(query) or real(query, *a, **k))
     gather(activation)
     reads = [query for query in asked if "`value`" in query and "detector_agreement`" in query]
     assert reads and all("ORDER BY" in query for query in reads), reads
