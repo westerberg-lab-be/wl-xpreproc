@@ -171,6 +171,33 @@ def test_a_folder_that_is_not_there_is_refused(held):
     assert "rehydrate" in _refused(SessionLayout(root, "2027-01-01_09"), key, prefix)
 
 
+def test_a_session_that_still_does_not_land_says_why(held, capsys):
+    """The final review's M2: the waiver is stored, and something else quarantines the session."""
+    from wl_xpreproc.cli.main import main
+
+    _root, layout, key, prefix = held
+    victim = next(path for path in sorted(layout.system_dir("spikeglx").rglob("*.bin")))
+    victim.write_bytes(b"x" + victim.read_bytes()[1:])
+    args = ["waive-eye", "--session", str(layout.dir), "--actor", "J. W.", "--reason", "r", "--prefix", prefix]
+    assert main(args) == 1
+    said = capsys.readouterr().out
+    assert "quarantined" in said and "not landed: checksum_mismatch" in said and victim.name in said
+    assert len(ingest.EyeWaiver & key) == 1 and not len(ingest.Ingestion & key)
+
+
+def test_two_waivers_in_the_same_second_are_one(held, monkeypatch):
+    """The final review's M6: neither command saw the other's row."""
+    from wl_xpreproc.ingest import waive_eye as module
+
+    _root, layout, key, prefix = held
+    at = datetime.datetime(2026, 12, 23, 11, 30, 5, tzinfo=datetime.UTC)
+    monkeypatch.setattr(module, "_scan_one", lambda *a: Outcome.INGESTED)
+    monkeypatch.setattr(module.waiver, "covered", lambda key, faults: [])
+    for actor in ("J. W.", "A. B."):
+        assert _waive(layout, prefix, now=at, actor=actor).outcome is Outcome.INGESTED
+    assert (ingest.EyeWaiver & key).fetch1("actor") == "J. W."
+
+
 def test_the_command_line_says_what_it_waived(held, capsys):
     from wl_xpreproc.cli.main import main
 

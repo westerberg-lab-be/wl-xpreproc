@@ -895,6 +895,7 @@ def main(argv: list[str] | None = None) -> int:
         # Design spec `2026-12-23-eye-waiver-design.md` section 4.
         from wl_xpreproc.ingest.waive_eye import waive_eye
         from wl_xpreproc.ingest.without import Refused
+        from wl_xpreproc.nwb.lock import Busy
 
         if refusal := _behind(args.prefix):
             print(refusal)
@@ -904,10 +905,17 @@ def main(argv: list[str] | None = None) -> int:
         except Refused as exc:
             print(f"refusing: {exc}")
             return 1
+        except Busy as busy:
+            print(f"the waiver is stored, and the session is still held: {busy}; run this command again when it "
+                  "finishes")
+            return 1
         for fault in waived.faults:
             print(f"waived: {fault.system}{' ' + fault.piece if fault.piece else ''} ({fault.fault}): {fault.words}")
         if waived.outcome is not None:
             print(f"{args.session}: landing without its eye tracker, by {args.actor}: {waived.outcome}")
+            if waived.not_landed:
+                print(f"not landed: {waived.not_landed}")
+                return 1
         else:
             print(f"{args.session}: waived by {args.actor}: timing tier {waived.tier}")
             for hold in waived.holds:

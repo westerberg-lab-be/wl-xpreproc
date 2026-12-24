@@ -247,3 +247,63 @@ def test_files_not_on_scratch_refuse_and_change_nothing(waived, prefix):
     finally:
         eye.with_name("away").rename(eye)
     assert (timebase.TimingProvenance & case["key"]).fetch1() == before
+
+
+def _held_again(case):
+    """The session as it was before its waiver: tier D, its one activation's row refused for it. The key."""
+    from wl_xpreproc.nwb.build import BuildResult, _discard, record
+    from wl_xpreproc.nwb.gather import TIER_D_REFUSAL
+    from wl_xpreproc.schema import ingest, nwb, request, timebase
+
+    key = case["key"]
+    (ingest.EyeWaiver & key).delete(prompt=False)
+    timebase.TimingProvenance().retime(key)
+    (activation,) = (request.Activation & key).keys()
+    if len(nwb.NwbFile & activation):
+        _discard(activation)
+    record(activation, BuildResult(status="refused", reason=TIER_D_REFUSAL))
+    return key
+
+
+@pytest.mark.parametrize("replaced, answer", [("is_superseded", True), ("retired_by", 3)])
+def test_a_row_the_daemon_would_never_build_again_is_kept(waived, monkeypatch, replaced, answer):
+    """The final review's M1: a superseded activation's row, and a retired montage's, stay with their history."""
+    from wl_xpreproc.nwb.build import discard_tier_d
+    from wl_xpreproc.schema import nwb, request
+
+    key = _held_again(waived["refused"])
+    before = (len(nwb.NwbFile & key), len(nwb.NwbChange & key))
+    with monkeypatch.context() as patch:
+        patch.setattr(request, replaced, lambda key: answer)
+        assert discard_tier_d(key) == 0
+    assert (len(nwb.NwbFile & key), len(nwb.NwbChange & key)) == before and before[0] == 1
+    assert discard_tier_d(key) == 1 and not len(nwb.NwbFile & key)
+
+
+def test_the_command_waits_for_no_one_building_and_says_so(waived, prefix, capsys):
+    """The final review's M1: a pass building now could record the tier D refusal again after it was removed, so the
+    timing and the removal happen under the NWB stages' own lock."""
+    from tests.schema.test_request import _raw_connection
+    from wl_xpreproc.cli.main import main
+    from wl_xpreproc.nwb.lock import lock_name
+    from wl_xpreproc.schema import ingest, nwb, timebase
+
+    case = waived["refused"]
+    key = _held_again(case)
+    args = ["waive-eye", "--session", str(case["layout"].dir), "--actor", ACTOR, "--reason", REASON,
+            "--prefix", prefix]
+    other = _raw_connection()
+    try:
+        with other.cursor() as cursor:
+            cursor.execute("SELECT GET_LOCK(%s, 0)", (lock_name(prefix),))
+            assert cursor.fetchone()[0] == 1
+        assert main(args) == 1
+    finally:
+        other.close()
+    said = capsys.readouterr().out
+    assert "holds the NWB lock" in said and "run this command again" in said
+    assert (timebase.TimingProvenance & key).fetch1("tier") == "D"
+    assert len(ingest.EyeWaiver & key) == 1 and len(nwb.NwbFile & key) == 1
+    assert main(args) == 0
+    assert (timebase.TimingProvenance & key).fetch1("tier") != "D"
+    assert len(ingest.EyeWaiver & key) == 1 and not len(nwb.NwbFile & key)
