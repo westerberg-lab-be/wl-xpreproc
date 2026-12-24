@@ -258,3 +258,13 @@ no drinker at a real kiosk: each drinker's folder would have kept its kiosk fold
 - **Cost:** wl-xcon's XC-790, found by its session reading our code (2026-12-20); no test of ours could see it.
 - **Rule:** the synthetic kiosk writes the roster empty, as wl-xcon's console does. A kiosk's group is its `opened`
   row's `enrolled` together with its `roster`; never read the roster alone.
+
+## The words of a disk fault name the file in full
+
+`str()` of an `OSError` ends with the file's whole path. A reader that puts it in its own message ("no live.json that
+can be read: [Errno 13] Permission denied: '/...'") sends the lab host's folders wherever those words go: a refused eye
+piece's went to `GET /sessions` and the notes published beside an NWB file.
+
+- **Cost:** found by the eye waiver's whole-branch review (2026-12-23). Every test refused a piece in words with no path.
+- **Rule:** cut the session's folder out where the words are stored (`eye/waiver.py::stored_words`), not where they are
+  shown, so everything that compares or repeats them has the same words. Test with a file that cannot be read.
