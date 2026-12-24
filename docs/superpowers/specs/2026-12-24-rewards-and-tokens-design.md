@@ -1,6 +1,6 @@
 # Rewards and tokens in the NWB file
 
-**Status:** proposed 2026-12-24, awaiting the requester. Asked by wl-xcon (its XC-802;
+**Status:** approved by the requester 2026-12-24 ("Build it"). Asked by wl-xcon (its XC-802;
 `docs/pending-wl-preproc-amendments.md`, "the reward structure", read at its `main` `6606760a`, where the reward
 structure is merged). Codes: wl-xtasks `82705fc5`, `HANDOVER-wl-xcon.md`, its XC-289 entry.
 
