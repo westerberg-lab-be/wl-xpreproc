@@ -443,7 +443,8 @@ learnings:
       refuses U'n'Eye's 2020 networks under weights_only=True while the
       local interpreters' older torch reads them; and a kiosk opening
       with an empty roster, which the synthetic kiosk hid by writing it
-      equal to the enrolled animals.
+      equal to the enrolled animals; and a disk fault's words naming the
+      file's full path, which reached the listing and the NWB notes.
 
 tools:
   - name: kiosk-lane-whole-lines

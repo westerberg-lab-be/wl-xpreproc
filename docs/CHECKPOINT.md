@@ -113,7 +113,7 @@
 - **Two test faults fixed**, met in a suite that took 3 h 44 min on a loaded machine (`docs/learnings.md`).
 - **The repository is public**, by the owner's ruling of 2026-12-12. The vendored U'n'Eye copy has no licence and
   stays, by the owner's ruling of the same day (`wl_xpreproc/eye/vendor/uneye/PROVENANCE.md`).
-- **The camera package is split:** wl-xcamacq for the behaviour cameras, wl-xeyes for the eye cameras.
+- **The camera package is split:** wl-xspectator for the behaviour cameras, wl-xeyes for the eye cameras.
 - CI read off `b78f3f2` is green on both interpreters (`gh run view 49001640431`).
 - Next: `GAZE_CALIBRATION_TASK_CODE` once wl-xtasks allocates it; wl-xcon's 9-point calibration-block demo, to test
   the fit end to end; a reader for wl-xeyes' `xeyes/` folder, once its file format reaches version 1 and the owner

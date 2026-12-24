@@ -747,6 +747,7 @@ ListedFlagCode = Literal[
     "eye_recording_warning",
     "eye_cross_check_outside",
     "eye_system_unknown",
+    "eye_recording_waived",
 ]
 
 

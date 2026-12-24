@@ -267,7 +267,8 @@ def eye_system(session_key: dict) -> str | None:
     **A system the session was landed without is no data** (`ingest.
     LandedWithout`), as landing does not judge it either
     (`ingest/watcher.py`): its files are the partial ones a transfer that
-    never finished left behind.
+    never finished left behind. **So is a wl-xeyes folder a person waived**
+    because it cannot be read (`eye/waiver.py::folder_refusal`).
 
     **Both, after landing, is a fault, raised and never chosen between.**
     Landing refuses a session with data from both (`two_eye_trackers`), so a
@@ -279,6 +280,7 @@ def eye_system(session_key: dict) -> str | None:
     the next pass, and nothing is written meanwhile.
 
     `None` for a session that never landed (no `ingest.Ingestion` row)."""
+    from wl_xpreproc.eye.waiver import folder_refusal
     from wl_xpreproc.ingest.xeyes import has_eye_data
     from wl_xpreproc.schema import ingest
 
@@ -288,6 +290,8 @@ def eye_system(session_key: dict) -> str | None:
         return None
     session_dir = Path(landed[0])
     waived = set((ingest.LandedWithout & key).to_arrays("system").tolist())
+    if folder_refusal(key, session_dir) is not None:
+        waived.add(XEYES_SYSTEM)
     found = [system for system in (XEYES_SYSTEM, OPENIRIS_SYSTEM)
              if system not in waived and has_eye_data(session_dir, system)]
     if len(found) > 1:

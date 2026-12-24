@@ -104,6 +104,25 @@ def _eye_datasets(path: Path) -> dict:
     return out
 
 
+def test_the_agreement_rows_are_read_in_the_keys_order(rebuilt, monkeypatch):
+    """The table's second reference to `EyeDetection` gives MySQL another index to read by, and it chose that one in
+    one run of several (2026-12-23), so the file's rows came in another order. The file's order is the key's."""
+    import datajoint as dj
+
+    from wl_xpreproc.nwb.gather import gather
+
+    _result, activation = rebuilt["eye"]
+    asked = []
+    connection = dj.conn()
+    real = connection.query
+    # On the connection itself, as the other tests that count its queries do: once one has, an attribute of its own
+    # hides anything set on its class.
+    monkeypatch.setattr(connection, "query", lambda query, *a, **k: asked.append(query) or real(query, *a, **k))
+    gather(activation)
+    reads = [query for query in asked if "`value`" in query and "detector_agreement`" in query]
+    assert reads and all("ORDER BY" in query for query in reads), reads
+
+
 @pytest.mark.parametrize("case", CASES)
 def test_the_published_eye_data_is_what_was_frozen(rebuilt, case):
     """Guard test 4 for the eye: each frozen file's eye data, rebuilt today, is what it was. `expected.json`'s

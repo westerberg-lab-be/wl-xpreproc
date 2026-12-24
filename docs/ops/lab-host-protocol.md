@@ -1169,6 +1169,11 @@ Authorization: Bearer <token>
     rows, placed by the barcodes, lie farther from the piece's own promised times than the larger of one image
     period and the piece's own timestamp error, carrying that piece's `segment_id`; and `eye_system_unknown`, once,
     for a session whose stored rows name both trackers.
+    One more, **with the eye waiver (2026-12-23)**, and it blocks nothing: `eye_recording_waived`, one for each piece
+    of the eye recording, or whole eye recording, that was refused and that a person chose to publish the session
+    without. Its message gives the piece, why it was refused and the date, and never who waived it or their reason. It
+    carries `segment_id` (`"1/0"`) for a wl-xeyes piece, and null otherwise. The piece stays in `rejected_segments`.
+    Until it is waived the session is at tier D and has no NWB file.
     **The three new fields, by flag** (since 2026-11-28), so a person can be asked to say which gap of which edge
     without anyone reading the message: an edge flag (an edge that touches more than one gap, names a gap its time
     does not touch, names a run that is not measured, or falls inside a run) carries the position's `serial` and
@@ -1177,6 +1182,31 @@ Authorization: Bearer <token>
     `edge` null, and its message names both; `probe_without_position` carries the serial only.
     **The split rule is fixed** (since 2026-11-28): a position that covers no measured run splits nothing and is
     no serial's first, so a failed insertion in the middle of a session no longer cuts every probe's montage.
+
+### Publishing a session without its eye recording: `wlxpp waive-eye` (since 2026-12-23)
+
+A refused eye recording holds its session, quarantined or at tier D with no NWB file. A person at the lab host can
+let it go without that recording:
+
+```
+wlxpp waive-eye --session <session folder> --actor <name> --reason "<why>"
+```
+
+The daily report names each session held this way, with this command. The command prints each eye fault it waived.
+It lands a quarantined session, and works out a landed one's timing tier again; the daemon's next pass builds the
+file. It covers eye faults only, each in the words it was refused in: a session something else holds stays held, and
+the command names what.
+
+- **Exit 0:** the waiver is stored, and the session landed or its tier was worked out again. A tier still `D` is said,
+  with each `still held:` reason.
+- **Exit 1, `refusing:`** nothing was stored: no eye fault holds the session, its timing is not worked out yet, or its
+  files are not on scratch (`wlxpp rehydrate` first).
+- **Exit 1, `not landed:`** the waiver is stored, and something else stopped the landing. Put that right, and the
+  watcher lands it on a later pass.
+- **Exit 1, the NWB lock is held:** the waiver is stored, and a daemon pass is building files. Run the same command
+  again when it finishes.
+
+Who gave a waiver and why are in the daily report and the database, and never in the listing or an NWB file.
 
 ### `t0_datetime` is fixed when it is stored: re-timing a session
 

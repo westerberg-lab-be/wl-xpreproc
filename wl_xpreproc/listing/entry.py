@@ -29,6 +29,7 @@ import datetime
 import re
 from pathlib import Path
 
+from wl_xpreproc.eye.waiver import in_force, left_out
 from wl_xpreproc.events.rigrecords import acts, change_fields
 from wl_xpreproc.events.runs import starts_inside
 from wl_xpreproc.listing import order
@@ -116,6 +117,8 @@ class SessionFacts:
     # `within = 0` as {segment_id, n_rows, max_residual_us, bound_us}.
     eye_notes: list[dict] = ()
     eye_cross_checks: list[dict] = ()
+    # The `ingest.EyeWaiver` rows that cover something stored now (`eye/waiver.py::in_force`), from the database alone.
+    eye_waivers: list[dict] = ()
 
 
 _PIECE_ID = re.compile(r"\d+/\d+")
@@ -291,7 +294,8 @@ def build_entry(facts: SessionFacts) -> dict:
 
 def _eye_flags(facts: SessionFacts) -> list[dict]:
     """One `eye_recording_warning` per stored note, naming its piece (`segment_id`) when its place is one, `"1/0"`
-    and not `"recording 2"`; one `eye_cross_check_outside` per piece whose placed times lie outside its bound."""
+    and not `"recording 2"`; one `eye_cross_check_outside` per piece whose placed times lie outside its bound; and one
+    `eye_recording_waived` per fault a person waived, never saying who."""
     flags = [_flag("eye_recording_warning", f"the eye recording{', ' + note['where'] if note['where'] else ''}: {note['text']}",
                    segment_id=note["where"] if _PIECE_ID.fullmatch(note["where"]) else None)
              for note in sorted(facts.eye_notes, key=lambda note: (note["where"], note["code"]))]
@@ -303,6 +307,9 @@ def _eye_flags(facts: SessionFacts) -> list[dict]:
                     f"where its own times put them, beyond its bound of {check['bound_us']:.0f} us",
                     segment_id=check["segment_id"])
               for check in sorted(facts.eye_cross_checks, key=lambda check: check["segment_id"])]
+    flags += [_flag("eye_recording_waived", left_out(row),
+                    segment_id=row["piece"] if _PIECE_ID.fullmatch(row["piece"]) else None)
+              for row in facts.eye_waivers]
     return flags
 
 
@@ -449,6 +456,7 @@ def gather_all(keys: list[dict]) -> dict[tuple[str, datetime.datetime], SessionF
     demos = {_session(row): row for row in (core.SessionDemo & keys).to_dicts()}
     kiosks = _kiosk_days(ingest, keys)
     eye_notes = _by_session((core.EyeRecordingNote & keys).proj("note_code", "note_where", "note_text").to_dicts())
+    eye_waivers = in_force(keys)
     eye_checks = _by_session((timebase.XeyesCrossCheck & keys & {"within": 0}).to_dicts())
     blocks = _by_session(core.measured_blocks(keys))
     segments = _by_session((core.Segment & keys & {"system": "spikeglx"}).to_dicts())
@@ -504,6 +512,7 @@ def gather_all(keys: list[dict]) -> dict[tuple[str, datetime.datetime], SessionF
                        for row in eye_notes.get(session, [])],
             eye_cross_checks=[{name: row[name] for name in ("segment_id", "n_rows", "max_residual_us", "bound_us")}
                               for row in eye_checks.get(session, [])],
+            eye_waivers=eye_waivers.get(session, []),
             blocks=blocks.get(session, []),
             block_attributes=dict(attributes.get(session, {})),
             trial_counts=trials.get(session, {}),

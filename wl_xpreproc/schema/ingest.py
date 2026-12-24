@@ -179,6 +179,34 @@ class LandedWithout(dj.Manual):
     """
 
 
+_SYSTEM_ENUM = "enum(" + ",".join(f"'{name}'" for name in SYSTEMS) + ")"
+
+
+@schema
+class EyeWaiver(dj.Manual):
+    definition = f"""
+    # An eye fault a person published the session without, by `wlxpp waive-eye`
+    # (design spec 2026-12-23-eye-waiver-design.md): a piece that was refused or
+    # rejected for its timing, or a tracker that recorded nothing or whose
+    # folder cannot be read. It covers that fault only in the words it has here,
+    # and never another system's. Not LandedWithout, whose files never arrived:
+    # these did, and are archived and verified as any are. Can be written before
+    # the session lands, so it names no parent.
+    # Key: (subject, session_datetime, system, piece, recorded_at).
+    subject          : varchar(8)     # element-animal's width, as LandedWithout's
+    session_datetime : datetime
+    system           : {_SYSTEM_ENUM}  # an eye tracker
+    piece            : varchar(255)   # as core.RejectedSegment.file_path; empty for the whole tracker
+    recorded_at      : datetime
+    ---
+    fault       : varchar(32)         # eye.waiver.FAULTS
+    words       : varchar(1024)       # why it was refused, as the pipeline said it then
+    actor       : varchar(64)
+    reason      : varchar(512)
+    session_dir : varchar(255)        # the folder it was waived from
+    """
+
+
 def activate(prefix: str = DEFAULT_PREFIX) -> None:
     """Bind these tables to `{prefix}ingest`. Idempotent."""
     pipeline.activate(prefix=prefix)

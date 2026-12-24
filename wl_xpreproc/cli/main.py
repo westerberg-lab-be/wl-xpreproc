@@ -448,6 +448,14 @@ def main(argv: list[str] | None = None) -> int:
     without_p.add_argument("--reason", required=True)
     without_p.add_argument("--prefix", default=DEFAULT_PREFIX)
 
+    waive_p = subparsers.add_parser(
+        "waive-eye", help="publish a session without the eye recording that holds it"
+    )
+    waive_p.add_argument("--session", required=True, help="path to the session directory")
+    waive_p.add_argument("--actor", required=True)
+    waive_p.add_argument("--reason", required=True)
+    waive_p.add_argument("--prefix", default=DEFAULT_PREFIX)
+
     hold_p = subparsers.add_parser("hold", help="block or force reclamation")
     hold_p.add_argument("--session", required=True, help="path to the session directory")
     hold_p.add_argument("--verdict", choices=("hold", "force"), required=True)
@@ -881,6 +889,37 @@ def main(argv: list[str] | None = None) -> int:
             print(f"refusing: {exc}")
             return 1
         print(f"{args.session}: landing without {args.system}, by {args.actor}: {outcome}")
+        return 0
+
+    if args.group == "waive-eye":
+        # Design spec `2026-12-23-eye-waiver-design.md` section 4.
+        from wl_xpreproc.ingest.waive_eye import waive_eye
+        from wl_xpreproc.ingest.without import Refused
+        from wl_xpreproc.nwb.lock import Busy
+
+        if refusal := _behind(args.prefix):
+            print(refusal)
+            return 1
+        try:
+            waived = waive_eye(Path(args.session), actor=args.actor, reason=args.reason, prefix=args.prefix)
+        except Refused as exc:
+            print(f"refusing: {exc}")
+            return 1
+        except Busy as busy:
+            print(f"the waiver is stored, and the session is still held: {busy}; run this command again when it "
+                  "finishes")
+            return 1
+        for fault in waived.faults:
+            print(f"waived: {fault.system}{' ' + fault.piece if fault.piece else ''} ({fault.fault}): {fault.words}")
+        if waived.outcome is not None:
+            print(f"{args.session}: landing without its eye tracker, by {args.actor}: {waived.outcome}")
+            if waived.not_landed:
+                print(f"not landed: {waived.not_landed}")
+                return 1
+        else:
+            print(f"{args.session}: waived by {args.actor}: timing tier {waived.tier}")
+            for hold in waived.holds:
+                print(f"still held: {hold}")
         return 0
 
     if args.group == "hold":

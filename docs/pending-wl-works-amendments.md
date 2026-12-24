@@ -1,9 +1,24 @@
 # Amendments to wl-works
 
-**Twenty-seven are outstanding: one opened 2026-12-20, two opened 2026-08-22, one 2026-09-28, one 2026-09-29, two 2026-09-30, one 2026-10-01, one 2026-10-05, one 2026-10-14, one 2026-10-18, one 2026-11-07, one 2026-11-20, two 2026-11-24, two 2026-11-28, one 2026-11-29, one 2026-11-30, one 2026-12-01, one 2026-12-02, two 2026-12-03, two 2026-12-05, one 2026-12-07, one 2026-12-14.** The earlier two
+**Twenty-eight are outstanding: one opened 2026-12-23, one opened 2026-12-20, two opened 2026-08-22, one 2026-09-28, one 2026-09-29, two 2026-09-30, one 2026-10-01, one 2026-10-05, one 2026-10-14, one 2026-10-18, one 2026-11-07, one 2026-11-20, two 2026-11-24, two 2026-11-28, one 2026-11-29, one 2026-11-30, one 2026-12-01, one 2026-12-02, two 2026-12-03, two 2026-12-05, one 2026-12-07, one 2026-12-14.** The earlier two
 batches are closed; their records are kept below, because
 [`specs/2026-08-12-wl-preproc-design.md`](superpowers/specs/2026-08-12-wl-preproc-design.md)
 §14 items 10–11 point at it and a reference that dead-ends teaches nothing.
+
+---
+
+# OPEN — a session a person published without its refused eye recording
+
+**Added by the eye waiver (2026-12-23).** Opened with
+[`specs/2026-12-23-eye-waiver-design.md`](superpowers/specs/2026-12-23-eye-waiver-design.md). **Ships at that merge**,
+not before. wl.works must take the new code before a session is first waived, or it refuses the page that lists one.
+
+- **One flag code, blocking nothing:** `eye_recording_waived`, one for each refused piece of the eye recording, or
+  whole eye recording, that a person waived. Its message gives the piece, why it was refused and the date. Its
+  `segment_id` is a wl-xeyes piece (`"1/0"`), and null otherwise. It never says who waived it, nor their reason.
+- **The session's `tier` moves once,** from `D` to the one the rest of the session earned, and its digest with it.
+  `rejected_segments` and the other eye flags stay as they were.
+- `session_listing.json` is re-exported (the one code). No field is added.
 
 ---
 

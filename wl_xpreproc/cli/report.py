@@ -234,7 +234,17 @@ def _quarantine_lines(row: dict, new_since: datetime.datetime) -> list[str]:
         f"failed {row['failed_at']:%Y-%m-%d %H:%M}{new}"
     )
     detail = _detail_summary(row["detail"])
-    return [head, f"  - {detail}"] if detail else [head]
+    lines = [head, f"  - {detail}"] if detail else [head]
+    if row["reason"] == "xeyes_unreadable":
+        lines.append(f"  - to land it without its eye tracker, if it has not landed since: "
+                     f"{_waive_command(row['session_dir'])}")
+    return lines
+
+
+def _waive_command(session_dir: str) -> str:
+    """How a person publishes a session without the eye recording that holds
+    it (design spec `2026-12-23-eye-waiver-design.md` section 4)."""
+    return f"`wlxpp waive-eye --session {session_dir} --actor <name> --reason <why>`"
 
 
 def _verified_archives(
@@ -1496,6 +1506,55 @@ def _landed_without(session: dict) -> str:
                    f"UTC: {row['reason']}" for row in rows)
 
 
+def _eye_holds(prefix: str = DEFAULT_PREFIX) -> list[str]:
+    """One line for each eye fault of a landed session at tier D, waived or
+    not, with the command that lets the session go. Not windowed: the session
+    is held, with no file, until a person acts. A fault already waived is
+    listed too, since the session is still held, by something else or because
+    the command stopped before its end. A session whose files are freed is
+    judged from its stored rows alone, and is to be rehydrated first: the
+    command works its timing out from the files."""
+    from wl_xpreproc.archive.scratch import currently_freed
+    from wl_xpreproc.contracts.paths import EYE_SYSTEMS
+    from wl_xpreproc.eye import waiver
+    from wl_xpreproc.schema import core, ingest, timebase
+
+    timebase.activate(prefix=prefix)
+    eyes = [{"system": system} for system in EYE_SYSTEMS]
+    held = ingest.Ingestion.proj("session_dir") & (timebase.TimingProvenance & {"tier": "D"})
+    faulted = [(core.RejectedSegment & eyes).proj(),
+               (timebase.SystemTimebase & eyes & {"fit_status": "no_recording"}).proj()]
+    freed = currently_freed(prefix=prefix)
+    lines = []
+    for row in (held & faulted).to_dicts(order_by=("subject", "session_datetime")):
+        gone = {"subject": row["subject"], "session_datetime": row["session_datetime"]} in freed
+        faults = timebase.stored_eye_faults(row, freed=gone)
+        waived = waiver.covered(row, faults)
+        for fault in faults:
+            what = f"{fault.system} piece {fault.piece}" if fault.piece else fault.system
+            how = ("already waived, and the session is still at tier D: something else holds it, or the command did "
+                   f"not finish, and running it again says which: {_waive_command(row['session_dir'])}"
+                   if fault in waived else f"to publish without it: {_waive_command(row['session_dir'])}")
+            if gone:
+                how = (f"its files are freed, so rehydrate it first: `wlxpp rehydrate --session {row['session_dir']} "
+                       f"--nas-root <mount>`, then {_waive_command(row['session_dir'])}")
+            lines.append(f"- `{Path(row['session_dir']).name}` — `{row['subject']}` @ "
+                         f"{row['session_datetime']:%Y-%m-%d %H:%M} — {what}: {fault.words} — {how}")
+    return lines
+
+
+def _eye_waived(since: datetime.datetime) -> list[str]:
+    """Each eye waiver given since `since`: what was waived, by whom, when and
+    why, as `_landed_without` says of a landing."""
+    from wl_xpreproc.schema import ingest
+
+    return [f"- `{Path(row['session_dir']).name}` — `{row['subject']}` @ {row['session_datetime']:%Y-%m-%d %H:%M} — "
+            f"{row['system']}{' piece ' + row['piece'] if row['piece'] else ''}: {row['words']} — waived by "
+            f"{row['actor']} at {row['recorded_at']:%Y-%m-%d %H:%M} UTC: {row['reason']}"
+            for row in (ingest.EyeWaiver & f"recorded_at > '{since:%Y-%m-%d %H:%M:%S}'").to_dicts(
+                order_by=("recorded_at", "subject", "session_datetime", "system", "piece"))]
+
+
 def _syncbox_losses(ingested_keys: set, prefix: str = DEFAULT_PREFIX) -> list[dict]:
     """Every loss of the sync box's records in a session ingested in the last
     24 h, as `timebase.SyncBoxSegment.Loss` keeps it, with its segment's file
@@ -1988,6 +2047,12 @@ def build_report(
         + (", ".join(missing) if missing else "none (markers landed mid-scan)")
         for path, missing in readings.stalled
     ] or ["- none"]
+
+    # Design spec `2026-12-23-eye-waiver-design.md` section 7.
+    holds = _eye_holds(prefix)
+    lines += ["", f"## Eye recordings holding a session — {len(holds)}", "", *(holds or ["- none"])]
+    given = _eye_waived(landing.to_naive_utc(at - datetime.timedelta(hours=24)))
+    lines += ["", f"## Eye recordings waived (24 h) — {len(given)}", "", *(given or ["- none"])]
 
     restarts = _syncbox_restarts(prefix)
     lines += ["", f"## Sync box restarts — {len(restarts)}", ""]
