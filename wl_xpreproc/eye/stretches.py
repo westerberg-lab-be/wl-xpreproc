@@ -41,8 +41,11 @@ class TrialAt:
 @dataclasses.dataclass(frozen=True, slots=True)
 class Stretch:
     """`number` counts from 1. The first has no `start_s`, `dots_from_s` or
-    `trial_id`: it starts with the session. `dots_from_s` is when the last
-    task trial before it ended, from when a dot shown is this stretch's.
+    `trial_id`: it starts with the session. A calibration dot shown from
+    `dots_from_s` on is this stretch's: when the last task trial before it
+    ended, or when the first dot its map was made from was shown, whichever is
+    earlier. The rig goes on with the task on the old map while a person looks
+    at a rerun's new one, so task trials can lie between.
     `version` is the rig's, of its first task trial, and `rig` its map for
     each eye as that trial ran on it, any shift by then included."""
 
@@ -84,6 +87,10 @@ class _Versions:
             version = row.was
         return None
 
+    def dots(self, version: int) -> tuple[int, ...]:
+        """The trials whose dots `version`'s map was made from."""
+        return self._rows[self.base(version)].dots
+
     def rig(self, version: int) -> dict[str, CalibrationMap | None]:
         base, row = self._rows[self.base(version)], self._rows[version]
         out = {}
@@ -103,8 +110,9 @@ def find_stretches(trials: list[TrialAt], lines: dict[int, RigTrial],
     if log is None:
         return (whole,), ""
     versions = _Versions(log)
+    shown = {trial.trial_id: trial.start_s for trial in trials}
     found: list[Stretch] = []
-    last_base, last_stop = None, None
+    last_base, last_stop, began = None, None, None  # `began`: the last stretch's first task trial
     for trial in sorted(trials, key=lambda trial: trial.start_s):
         line = lines.get(trial.trial_id)
         if trial.calibration or line is None or line.interlude is not None:
@@ -117,11 +125,13 @@ def find_stretches(trials: list[TrialAt], lines: dict[int, RigTrial],
                                   "has one eye map")
             if base != last_base:
                 first = not found
+                own = [] if first else [shown[dot] for dot in versions.dots(line.mapping_version)
+                                        if dot in shown and shown[dot] > began]
                 found.append(Stretch(number=len(found) + 1, start_s=None if first else trial.start_s,
-                                     dots_from_s=None if first else last_stop,
+                                     dots_from_s=None if first else min([last_stop, *own]),
                                      trial_id=None if first else trial.trial_id, version=line.mapping_version,
                                      rig=versions.rig(line.mapping_version)))
-                last_base = base
+                last_base, began = base, trial.start_s
         last_stop = trial.stop_s
     return tuple(found) or (whole,), ""
 

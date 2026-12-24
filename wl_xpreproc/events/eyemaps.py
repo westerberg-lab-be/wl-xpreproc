@@ -53,6 +53,7 @@ class MapRow:
     left: EyeOfRow | None
     right: EyeOfRow | None
     text: str
+    dots: tuple[int, ...] = ()  # the trials whose holds a `map` row's maps were made from, either eye's
 
     def eye(self, which: str) -> EyeOfRow | None:
         return {"left": self.left, "right": self.right}[which]
@@ -114,6 +115,20 @@ def _eye(kind: str, entry: object, eye: str) -> EyeOfRow | None:
         quality=quality, miss_deg=_optional(misses.get(model.value)) if isinstance(misses, dict) else None)
 
 
+def _dots(row: dict) -> tuple[int, ...]:
+    """The trial numbers its eyes' `holds` name, in order. A hold that names
+    none is left out: the map itself is whole without it."""
+    numbers = set()
+    for eye in EYES:
+        entry = row.get(eye)
+        holds = entry.get("holds") if isinstance(entry, dict) else None
+        for hold in holds if isinstance(holds, list) else ():
+            number = hold.get("trial_number") if isinstance(hold, dict) else None
+            if isinstance(number, int) and not isinstance(number, bool):
+                numbers.add(number)
+    return tuple(sorted(numbers))
+
+
 def _unnamed(value: object) -> object:
     """`value` with every `by` in it reduced to its kind."""
     if isinstance(value, dict):
@@ -141,7 +156,7 @@ def _row(row: object) -> MapRow:
         choice=row["choice"] if isinstance(row.get("choice"), str) else None,
         left=_eye(kind, row.get("left"), "left") if changes else None,
         right=_eye(kind, row.get("right"), "right") if changes else None,
-        text=json.dumps(_unnamed(row), sort_keys=True))
+        text=json.dumps(_unnamed(row), sort_keys=True), dots=_dots(row) if kind == "map" else ())
 
 
 def read_eye_maps(session_dir: Path) -> EyeMapLog | None:

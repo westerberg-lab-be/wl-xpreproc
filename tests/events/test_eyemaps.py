@@ -76,3 +76,16 @@ def test_a_damaged_row_is_named_and_the_rest_are_read(session, break_it, says):
     log = read_eye_maps(session)
     assert [row.version for row in log.rows] == [1, 2]
     assert len(log.problems) == 1 and says in log.problems[0]
+
+
+def test_a_map_names_the_trials_its_dots_were_shown_in(session):
+    rows = [json.loads(line) for line in EXAMPLE.read_text(encoding="utf-8").splitlines()]
+    hold = {"dot": [0.0, 0.0], "raw": [0.0, 0.0], "good": True, "why": "", "by_hand": False}
+    rows[0]["left"]["holds"] = [{**hold, "trial_number": 6}, {**hold, "trial_number": 4}, hold, "damaged"]
+    rows[0]["right"]["holds"] = [{**hold, "trial_number": 5}, {**hold, "trial_number": 6}]
+    rows[3]["left"]["holds"] = None
+    rows[3]["right"]["holds"] = []
+    _write(session, *rows)
+    log = read_eye_maps(session)
+    assert log.problems == ()
+    assert [row.dots for row in log.rows] == [(4, 5, 6), (), (), ()]

@@ -18,7 +18,7 @@ def _map(const):
                           conditioning=0.5)
 
 
-def _row(kind, version, was, net=(0.0, 0.0), right=True):
+def _row(kind, version, was, net=(0.0, 0.0), right=True, dots=()):
     if kind == "map":
         left = EyeOfRow(map=_map(float(version)))
     elif kind == "shift":
@@ -26,7 +26,7 @@ def _row(kind, version, was, net=(0.0, 0.0), right=True):
     else:
         left = None
     return MapRow(row=kind, version=version, was=was, at=None, trial_number=None, by_kind="box", why="", choice=None,
-                  left=left, right=left if right else None, text="{}")
+                  left=left, right=left if right else None, text="{}", dots=dots)
 
 
 def _session(*trials, rows):
@@ -122,3 +122,24 @@ def test_the_rigs_map_has_the_shift_in_force_at_the_first_task_trial_only():
     assert found[0].rig["left"].x == (1.0 + 3.0, 1.0, 0.0)
     assert found[0].rig["left"].y == (-1.0 - 2.0, 0.0, 1.0)
     assert found[1].rig["left"].x == (4.0, 1.0, 0.0) and found[1].rig["right"] is None
+
+
+def test_task_trials_run_on_the_old_map_after_a_rerun_leave_its_dots_to_the_new_one():
+    """The rig goes on with the task while a person looks at the new map
+    (wl-xcon's sample of 2026-12-24 ran two trials so)."""
+    found, note = _session(1, 1, (1, "dot"), (1, "dot"), 1, 1, 2,
+                           rows=[_row("map", 1, 0), _row("map", 2, 1, dots=(3, 4))])
+    assert _starts(found) == [(1, None, None, 1), (2, 70.0, 7, 2)] and note == ""
+    assert found[1].dots_from_s == 30.0  # trial 3's start, not trial 6's stop
+    assert [stretch_of(found, 10.0 * n + 1, n in (3, 4)).number for n in range(1, 8)] == [1, 1, 2, 2, 1, 1, 2]
+
+
+def test_dots_of_a_rerun_whose_map_was_not_kept_stay_with_the_stretch_they_were_shown_in():
+    found, _ = _session(1, (1, "dot"), 1, (1, "dot"), 1, 2, rows=[_row("map", 1, 0), _row("map", 2, 1, dots=(4,))])
+    assert [stretch_of(found, 10.0 * n + 1, True).number for n in (2, 4)] == [1, 2]
+
+
+def test_a_map_that_also_names_dots_from_before_the_last_stretch_takes_none_of_them():
+    found, _ = _session((0, "block"), 1, 1, (1, "dot"), 1, 2,
+                        rows=[_row("map", 1, 0, dots=(1,)), _row("map", 2, 1, dots=(1, 4))])
+    assert found[1].dots_from_s == 40.0

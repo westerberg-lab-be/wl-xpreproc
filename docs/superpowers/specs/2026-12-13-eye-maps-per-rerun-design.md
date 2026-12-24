@@ -38,6 +38,11 @@ maps (`row: "map"`) and which only shift one (`row: "shift"`).
 
 **2. Which dots belong to which stretch.** Dots shown between two stretches belong to the later one, since its
 map came from them. Every other fixation belongs to the stretch it was made in.
+*Corrected 2026-12-24, on wl-xcon's sample session with a rerun:* the rig goes on with the task on the old map while a
+person looks at the new one, so task trials can lie between a rerun's dots and the stretch they are for. A stretch's
+dots therefore start at the first dot its own map names (each `map` row's `holds` give their `trial_number`), where that
+is earlier than the end of the last task trial before the stretch. Before this, one such trial gave every dot of the
+rerun to the stretch before, and the new one had none. The cut itself does not move: those task trials keep the old map.
 
 **3. How each stretch gets its map.**
 - **The first stretch** is computed as today, from its own fixations.
