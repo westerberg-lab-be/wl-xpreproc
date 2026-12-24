@@ -395,8 +395,9 @@ status:
   # Was `0ea3c62` until the kiosk minors' merge `321ade0` on 2026-12-19.
   # Was `321ade0` until the kiosk drinker fix's merge `7e0f6f7` on 2026-12-20.
   # Was `7e0f6f7` until the Python 3.13-only merge `20561b0` on 2026-12-23.
+  # Was `20561b0` until the wl-xeyes reader's and score-limit merges `6bdcef4` on 2026-12-23.
   # Quoted: an all-digit SHA is otherwise read by YAML as an integer.
-  describes: "20561b0"
+  describes: "6bdcef4"
 
 learnings:
   - at: docs/learnings.md
