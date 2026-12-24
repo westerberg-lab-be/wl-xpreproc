@@ -378,6 +378,11 @@ def test_an_earlier_file_is_byte_stable_but_for_layout(rebuilt, case):
         for name in LAYOUT_2_REWORDED:
             assert new[name] == reworded[name], name
         skip |= LAYOUT_2_REWORDED
+    # Layout 5's words must be the ones its own frozen file has, so nothing since has moved them.
+    (layout_5,) = FOLDERS["rewards"].glob("*.nwb")
+    said = _every_value(layout_5)
+    for name in LAYOUT_5_REWORDED & set(new):
+        assert new[name] == said[name], name
     skip |= LAYOUT_5_REWORDED
     assert _moved(old, new, skip=frozenset(skip)) == []
     assert sum("@" in name for name in old) > 100, "the attributes are compared"
