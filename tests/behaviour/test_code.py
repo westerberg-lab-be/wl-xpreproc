@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from wl_xpreproc.behaviour.code import BehaviourConfig, CodeUnavailable, fetch, resolve, xpreproc_commit
+from wl_xsavefile.behaviour.code import BehaviourConfig, CodeUnavailable, fetch, resolve, xsavefile_commit
 
 
 def _git(*args, cwd: Path) -> str:
@@ -43,8 +43,8 @@ def _push_another(work: Path) -> str:
 
 def _config(tmp_path: Path, **changes) -> BehaviourConfig:
     remotes = {name: str(_remote(tmp_path, name)[0]) for name in ("wl-xeval", "wl-xtasks", "wl-xcon")}
-    source = _remote(tmp_path, "wl-xpreproc")[1]
-    return BehaviourConfig(root=tmp_path / "root", remotes=remotes, xpreproc_source=source, **changes)
+    source = _remote(tmp_path, "wl-xsavefile")[1]
+    return BehaviourConfig(root=tmp_path / "root", remotes=remotes, xsavefile_source=source, **changes)
 
 
 def test_fetch_clones_once_and_follows_the_branch(tmp_path):
@@ -69,10 +69,10 @@ def test_a_failed_fetch_never_uses_the_old_clone(tmp_path):
 
 def test_a_dirty_source_is_refused(tmp_path):
     config = _config(tmp_path)
-    assert len(xpreproc_commit(config.xpreproc_source)) == 40
-    (config.xpreproc_source / "README").write_text("edited")
+    assert len(xsavefile_commit(config.xsavefile_source)) == 40
+    (config.xsavefile_source / "README").write_text("edited")
     with pytest.raises(CodeUnavailable, match="uncommitted"):
-        xpreproc_commit(config.xpreproc_source)
+        xsavefile_commit(config.xsavefile_source)
 
 
 def test_an_env_is_built_once_per_pair(tmp_path):
@@ -87,7 +87,7 @@ def test_an_env_is_built_once_per_pair(tmp_path):
 
     config = _config(tmp_path, build_env=build_env)
     first = resolve(config)
-    assert first.commits["wl_xpreproc"] == xpreproc_commit(config.xpreproc_source)
+    assert first.commits["wl_xpreproc"] == xsavefile_commit(config.xsavefile_source)
     assert first.library == config.root / "clones" / "wl-xcon" / "docs" / "references" / "library.bib"
     assert first.xeval == config.root / "clones" / "wl-xeval"
     assert first.xtasks == config.root / "clones" / "wl-xtasks"

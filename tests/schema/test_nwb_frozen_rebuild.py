@@ -25,7 +25,7 @@ RECORD_TABLES = {"runs", "blocks", "trials", "conditions", "task_events", "contr
 
 @pytest.fixture(scope="module")
 def daemon_module(dj_conn, prefix):
-    from wl_xpreproc import daemon
+    from wl_xsavefile import daemon
 
     daemon.activate_all(prefix=prefix)
     return daemon
@@ -49,10 +49,10 @@ def test_there_are_frozen_files():
 
 @pytest.mark.parametrize("case", CASES)
 def test_the_writer_still_means_what_it_meant(rebuilt, case):
-    from wl_xpreproc.nwb.layout import LAYOUT
-    from wl_xpreproc.nwb.read import read_session
-    from wl_xpreproc.nwb.read_layouts.declared import findings, load
-    from wl_xpreproc.nwb.read_layouts.expected import compare, differences, summary
+    from wl_xsavefile.nwb.layout import LAYOUT
+    from wl_xsavefile.nwb.read import read_session
+    from wl_xsavefile.nwb.read_layouts.declared import findings, load
+    from wl_xsavefile.nwb.read_layouts.expected import compare, differences, summary
 
     result, _activation = rebuilt[case]
     assert result.status == "written", (result.reason, result.findings)
@@ -109,7 +109,7 @@ def test_the_agreement_rows_are_read_in_the_keys_order(rebuilt, monkeypatch):
     one run of several (2026-12-23), so the file's rows came in another order. The file's order is the key's."""
     import datajoint as dj
 
-    from wl_xpreproc.nwb.gather import gather
+    from wl_xsavefile.nwb.gather import gather
 
     _result, activation = rebuilt["eye"]
     asked = []
@@ -132,8 +132,8 @@ def test_the_published_eye_data_is_what_was_frozen(rebuilt, case):
     layout, as any meaning does."""
     import numpy as np
 
-    from wl_xpreproc.nwb.read import read_session
-    from wl_xpreproc.nwb.read_layouts.expected import differences, summary
+    from wl_xsavefile.nwb.read import read_session
+    from wl_xsavefile.nwb.read_layouts.expected import differences, summary
 
     result, _activation = rebuilt[case]
     assert result.status == "written", (result.reason, result.findings)
@@ -277,7 +277,7 @@ def test_an_openiris_file_is_byte_stable_but_for_layout(rebuilt, case):
     and only the identity's layout has moved. A layout 1 file gains only what layout 2 added to every file: the
     identity's two kiosk columns ('' for a rig's session), their attributes, and their two names at the end of
     the identity's colnames."""
-    from wl_xpreproc.nwb.layout import IDENTITY_PATH, LAYOUT
+    from wl_xsavefile.nwb.layout import IDENTITY_PATH, LAYOUT
 
     result, _activation = rebuilt[case]
     assert result.status == "written", (result.reason, result.findings)

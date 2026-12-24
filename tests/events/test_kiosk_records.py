@@ -16,10 +16,10 @@ import hashlib
 import json
 from pathlib import Path
 
-from wl_xpreproc.contracts.events import Marker
-from wl_xpreproc.contracts.kiosk import LAB_ZONE
-from wl_xpreproc.ingest.kiosk import build_day_copy, check_animal, lab_days
-from wl_xpreproc.synth.kiosk import KIOSK_SPEC, OUTCOME_CODES, STAFF, write_kiosk_session
+from wl_xsavefile.contracts.events import Marker
+from wl_xsavefile.contracts.kiosk import LAB_ZONE
+from wl_xsavefile.ingest.kiosk import build_day_copy, check_animal, lab_days
+from wl_xsavefile.synth.kiosk import KIOSK_SPEC, OUTCOME_CODES, STAFF, write_kiosk_session
 
 DAY1, DAY2 = datetime.date(2027, 3, 14), datetime.date(2027, 3, 15)
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "xcon"
@@ -40,7 +40,7 @@ def test_gap_rows_are_breaks_not_problems(tmp_path):
     """wl-xcon writes a `gap` row into `trials.jsonl` before the trial that
     ends a break; it carries no `index`, `run` or `trial_number`, and a rig
     reader would report it. Here it is a break: no trial, no problem."""
-    from wl_xpreproc.events.rigtrials import read_rig_trials
+    from wl_xsavefile.events.rigtrials import read_rig_trials
 
     copy, subject = _copy(tmp_path, "monkA", DAY1)
     lines = [json.loads(line) for line in (copy / "xcon" / "trials.jsonl").read_text("utf-8").splitlines()]
@@ -51,8 +51,8 @@ def test_gap_rows_are_breaks_not_problems(tmp_path):
 
 
 def test_only_the_copys_day_is_read(tmp_path):
-    from wl_xpreproc.events.kiosk import day_trial_numbers
-    from wl_xpreproc.events.rigtrials import read_rig_trials
+    from wl_xsavefile.events.kiosk import day_trial_numbers
+    from wl_xsavefile.events.rigtrials import read_rig_trials
 
     one, subject = _copy(tmp_path, "monkA", DAY1)
     two, _ = _copy(tmp_path, "monkA", DAY2)
@@ -70,8 +70,8 @@ def test_a_trial_across_midnight_is_in_its_lines_day_only(tmp_path):
     """A trial that starts a second before Brussels midnight ends after it;
     its line's `lab_day` is the day it started on, and that is the one day it
     is read on."""
-    from wl_xpreproc.events.kiosk import day_trial_numbers
-    from wl_xpreproc.events.rigtrials import read_rig_trials
+    from wl_xsavefile.events.kiosk import day_trial_numbers
+    from wl_xsavefile.events.rigtrials import read_rig_trials
 
     spec = dataclasses.replace(
         KIOSK_SPEC, started_at=datetime.datetime(2027, 3, 14, 23, 59, 57, tzinfo=LAB_ZONE),
@@ -99,7 +99,7 @@ def test_staff_assertion_is_a_flag_and_no_name(tmp_path):
     """`asserted_by` names a staff member; the repository and its files are
     public, so it is read nowhere and stored nowhere. `staff_asserted` is the
     only trace that staff confirmed the animal."""
-    from wl_xpreproc.events.rigtrials import RigTrial, read_rig_trials
+    from wl_xsavefile.events.rigtrials import RigTrial, read_rig_trials
 
     copy, subject = _copy(tmp_path, "monkA", DAY2)
     raw = (copy / "xcon" / "trials.jsonl").read_text("utf-8")
@@ -119,7 +119,7 @@ def test_left_and_animal_changed_are_kept_as_rig_outcomes(tmp_path):
     """Both are strobed as `TRIAL_ABORT`; the record's word is kept as the
     rig's outcome. A trial ended `animal_changed` is no trial of the animal's
     own count (`trial_in_animal` null)."""
-    from wl_xpreproc.events.rigtrials import read_rig_trials
+    from wl_xsavefile.events.rigtrials import read_rig_trials
 
     a_one, a_subject = _copy(tmp_path, "monkA", DAY1)
     b_two, b_subject = _copy(tmp_path, "monkB", DAY2)
@@ -135,8 +135,8 @@ def test_runs_join_by_their_wire_number(tmp_path):
     """Each lane numbers its runs from 1; the wire's are the session's, with
     one skipped at the restart. monkA's second run is wire 4: after its own 1,
     monkB's 2 and the restart's skipped 3."""
-    from wl_xpreproc.events.kiosk import read_numbered
-    from wl_xpreproc.events.rigruns import read_rig_runs
+    from wl_xsavefile.events.kiosk import read_numbered
+    from wl_xsavefile.events.rigruns import read_rig_runs
 
     a_one, a_subject = _copy(tmp_path, "monkA", DAY1)
     a_two, _ = _copy(tmp_path, "monkA", DAY2)
@@ -156,7 +156,7 @@ def test_runs_join_by_their_wire_number(tmp_path):
 def test_a_record_left_behind_names_its_files(tmp_path):
     """A shortfall declared final (design section 5.7): the session log's
     `closed` row names, by animal, the files the End left short."""
-    from wl_xpreproc.events.kiosk import behind_files
+    from wl_xsavefile.events.kiosk import behind_files
 
     spec = dataclasses.replace(KIOSK_SPEC, behind=(("monkA", "trials.jsonl", 1),))
     a_two, a_subject = _copy(tmp_path, "monkA", DAY2, spec)
@@ -171,8 +171,8 @@ def test_a_row_its_file_refused_is_read_back_from_the_session_log(tmp_path):
     """wl-xcon carries a row an animal's own file refused on the session
     log, as a `lane_row`; the reader's rule (`record.whole_lines`) puts it
     after the file's own rows."""
-    from wl_xpreproc.events.kiosk import day_trial_numbers
-    from wl_xpreproc.events.rigtrials import read_rig_trials
+    from wl_xsavefile.events.kiosk import day_trial_numbers
+    from wl_xsavefile.events.rigtrials import read_rig_trials
 
     spec = dataclasses.replace(KIOSK_SPEC, carried=(("monkA", 9),), behind=(("monkA", "trials.jsonl", 1),))
     copy, subject = _copy(tmp_path, "monkA", DAY2, spec)
@@ -190,7 +190,7 @@ def test_a_row_its_file_refused_is_read_back_from_the_session_log(tmp_path):
 def test_a_torn_line_is_said_not_passed_over(tmp_path):
     """wl-xcon's rule passes over a line that is not a row; this reader, as a
     rig's, says so by its line number."""
-    from wl_xpreproc.events.rigtrials import read_rig_trials
+    from wl_xsavefile.events.rigtrials import read_rig_trials
 
     copy, subject = _copy(tmp_path, "monkA", DAY2)
     path = copy / "xcon" / "trials.jsonl"
@@ -209,7 +209,7 @@ def test_whole_lines_counts_a_mended_row_once(tmp_path):
     log carried for it after the last `fault_cleared` naming it, less those
     the file already ends with (a mend wrote them). Another animal's and
     another file's carried rows are not this file's."""
-    from wl_xpreproc.events.kiosk import whole_lines
+    from wl_xsavefile.events.kiosk import whole_lines
 
     a, b, c, d = ({"trial_number": n} for n in (1, 2, 3, 4))
     (tmp_path / "trials.jsonl").write_text(_rows(a, b) + "{torn", encoding="utf-8")
@@ -245,9 +245,9 @@ def _canonical(value):
 def rig_digest(session_dir, subject):
     """A sha256 of everything the three readers return for a rig session,
     every field but those the kiosk reading adds."""
-    from wl_xpreproc.events.rigruns import read_rig_runs
-    from wl_xpreproc.events.rigtrials import read_rig_trials
-    from wl_xpreproc.timebase.labtime import read_clock_rows, read_lab_timeline
+    from wl_xsavefile.events.rigruns import read_rig_runs
+    from wl_xsavefile.events.rigtrials import read_rig_trials
+    from wl_xsavefile.timebase.labtime import read_clock_rows, read_lab_timeline
 
     read = [read_rig_trials(session_dir, subject), read_rig_runs(session_dir, subject),
             read_lab_timeline(session_dir), read_clock_rows(session_dir)]
@@ -262,8 +262,8 @@ RIG_DIGEST = "647f3c17e0582502b156b85cd81f8db27275aab28461dab17ec0ce5fad02ffa7"
 def test_a_rig_session_reads_exactly_as_before():
     """No `kiosk-day.json`: every reader returns what it returned before the
     kiosk day was taught, field for field, and the kiosk's fields are None."""
-    from wl_xpreproc.events.rigruns import read_rig_runs
-    from wl_xpreproc.events.rigtrials import read_rig_trials
+    from wl_xsavefile.events.rigruns import read_rig_runs
+    from wl_xsavefile.events.rigtrials import read_rig_trials
 
     session = FIXTURES / "demo-testmonk"
     assert not (session / "kiosk-day.json").exists()

@@ -20,8 +20,8 @@ import pytest
 from tests.identities import new_animal
 from tests.nwb.test_nwb_kiosk import _every_string
 from tests.xeyes_goldens import GOLDEN
-from wl_xpreproc.contracts.paths import XEYES_SYSTEM
-from wl_xpreproc.nwb.layout import LAYOUT
+from wl_xsavefile.contracts.paths import XEYES_SYSTEM
+from wl_xsavefile.nwb.layout import LAYOUT
 
 EYES = ("left", "right")
 MARK_COLUMNS = ("timestamp", "live_fine", "judged_fine", "live_coarse", "judged_coarse")
@@ -30,7 +30,7 @@ MARK_TABLE = "0 good, 1 blink, 2 P1 lost, 3 P4 lost, 4 pupil lost, 5 late, 6 not
 
 @pytest.fixture(scope="module")
 def daemon_module(dj_conn, prefix):
-    from wl_xpreproc import daemon
+    from wl_xsavefile import daemon
 
     daemon.activate_all(prefix=prefix)
     return daemon
@@ -41,7 +41,7 @@ def xeyes_file(daemon_module, prefix, tmp_path_factory):
     """A synthetic wl-xeyes session's file (`frozen_cases.xeyes_session`): its build result, the session's key
     and the activation."""
     from tests.schema.frozen_cases import xeyes_session
-    from wl_xpreproc.nwb.build import build
+    from wl_xsavefile.nwb.build import build
 
     session = new_animal().session()
     key, activation = xeyes_session(daemon_module, prefix, tmp_path_factory, f"{session.subject}-xeyes",
@@ -56,9 +56,9 @@ def test_a_session_whose_only_eye_piece_is_refused_is_held_at_tier_d(daemon_modu
     built, until a person can waive the eye recording (a later branch). The piece is refused by the reader
     itself: a good mark with no number beside it."""
     from tests.schema.frozen_cases import xeyes_session
-    from wl_xpreproc.nwb.build import build
-    from wl_xpreproc.schema import core, pipeline, timebase
-    from wl_xpreproc.timebase import segments
+    from wl_xsavefile.nwb.build import build
+    from wl_xsavefile.schema import core, pipeline, timebase
+    from wl_xsavefile.timebase import segments
 
     session = new_animal().session()
     key, activation = xeyes_session(daemon_module, prefix, tmp_path_factory, f"{session.subject}-xeyes-refused",
@@ -77,7 +77,7 @@ def test_a_session_whose_only_eye_piece_is_refused_is_held_at_tier_d(daemon_modu
 
 
 def _session_dir(key) -> Path:
-    from wl_xpreproc.schema import ingest
+    from wl_xsavefile.schema import ingest
 
     return Path((ingest.Ingestion & key).fetch1("session_dir"))
 
@@ -85,7 +85,7 @@ def _session_dir(key) -> Path:
 def _kept(key, stamps: np.ndarray):
     """The session's pieces, and which of their rows (end to end) the file keeps: those whose session time is
     one of its gaze timestamps."""
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     pieces = eye.session_pieces(key, _session_dir(key))
     times = eye.session_row_times(pieces)
@@ -106,12 +106,12 @@ def test_an_xeyes_file_has_its_marks_coarse_and_pieces(xeyes_file):
     """`eye_marks_{eye}` beside `eye_validity_{eye}`, its four named uint8 columns and the gaze's own timestamps,
     one row per gaze sample; the pupil in mm; coarse raw and calibrated with its validity and calibration; and the
     pieces. The file matches its layout's declaration."""
-    from wl_xpreproc.eye.calibration import apply_map
-    from wl_xpreproc.nwb.eye import CALIBRATION_FIELDS
-    from wl_xpreproc.nwb.read import layout_of
-    from wl_xpreproc.nwb.read_layouts.declared import findings, load
-    from wl_xpreproc.schema import core
-    from wl_xpreproc.schema import eye as eye_schema
+    from wl_xsavefile.eye.calibration import apply_map
+    from wl_xsavefile.nwb.eye import CALIBRATION_FIELDS
+    from wl_xsavefile.nwb.read import layout_of
+    from wl_xsavefile.nwb.read_layouts.declared import findings, load
+    from wl_xsavefile.schema import core
+    from wl_xsavefile.schema import eye as eye_schema
 
     result, key, _activation = xeyes_file
     assert layout_of(result.path) == LAYOUT == 3
@@ -172,7 +172,7 @@ def test_an_xeyes_file_has_its_marks_coarse_and_pieces(xeyes_file):
 def test_the_declared_pupil_calls_neither_form_uncalibrated():
     """The review of task 14 (I4): wl-xeyes' pupil is in millimetres, so the published contract's pupil, which
     covers both forms, says nothing of calibration; only OpenIris's form says its pixels are uncalibrated."""
-    from wl_xpreproc.nwb.read_layouts.declared import load
+    from wl_xsavefile.nwb.read_layouts.declared import load
 
     (pupil,) = [entry for path, entry in load(LAYOUT)["objects"].items()
                 if path.endswith("/PupilTracking/pupil_{eye}")]
@@ -185,7 +185,7 @@ def test_the_declared_pupil_calls_neither_form_uncalibrated():
 
 def test_the_reader_reads_the_pupil_in_mm(xeyes_file):
     """The newest layout's branch reads wl-xeyes' pupil as it is written: one column, `pupil_mm`, in mm."""
-    from wl_xpreproc.nwb.read import read_series, read_session
+    from wl_xsavefile.nwb.read import read_series, read_session
 
     result, _key, _activation = xeyes_file
     session = read_session(result.path)
@@ -199,7 +199,7 @@ def test_the_reader_reads_the_pupil_in_mm(xeyes_file):
 def test_eye_pieces_names_each_piece_and_each_gap():
     """Each piece from its own `core.Segment`, and each gap between two pieces, in session seconds; pieces that
     meet have no gap between them."""
-    from wl_xpreproc.nwb.gather import eye_piece_rows
+    from wl_xsavefile.nwb.gather import eye_piece_rows
 
     segments = [{"segment_id": "1/0", "start_s": 0.5, "end_s": 5.0},
                 {"segment_id": "2/0", "start_s": 7.25, "end_s": 9.0},
@@ -211,7 +211,7 @@ def test_eye_pieces_names_each_piece_and_each_gap():
 
 def test_the_cross_check_is_in_the_notes(xeyes_file):
     """Each piece's barcode cross-check (`timebase.XeyesCrossCheck`) is a note, in its words."""
-    from wl_xpreproc.schema import timebase
+    from wl_xsavefile.schema import timebase
 
     result, key, _activation = xeyes_file
     (row,) = (timebase.XeyesCrossCheck & key).to_dicts()
@@ -223,7 +223,7 @@ def test_the_cross_check_is_in_the_notes(xeyes_file):
 
 
 def test_a_cross_check_outside_its_bound_or_with_too_few_rows_says_so():
-    from wl_xpreproc.nwb.gather import cross_check_note
+    from wl_xsavefile.nwb.gather import cross_check_note
 
     assert cross_check_note({"segment_id": "1/0", "n_rows": 300, "max_residual_us": 2500.0, "bound_us": 2000.0,
                              "within": 0}) == (
@@ -240,7 +240,7 @@ def test_a_cross_check_outside_its_bound_or_with_too_few_rows_says_so():
 def test_the_recording_notes_and_session_over_are_in_the_notes():
     """Each `core.EyeRecordingNote`'s text, where it names a place with the place; and, with `session_over`,
     that the session's record says it is over. Nothing says who said so."""
-    from wl_xpreproc.nwb.gather import xeyes_notes
+    from wl_xsavefile.nwb.gather import xeyes_notes
 
     notes = xeyes_notes([], [{"note_code": "not_closed", "note_where": "recording 2",
                               "note_text": "not closed: the recording stopped without its end, before the first row"},
@@ -257,7 +257,7 @@ def test_session_over_is_read_from_wl_xeyes_folder(xeyes_file, tmp_path):
     """Spec section 15.11: the `deeper` golden's recording has wl-xcon's `session_over` line, so a wl-xeyes
     session whose `xeyes/` folder is it says it is over; who said so (`who` in the line) is never read or
     published."""
-    from wl_xpreproc.nwb.gather import SESSION_OVER_NOTE, _xeyes_notes
+    from wl_xsavefile.nwb.gather import SESSION_OVER_NOTE, _xeyes_notes
 
     _result, key, _activation = xeyes_file
     session_dir = tmp_path / "session"
@@ -274,9 +274,9 @@ def test_an_openiris_session_has_no_wl_xeyes_notes(dj_conn, prefix, tmp_path):
     OpenIris's data, and the session is OpenIris's. Its file says nothing of wl-xeyes, even where that folder
     also holds a `session_over.json`: the notes are gated on the session's eye pieces, as
     `eye.CoarseCalibration.key_source` is."""
-    from wl_xpreproc.eye.xeyes import session_over
-    from wl_xpreproc.nwb.gather import _xeyes_notes
-    from wl_xpreproc.schema import core, detect, timebase
+    from wl_xsavefile.eye.xeyes import session_over
+    from wl_xsavefile.nwb.gather import _xeyes_notes
+    from wl_xsavefile.schema import core, detect, timebase
 
     core.activate(prefix=prefix)
     timebase.activate(prefix=prefix)
@@ -309,11 +309,11 @@ def test_a_missing_coarse_map_or_mask_is_noted_never_an_error(xeyes_file, tmp_pa
     """Task 11's ruling: an xeyes session's coarse calibration or mask can be absent where fine refused. The file
     waits for them while they are due, and built without them writes what exists and names the absence. **Runs
     last**: it deletes the module's session's coarse rows."""
-    from wl_xpreproc.nwb.build import build
-    from wl_xpreproc.nwb.gather import readiness
-    from wl_xpreproc.nwb.read_layouts.declared import findings, load
-    from wl_xpreproc.schema import detect
-    from wl_xpreproc.schema import eye as eye_schema
+    from wl_xsavefile.nwb.build import build
+    from wl_xsavefile.nwb.gather import readiness
+    from wl_xsavefile.nwb.read_layouts.declared import findings, load
+    from wl_xsavefile.schema import detect
+    from wl_xsavefile.schema import eye as eye_schema
 
     _result, key, activation = xeyes_file
     (detect.CoarseValidity.Run & key).delete_quick()

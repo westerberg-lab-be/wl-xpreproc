@@ -3,13 +3,13 @@ import sys
 from pathlib import Path
 
 # The shipped console script, beside this interpreter.
-WLPP = Path(sys.executable).with_name("wlxpp")
+WLXSF = Path(sys.executable).with_name("wlxsf")
 
 
 def test_cli_generates_a_session(tmp_path):
     result = subprocess.run(
         [
-            sys.executable, "-m", "wl_xpreproc.cli.main", "synth", "generate",
+            sys.executable, "-m", "wl_xsavefile.cli.main", "synth", "generate",
             "--out", str(tmp_path), "--profile", "ci",
         ],
         capture_output=True,
@@ -23,7 +23,7 @@ def test_cli_generates_a_session(tmp_path):
 def test_cli_rejects_an_unknown_profile(tmp_path):
     result = subprocess.run(
         [
-            sys.executable, "-m", "wl_xpreproc.cli.main", "synth", "generate",
+            sys.executable, "-m", "wl_xsavefile.cli.main", "synth", "generate",
             "--out", str(tmp_path), "--profile", "nonsense",
         ],
         capture_output=True,
@@ -44,10 +44,10 @@ def test_every_recipe_is_reachable_from_the_cli(tmp_path):
     operator runs, and the `.pth` trap this project diagnosed makes `-m` from
     the repo root immune to a breakage the operator would hit. See CHECKPOINT.
     """
-    from wl_xpreproc.synth.recipe import RECIPES
+    from wl_xsavefile.synth.recipe import RECIPES
 
     result = subprocess.run(
-        [str(WLPP), "synth", "generate", "--help"],
+        [str(WLXSF), "synth", "generate", "--help"],
         capture_output=True,
         text=True,
         timeout=300,
@@ -62,7 +62,7 @@ def test_the_eye_profile_generates_an_ohdpi_session(tmp_path):
     this phase — so the case worth asserting is that the whole path, dispatch
     included, produces the system's directory."""
     result = subprocess.run(
-        [str(WLPP), "synth", "generate", "--out", str(tmp_path), "--profile", "eye"],
+        [str(WLXSF), "synth", "generate", "--out", str(tmp_path), "--profile", "eye"],
         capture_output=True,
         text=True,
         timeout=300,

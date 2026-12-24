@@ -22,16 +22,16 @@ import numpy as np
 import pytest
 from wl_sync.session import SessionId
 
-from wl_xpreproc.synth.recipe import SyntheticTask
-from wl_xpreproc.contracts.paths import SessionLayout
-from wl_xpreproc.eye.ohdpi import read_columns
-from wl_xpreproc.synth.faults import drop_ohdpi_frames
-from wl_xpreproc.synth.ohdpi import FILENAME, OHDPI_FPS, OHDPI_PRE_ROLL_S, frame_count
-from wl_xpreproc.synth.recipe import EYE_RECIPE, BlockSpec, EyeCopy, MontageSpec, SessionRecipe
-from wl_xpreproc.synth.session import generate_session
-from wl_xpreproc.synth.spikeglx import EYE_PROCESSING_MEDIAN_S, NIDQ_SAMPLE_RATE_HZ, SPIKEGLX_PRE_ROLL_S
-from wl_xpreproc.timebase import analog_copy, channels
-from wl_xpreproc.timebase.analog_copy import (
+from wl_xsavefile.synth.recipe import SyntheticTask
+from wl_xsavefile.contracts.paths import SessionLayout
+from wl_xsavefile.eye.ohdpi import read_columns
+from wl_xsavefile.synth.faults import drop_ohdpi_frames
+from wl_xsavefile.synth.ohdpi import FILENAME, OHDPI_FPS, OHDPI_PRE_ROLL_S, frame_count
+from wl_xsavefile.synth.recipe import EYE_RECIPE, BlockSpec, EyeCopy, MontageSpec, SessionRecipe
+from wl_xsavefile.synth.session import generate_session
+from wl_xsavefile.synth.spikeglx import EYE_PROCESSING_MEDIAN_S, NIDQ_SAMPLE_RATE_HZ, SPIKEGLX_PRE_ROLL_S
+from wl_xsavefile.timebase import analog_copy, channels
+from wl_xsavefile.timebase.analog_copy import (
     DECIMATED_RATE_HZ,
     FAMILIES,
     CLOCK_SLACK_S,
@@ -45,8 +45,8 @@ from wl_xpreproc.timebase.analog_copy import (
     place_eye_by_copy,
     read_xa_channels,
 )
-from wl_xpreproc.timebase._nidq_meta import read_nidq_meta
-from wl_xpreproc.timebase.clock import nidq_files
+from wl_xsavefile.timebase._nidq_meta import read_nidq_meta
+from wl_xsavefile.timebase.clock import nidq_files
 
 #: The eye's clock 40 ppm fast and the NI's 25 ppm slow, as Task 1's own test.
 EYE_PPM, NI_PPM = 40.0, -25.0
@@ -431,7 +431,7 @@ def test_without_both_clocks_the_search_is_not_aimed(session, tmp_path, small_se
     """The same late eye file, its name unstamped or its NI meta without
     `fileCreateTime`: the search is not aimed, so the copy is beyond it
     (`NoCopy`). A WARNING names the eye file and why, since nothing in
-    `wl_xpreproc` configures logging and an INFO line would never be seen; and
+    `wl_xsavefile` configures logging and an INFO line would never be seen; and
     the `NoCopy` carries why, for the `Copy` row (`search_unaimed`)."""
     session_dir, eye_path, eye_start_s, _ = _eye_starts_late(session, tmp_path)
     if missing == "fileCreateTime":
@@ -482,7 +482,7 @@ def test_the_clock_offset_reads_both_clocks_in_one_zone(monkeypatch):
     """Both stamps are lab PCs' local time: subtracted as they are, or across a
     change to daylight-saving time in `clock.NIDQ_TIMEZONE` where it is set.
     One aware and one naive, the naive one is UTC, as `clock.aware_utc` has it."""
-    from wl_xpreproc.timebase import clock
+    from wl_xsavefile.timebase import clock
 
     eye_path = Path("OpenIris-2026Mar08-030100.txt")
     ni_created = datetime.datetime(2026, 3, 8, 1, 59, 0)

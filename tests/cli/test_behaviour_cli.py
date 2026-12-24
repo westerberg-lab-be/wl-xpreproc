@@ -1,4 +1,4 @@
-"""`wlxpp daemon`'s behaviour switches and `wlxpp behaviour rerun` (design
+"""`wlxsf daemon`'s behaviour switches and `wlxsf behaviour rerun` (design
 spec `2026-12-07-behaviour-job-design.md` sections 5.1 and 5.5)."""
 
 from __future__ import annotations
@@ -7,13 +7,13 @@ import pytest
 
 from tests.behaviour.helpers import purged  # noqa: F401 -- autouse: planted rows go after each test
 
-from wl_xpreproc.cli.main import main
+from wl_xsavefile.cli.main import main
 
 
 def test_auto_analyse_without_the_root_exits_2(monkeypatch, capsys, tmp_path):
     import pytest
 
-    from wl_xpreproc import daemon
+    from wl_xsavefile import daemon
 
     seen = []
 
@@ -24,7 +24,7 @@ def test_auto_analyse_without_the_root_exits_2(monkeypatch, capsys, tmp_path):
                 "behaviour": 2, "behaviour_queued": 1, "errors": []}
 
     monkeypatch.setattr(daemon, "run_once", fake_run_once)
-    monkeypatch.setattr("wl_xpreproc.eye.detect.registry.unavailable_detectors", lambda: {})
+    monkeypatch.setattr("wl_xsavefile.eye.detect.registry.unavailable_detectors", lambda: {})
     with pytest.raises(SystemExit) as raised:
         main(["daemon", "--auto-analyse"])
     assert raised.value.code == 2
@@ -40,7 +40,7 @@ def test_auto_analyse_without_the_root_exits_2(monkeypatch, capsys, tmp_path):
 
 def test_rerun_needs_no_behaviour_root(dj_conn, prefix, tmp_path, capsys):
     from tests.behaviour.helpers import placed_canonical
-    from wl_xpreproc.schema import behaviour
+    from wl_xsavefile.schema import behaviour
 
     key = placed_canonical("bhvcli1", prefix=prefix, share_root=tmp_path / "slow", runs={1: "popout"})
     code = main(["behaviour", "rerun", key["subject"], key["session_datetime"].isoformat(), str(key["montage_id"]),
@@ -56,7 +56,7 @@ def test_rerun_reads_an_offset_as_utc(dj_conn, prefix, tmp_path, when):
     """Minor 10 and Review Focus 5: every stored time is naive UTC; a time
     given with an offset, or with `Z`, is converted, never read as local."""
     from tests.behaviour.helpers import placed_canonical
-    from wl_xpreproc.schema import behaviour
+    from wl_xsavefile.schema import behaviour
 
     placed_canonical("bhvcli2", prefix=prefix, share_root=tmp_path / "slow", runs={1: "popout"})
     code = main(["behaviour", "rerun", "bhvcli2", when, "1", "1", "--prefix", prefix])

@@ -42,9 +42,9 @@ import numpy as np
 import pytest
 
 from tests.eye.detect._uneye_traces import all_usable, planted
-from wl_xpreproc.contracts.paths import OPENIRIS_SYSTEM, XEYES_SYSTEM
-from wl_xpreproc.eye.detect.labels import Label, Run, true_runs
-from wl_xpreproc.eye.detect.uneye import DEFAULT_UNEYE_PARAMS, detect_uneye, rate_refusal
+from wl_xsavefile.contracts.paths import OPENIRIS_SYSTEM, XEYES_SYSTEM
+from wl_xsavefile.eye.detect.labels import Label, Run, true_runs
+from wl_xsavefile.eye.detect.uneye import DEFAULT_UNEYE_PARAMS, detect_uneye, rate_refusal
 
 AMPLITUDES_DEG = (0.5, 2.0, 5.0, 10.0) * 6
 
@@ -57,7 +57,7 @@ class _Network:
         self.rates, self.lengths, self.saccades = [], [], saccades
 
     def install(self, monkeypatch):
-        from wl_xpreproc.eye.detect import uneye
+        from wl_xsavefile.eye.detect import uneye
 
         def network(params, fs_hz):
             self.rates.append(fs_hz)
@@ -133,7 +133,7 @@ def test_an_openiris_recording_at_1000_is_not_halved(monkeypatch):
 
 def test_the_registered_detector_is_told_the_pieces_eye_system(monkeypatch):
     """`registry.Detector.detect` hands U'n'Eye the eye system it is given, and no other detector any."""
-    from wl_xpreproc.eye.detect.registry import DETECTORS
+    from wl_xsavefile.eye.detect.registry import DETECTORS
 
     network = _Network().install(monkeypatch)
     gaze = np.zeros((300, 2))
@@ -156,7 +156,7 @@ def test_a_wl_xeyes_recording_at_a_refused_rate_is_never_run(monkeypatch):
 def test_uneye_at_750_is_refused_with_its_reason():
     """At any rate but 500 and 1000 a wl-xeyes recording is refused, in these words (the brief's). OpenIris runs
     as it always did."""
-    from wl_xpreproc.eye.detect.registry import DETECTORS
+    from wl_xsavefile.eye.detect.registry import DETECTORS
 
     assert rate_refusal(XEYES_SYSTEM, 750.0) == "U'n'Eye's network was trained at 500 Hz; this recording is 750 Hz"
     assert rate_refusal(XEYES_SYSTEM, 250.0) == "U'n'Eye's network was trained at 500 Hz; this recording is 250 Hz"
@@ -172,7 +172,7 @@ def test_halving_is_decimates_filter_and_does_not_depend_on_where_the_eye_points
     them its result moves with the gaze: halving `x + c` is halving `x`, plus `c`."""
     from scipy.signal import decimate
 
-    from wl_xpreproc.eye.detect.uneye import _halved
+    from wl_xsavefile.eye.detect.uneye import _halved
 
     gaze, _onsets = planted(AMPLITUDES_DEG[:4], fs_hz=1000.0)
     halved = _halved(gaze)
@@ -185,7 +185,7 @@ def test_halving_is_decimates_filter_and_does_not_depend_on_where_the_eye_points
 def test_the_network_finds_planted_saccades_at_1000_where_they_are():
     """The real network, on saccades planted at 1000 a second: each found once, starting within 10 ms of its
     planted onset, the tolerance `test_uneye.py` holds it to at 500."""
-    from wl_xpreproc.eye.detect.uneye import unavailable
+    from wl_xsavefile.eye.detect.uneye import unavailable
 
     if reason := unavailable():
         pytest.skip(f"U'n'Eye cannot run here: {reason}")
@@ -204,8 +204,8 @@ SACCADE_CODE = 2
 def _available(gaze: np.ndarray, fs_hz: float) -> np.ndarray:
     """Missing samples withheld, dilated by the validity mask's 10 ms at `fs_hz`, as the pipeline's mask dilates
     them (`test_uneye_validation.py`, there at 500 Hz alone)."""
-    from wl_xpreproc.eye.detect.durations import samples_from_ms
-    from wl_xpreproc.eye.detect.remodnav import _dilate
+    from wl_xsavefile.eye.detect.durations import samples_from_ms
+    from wl_xsavefile.eye.detect.remodnav import _dilate
 
     unusable = _dilate(np.isnan(gaze).any(axis=1), samples_from_ms(10, fs_hz))
     return np.array([Label.INVALID if bad else None for bad in unusable], dtype=object)
@@ -223,10 +223,10 @@ def _upsampled(gaze: np.ndarray) -> np.ndarray:
 @pytest.fixture(scope="module")
 def measured():
     """Each recording's (a), (b) and (c) runs, with its coders' saccades at 500 and at 1000 (indices x2)."""
-    root = os.environ.get("WLXPP_ANDERSSON_DATA")
+    root = os.environ.get("WLXSF_ANDERSSON_DATA")
     if not root:
-        pytest.skip("WLXPP_ANDERSSON_DATA is not set")
-    from wl_xpreproc.eye.detect.uneye import MIN_PIECE_SAMPLES, unavailable
+        pytest.skip("WLXSF_ANDERSSON_DATA is not set")
+    from wl_xsavefile.eye.detect.uneye import MIN_PIECE_SAMPLES, unavailable
 
     if reason := unavailable():
         pytest.skip(f"U'n'Eye cannot run here: {reason}")
@@ -256,9 +256,9 @@ def measured():
 def _told(fs_hz: float):
     """U'n'Eye's network built as its authors' `DNN` is, told `fs_hz`, run over each usable piece: (c), which
     production never does for wl-xeyes (`detect_uneye` halves it first), so built here from the copied class directly."""
-    from wl_xpreproc.eye.detect.labels import may_label
-    from wl_xpreproc.eye.detect.uneye import _TRAINING, _predict_windowed
-    from wl_xpreproc.eye.vendor.uneye.classifier import DNN
+    from wl_xsavefile.eye.detect.labels import may_label
+    from wl_xsavefile.eye.detect.uneye import _TRAINING, _predict_windowed
+    from wl_xsavefile.eye.vendor.uneye.classifier import DNN
 
     params = DEFAULT_UNEYE_PARAMS
     network = DNN(weights_name=str(_TRAINING / params.weights), sampfreq=fs_hz,

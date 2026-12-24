@@ -18,17 +18,17 @@ from pathlib import Path
 
 import pytest
 
-from wl_xpreproc.contracts.kiosk import KIOSK_ANIMALS_DIRNAME
-from wl_xpreproc.contracts.manifest import SessionManifest
-from wl_xpreproc.contracts.paths import SessionLayout
-from wl_xpreproc.ingest import landing, watcher
-from wl_xpreproc.ingest.kiosk import build_day_copy, check_animal, day_root
-from wl_xpreproc.ingest.verify import Integrity
-from wl_xpreproc.ingest.watcher import Outcome, scan_once
-from wl_xpreproc.schema import ingest, pipeline
-from wl_xpreproc.synth.kiosk import KIOSK_SPEC, write_kiosk_session
-from wl_xpreproc.synth.recipe import CI_RECIPE
-from wl_xpreproc.synth.session import generate_session
+from wl_xsavefile.contracts.kiosk import KIOSK_ANIMALS_DIRNAME
+from wl_xsavefile.contracts.manifest import SessionManifest
+from wl_xsavefile.contracts.paths import SessionLayout
+from wl_xsavefile.ingest import landing, watcher
+from wl_xsavefile.ingest.kiosk import build_day_copy, check_animal, day_root
+from wl_xsavefile.ingest.verify import Integrity
+from wl_xsavefile.ingest.watcher import Outcome, scan_once
+from wl_xsavefile.schema import ingest, pipeline
+from wl_xsavefile.synth.kiosk import KIOSK_SPEC, write_kiosk_session
+from wl_xsavefile.synth.recipe import CI_RECIPE
+from wl_xsavefile.synth.session import generate_session
 
 DAY1, DAY2 = datetime.date(2027, 3, 14), datetime.date(2027, 3, 15)
 SID = KIOSK_SPEC.session_id
@@ -174,7 +174,7 @@ def test_an_animal_folder_too_long_to_record_is_quarantined_by_name(kiosk_root):
     (the review's M6). The other animal lands as ever."""
     import yaml
 
-    from wl_xpreproc.contracts.paths import MANIFEST_FILENAME
+    from wl_xsavefile.contracts.paths import MANIFEST_FILENAME
 
     root, kiosk, prefix = kiosk_root
     name = "monkA" + "x" * 60
@@ -274,7 +274,7 @@ def test_a_landed_animal_is_not_hashed_again(kiosk_root, monkeypatch):
     root, kiosk, prefix = kiosk_root
     scan_once(root, prefix=prefix)
     _break_monka_by_a_changed_byte(kiosk)
-    from wl_xpreproc.ingest import kiosk as kiosk_module
+    from wl_xsavefile.ingest import kiosk as kiosk_module
 
     hashed = []
     real = kiosk_module._check_files
@@ -348,7 +348,7 @@ def test_a_day_whose_trials_were_all_carried_lands(kiosk_root):
     copied for want of a line."""
     import dataclasses
 
-    from wl_xpreproc.events.rigtrials import read_rig_trials
+    from wl_xsavefile.events.rigtrials import read_rig_trials
 
     root, kiosk, prefix = kiosk_root
     shutil.rmtree(kiosk)

@@ -3,12 +3,12 @@ import datetime
 
 import pytest
 
-from wl_xpreproc.contracts.paths import SYSTEMS
+from wl_xsavefile.contracts.paths import SYSTEMS
 
 
 @pytest.fixture(scope="module")
 def core(dj_conn, prefix):
-    from wl_xpreproc.schema import core, pipeline
+    from wl_xsavefile.schema import core, pipeline
 
     pipeline.activate(prefix=prefix)
     core.activate(prefix=prefix)
@@ -17,7 +17,7 @@ def core(dj_conn, prefix):
 
 @pytest.fixture(scope="module")
 def a_session(core):
-    from wl_xpreproc.schema import pipeline
+    from wl_xsavefile.schema import pipeline
 
     pipeline.lab.Lab.insert1(
         {"lab": "wl", "lab_name": "Westerberg", "address": "y", "time_zone": "UTC"},
@@ -240,9 +240,9 @@ def test_what_runs_replaced_is_retired(dj_conn, prefix):
     `RunCoverage`, and `TimingProvenance.block_agreement` -- computed before
     any request existed, so it never ran in wl.works' flow -- to the run check
     on arrival."""
-    from wl_xpreproc.events import agreement
-    from wl_xpreproc.schema import core as core_tables
-    from wl_xpreproc.schema import coverage, request, timebase
+    from wl_xsavefile.events import agreement
+    from wl_xsavefile.schema import core as core_tables
+    from wl_xsavefile.schema import coverage, request, timebase
 
     timebase.activate(prefix=prefix)
     assert not hasattr(core_tables, "Block") and not hasattr(request, "ActivationBlock")

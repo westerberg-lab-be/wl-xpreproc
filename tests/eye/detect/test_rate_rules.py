@@ -4,7 +4,7 @@ section 8, amendment 15.3).
 A rule whose meaning is a duration is stated in ms in wl-xeyes' own paramsets, and counted in samples at the
 recording's rate (`durations.at_rate`). OpenIris keeps today's paramsets in samples: their dicts, and so their
 hashes, do not change, so nothing OpenIris produced is recomputed. The rules that stay in samples, and why, are
-in `durations.py`'s docstring. Imports nothing from `wl_xpreproc.schema` but the pure functions that build the
+in `durations.py`'s docstring. Imports nothing from `wl_xsavefile.schema` but the pure functions that build the
 default dicts.
 """
 
@@ -16,8 +16,8 @@ from dataclasses import asdict
 import numpy as np
 import pytest
 
-from wl_xpreproc.contracts.paths import OPENIRIS_SYSTEM, XEYES_SYSTEM
-from wl_xpreproc.eye.detect.durations import (
+from wl_xsavefile.contracts.paths import OPENIRIS_SYSTEM, XEYES_SYSTEM
+from wl_xsavefile.eye.detect.durations import (
     DURATION_FIELDS,
     EVENT_F1_TOLERANCE_MS,
     XEYES_DURATIONS_MS,
@@ -27,7 +27,7 @@ from wl_xpreproc.eye.detect.durations import (
     paramset_eye_system,
     samples_from_ms,
 )
-from wl_xpreproc.eye.detect.validity import DEFAULT_VALIDITY_PARAMS, ValidityParams
+from wl_xsavefile.eye.detect.validity import DEFAULT_VALIDITY_PARAMS, ValidityParams
 
 #: The rig's OpenIris rate, at which every ms rule counts what today's rule in samples counts.
 OPENIRIS_HZ = 498.55
@@ -50,8 +50,8 @@ def test_the_table_of_durations():
 
 
 def _detector_defaults() -> dict[str, dict]:
-    from wl_xpreproc.eye.detect.registry import DETECTORS
-    from wl_xpreproc.schema.detect import default_detection_params
+    from wl_xsavefile.eye.detect.registry import DETECTORS
+    from wl_xsavefile.schema.detect import default_detection_params
 
     return {name: default_detection_params(detector) for name, detector in DETECTORS.items()}
 
@@ -106,7 +106,7 @@ def test_a_paramset_without_a_system_is_openiris():
 
 
 def test_the_event_tolerance_is_todays_for_openiris_and_20_ms_for_wl_xeyes():
-    from wl_xpreproc.eye.detect.consensus import DEFAULT_EVENT_F1_TOLERANCE_SAMPLES
+    from wl_xsavefile.eye.detect.consensus import DEFAULT_EVENT_F1_TOLERANCE_SAMPLES
 
     assert event_f1_tolerance_samples(OPENIRIS_SYSTEM, OPENIRIS_HZ) == DEFAULT_EVENT_F1_TOLERANCE_SAMPLES == 10
     assert event_f1_tolerance_samples(OPENIRIS_SYSTEM, 1000.0) == 10
@@ -119,16 +119,16 @@ def test_the_event_tolerance_is_todays_for_openiris_and_20_ms_for_wl_xeyes():
 def test_the_ms_paramset_masks_the_reference_trace_as_today():
     """The OpenIris reference recording masked by wl-xeyes' validity defaults, counted at its own rate, is masked
     exactly as today's defaults mask it: label for label, and criterion for criterion."""
-    sample = os.environ.get("WLXPP_OHDPI_REFERENCE")
+    sample = os.environ.get("WLXSF_OHDPI_REFERENCE")
     if not sample:
-        pytest.skip("WLXPP_OHDPI_REFERENCE is not set -- see test_nystrom_holmqvist_validation.py")
-    from wl_xpreproc.eye.calibration import CalibrationMap, CalibrationModel
-    from wl_xpreproc.eye.detect.glitch import repair_glitches
-    from wl_xpreproc.eye.detect.validity import validity_labels
-    from wl_xpreproc.eye.detect.velocity import velocity
-    from wl_xpreproc.eye.gaze import gaze_trace
-    from wl_xpreproc.eye.ohdpi import read_ohdpi, read_tracker_loss
-    from wl_xpreproc.eye.piece import OhdpiPiece
+        pytest.skip("WLXSF_OHDPI_REFERENCE is not set -- see test_nystrom_holmqvist_validation.py")
+    from wl_xsavefile.eye.calibration import CalibrationMap, CalibrationModel
+    from wl_xsavefile.eye.detect.glitch import repair_glitches
+    from wl_xsavefile.eye.detect.validity import validity_labels
+    from wl_xsavefile.eye.detect.velocity import velocity
+    from wl_xsavefile.eye.gaze import gaze_trace
+    from wl_xsavefile.eye.ohdpi import read_ohdpi, read_tracker_loss
+    from wl_xsavefile.eye.piece import OhdpiPiece
 
     rec = read_ohdpi(sample)
     # Uncalibrated: a fixed scale stands in for a map, as the other validation tests do.

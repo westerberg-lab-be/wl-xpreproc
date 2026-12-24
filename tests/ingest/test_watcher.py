@@ -14,12 +14,12 @@ from pathlib import Path
 
 import pytest
 
-from wl_xpreproc.contracts.paths import SessionLayout
-from wl_xpreproc.ingest import landing
-from wl_xpreproc.ingest.watcher import Outcome, scan_once
-from wl_xpreproc.schema import ingest
-from wl_xpreproc.synth.recipe import CI_RECIPE
-from wl_xpreproc.synth.session import generate_session
+from wl_xsavefile.contracts.paths import SessionLayout
+from wl_xsavefile.ingest import landing
+from wl_xsavefile.ingest.watcher import Outcome, scan_once
+from wl_xsavefile.schema import ingest
+from wl_xsavefile.synth.recipe import CI_RECIPE
+from wl_xsavefile.synth.session import generate_session
 
 
 @pytest.fixture
@@ -348,7 +348,7 @@ def test_nothing_ever_writes_a_request_row(root):
     regardless of what any other file already wrote is that *this scan* adds
     nothing, so the count is captured before and compared after.
     """
-    from wl_xpreproc.schema import request
+    from wl_xsavefile.schema import request
 
     tmp_path, prefix, session_dir = root
     _use_dedicated_subject(tmp_path, "noreqkey")
@@ -451,7 +451,7 @@ def test_an_unreadable_root_is_reported_distinctly_not_as_an_empty_scan(root):
     subject is needed.
 
     Round 2 review (Important 7): an empty `outcomes` dict alone does not
-    distinguish this from a root that is genuinely empty -- `wlxpp ingest
+    distinguish this from a root that is genuinely empty -- `wlxsf ingest
     --root /typo/path` and `--root <empty dir>` were byte-identical before
     `ScanResult.root_error` existed: exit 0, no output either way, silently
     reporting success for a typo, an unmounted NAS, or an ACL slip on the
@@ -542,7 +542,7 @@ def test_paramset_registration_contention_defers_rather_than_quarantining(root, 
     either; see `test_a_datajoint_error_that_is_not_contention_quarantines_
     not_defers` below for exactly why that was narrowed — when
     `paramset.register`'s bounded retry loop (`_MAX_REGISTER_ATTEMPTS`, in
-    `wl_xpreproc/schema/paramset.py`) exhausts every attempt to allocate a
+    `wl_xsavefile/schema/paramset.py`) exhausts every attempt to allocate a
     fresh `paramset_idx` under real concurrent registration. That is a
     database contention condition, not a defect in this session's own
     `session_params.yaml`, so it must become neither a `params_invalid`
@@ -579,7 +579,7 @@ def test_paramset_registration_contention_defers_rather_than_quarantining(root, 
     lands under its own key too, like every other test here that needs
     `already_ingested()` to start out false.
     """
-    from wl_xpreproc.schema import paramset
+    from wl_xsavefile.schema import paramset
 
     tmp_path, prefix, session_dir = root
     _use_dedicated_subject(tmp_path, "defrkey")
@@ -642,7 +642,7 @@ def test_a_datajoint_error_that_is_not_contention_quarantines_not_defers(root, m
     """
     import datajoint as dj
 
-    from wl_xpreproc.schema import paramset
+    from wl_xsavefile.schema import paramset
 
     tmp_path, prefix, session_dir = root
     _use_dedicated_subject(tmp_path, "permkey")
@@ -747,7 +747,7 @@ def test_a_genuinely_unclassified_failure_still_reaches_the_outer_boundary(root,
     the sibling lands for real, through the real code path, not a second
     fake.
     """
-    from wl_xpreproc.ingest import landing as landing_module
+    from wl_xsavefile.ingest import landing as landing_module
 
     tmp_path, prefix, session_dir = root
     _use_dedicated_subject(tmp_path, "unclassk")
@@ -781,7 +781,7 @@ def test_a_genuinely_unclassified_failure_still_reaches_the_outer_boundary(root,
 def test_an_overlong_paramset_type_quarantines_as_params_invalid(root):
     """Critical 1(b): the identical shape as `subject_unrepresentable`, one
     layer down. `ParamSet.paramset_type : varchar(32)`
-    (`wl_xpreproc/schema/paramset.py`); `SessionParams.paramset_type` is an
+    (`wl_xsavefile/schema/paramset.py`); `SessionParams.paramset_type` is an
     unconstrained `str`, so a longer value validates cleanly there and would
     otherwise fail only at `paramset.register`'s own insert, as a raw
     `pymysql.err.DataError` `_evaluate_session` does not name or expect.
@@ -901,7 +901,7 @@ def test_enabling_verify_lands_with_integrity_verified(root):
 
 def test_cli_no_verify_flag_flows_through_to_skipped_integrity(root):
     """Important 3's other surviving mutant: inverting the CLI's own
-    `verify=not args.no_verify` translation (`wl_xpreproc/cli/main.py`) is
+    `verify=not args.no_verify` translation (`wl_xsavefile/cli/main.py`) is
     invisible to the two tests above, since they call `scan_once` directly
     and know nothing about `--no-verify`. Calls `main()` in-process, not via
     `subprocess.run` — the pattern every other CLI test in this suite that
@@ -912,7 +912,7 @@ def test_cli_no_verify_flag_flows_through_to_skipped_integrity(root):
     `SystemExit` is caught internally and turned into a return value, so this
     is safe to call directly without ending the test process.
     """
-    from wl_xpreproc.cli.main import main
+    from wl_xsavefile.cli.main import main
 
     tmp_path, prefix, session_dir = root
     _use_dedicated_subject(tmp_path, "clivfky")
@@ -944,7 +944,7 @@ def test_the_session_key_check_goes_through_landings_own_helper(root, monkeypatc
     one call during that second scan can only come from `_evaluate_session`'s
     own check; zero would mean it reverted to building the key inline.
     """
-    from wl_xpreproc.ingest import landing
+    from wl_xsavefile.ingest import landing
 
     tmp_path, prefix, session_dir = root
     _use_dedicated_subject(tmp_path, "spykey")
@@ -1043,14 +1043,14 @@ def test_a_naive_now_does_not_crash_the_scan(root):
 
 def test_cli_ingest_reports_a_root_fault_and_exits_non_zero(tmp_path, dj_conn, prefix):
     """Important 7, at the CLI boundary: `scan_once` reporting `root_error`
-    is only useful if something actually surfaces it. `wlxpp ingest --root
+    is only useful if something actually surfaces it. `wlxsf ingest --root
     /typo/path` used to exit 0 with no output, identical to a genuinely
     empty root — this proves the fix prints the fault and exits non-zero
     instead. In-process `main()` call, not subprocess, for the same
     dj.config-reuse reason `test_cli_no_verify_flag_flows_through_to_
     skipped_integrity` above gives.
     """
-    from wl_xpreproc.cli.main import main
+    from wl_xsavefile.cli.main import main
 
     ingest.activate(prefix=prefix)
     unreadable = tmp_path / "nope"
@@ -1078,7 +1078,7 @@ def test_a_session_dir_over_the_ingestion_column_limit_quarantines_cleanly(
     tmp_path, dj_conn, prefix
 ):
     """Critical: `Ingestion.session_dir : varchar(255)`
-    (`wl_xpreproc/schema/ingest.py`) had no check at source, unlike
+    (`wl_xsavefile/schema/ingest.py`) had no check at source, unlike
     `Quarantine.session_dir` (the identical width, but a primary key
     `landing.quarantine()` already clamps defensively -- see that
     function's own docstring). A session at a path over 255 characters --
@@ -1281,17 +1281,17 @@ def test_cli_ingest_still_prints_outcomes_found_before_a_root_fault(monkeypatch,
     carrying both a real outcome and a `root_error` together, proving
     `main()`'s OWN handling of that return value in isolation from
     `scan_once`'s internal mechanics. Patches
-    `wl_xpreproc.ingest.watcher.scan_once` specifically, not some
-    `wl_xpreproc.cli.main`-level attribute: `main()`'s own `from
-    wl_xpreproc.ingest.watcher import scan_once` is a LOCAL import inside the
+    `wl_xsavefile.ingest.watcher.scan_once` specifically, not some
+    `wl_xsavefile.cli.main`-level attribute: `main()`'s own `from
+    wl_xsavefile.ingest.watcher import scan_once` is a LOCAL import inside the
     `ingest` branch, re-resolved from the `watcher` module's own namespace
     every time that branch runs, so patching the module's attribute is what
     actually reaches it -- the identical technique
     `test_the_session_key_check_goes_through_landings_own_helper` already
     uses for `landing.manifest_session_key`.
     """
-    from wl_xpreproc.cli.main import main
-    from wl_xpreproc.ingest import watcher
+    from wl_xsavefile.cli.main import main
+    from wl_xsavefile.ingest import watcher
 
     def fake_scan_once(root, prefix, verify):
         return watcher.ScanResult(

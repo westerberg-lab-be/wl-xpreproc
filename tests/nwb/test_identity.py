@@ -8,14 +8,14 @@ import datetime
 import json
 
 from tests.nwb.test_describe import SESSION, _gathered
-from wl_xpreproc.nwb.layout import LAYOUT
+from wl_xsavefile.nwb.layout import LAYOUT
 
 ORDER = ["layout", "identifier", "subject", "session_id", "session_datetime", "rig", "montage_id", "role",
          "activation_id", "supersedes_activation_id", "demo", "kiosk_session", "lab_day"]
 
 
 def test_identity_row_carries_every_field():
-    from wl_xpreproc.nwb.identity import identity_row
+    from wl_xsavefile.nwb.identity import identity_row
 
     data = _gathered()
     data = dataclasses.replace(data, session={**SESSION, "rig": None, "supersedes_activation_id": None})
@@ -33,7 +33,7 @@ def test_identity_row_carries_every_field():
 
 
 def test_identity_row_writes_a_demo_as_json():
-    from wl_xpreproc.nwb.identity import identity_row
+    from wl_xsavefile.nwb.identity import identity_row
 
     demo = {"gaze": "simulated", "noise_deg": 0.5, "stand_in_housings": []}
     data = dataclasses.replace(_gathered(), session={**SESSION, "demo": demo, "supersedes_activation_id": 3})
@@ -44,7 +44,7 @@ def test_identity_row_writes_a_demo_as_json():
 
 
 def test_a_naive_session_datetime_is_read_as_utc():
-    from wl_xpreproc.nwb.identity import identity_row
+    from wl_xsavefile.nwb.identity import identity_row
 
     naive = SESSION["session_datetime"].replace(tzinfo=None)
     row = identity_row(dataclasses.replace(_gathered(), session={**SESSION, "session_datetime": naive}))
@@ -55,7 +55,7 @@ def test_a_naive_session_datetime_is_read_as_utc():
 def test_identity_row_names_a_kiosk_day():
     """A kiosk animal's lab day names its kiosk session and the day (design
     spec `2026-12-13-kiosk-intake-design.md` section 6.9)."""
-    from wl_xpreproc.nwb.identity import identity_row
+    from wl_xsavefile.nwb.identity import identity_row
 
     session = {**SESSION, "kiosk_session": "2024-03-09_07", "lab_day": "2024-03-10"}
     row = identity_row(dataclasses.replace(_gathered(), session=session))

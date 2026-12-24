@@ -10,14 +10,14 @@ import pytest
 
 from tests.schema.test_nwb_probes import _canonical, _position_each_probe, _session
 from tests.schema.test_nwb_trials import _no_task_file
-from wl_xpreproc.nwb.layout import LAYOUT
+from wl_xsavefile.nwb.layout import LAYOUT
 
 SUBJECT = "rdnwb1"
 
 
 @pytest.fixture(scope="module")
 def daemon_module(dj_conn, prefix):
-    from wl_xpreproc import daemon
+    from wl_xsavefile import daemon
 
     daemon.activate_all(prefix=prefix)
     return daemon
@@ -25,7 +25,7 @@ def daemon_module(dj_conn, prefix):
 
 @pytest.fixture(scope="module")
 def built(daemon_module, prefix, tmp_path_factory):
-    from wl_xpreproc.nwb.build import build
+    from wl_xsavefile.nwb.build import build
 
     _recipe, key = _session(tmp_path_factory, _no_task_file, subject=SUBJECT, session_id="2025-06-29_01")
     daemon_module.run_once(prefix=prefix)

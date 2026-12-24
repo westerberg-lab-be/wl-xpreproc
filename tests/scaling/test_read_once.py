@@ -11,8 +11,8 @@ import pytest
 import yaml
 
 from tests.scaling import _oracles
-from wl_xpreproc.contracts.sidecar import BehaviorCameraSidecar, VideoFile
-from wl_xpreproc.eye import ohdpi
+from wl_xsavefile.contracts.sidecar import BehaviorCameraSidecar, VideoFile
+from wl_xsavefile.eye import ohdpi
 
 FIXTURE = Path(__file__).parent.parent / "fixtures" / "ohdpi" / "OpenIris-sample.txt"
 
@@ -97,7 +97,7 @@ def _sidecar_text(n_frames: int) -> str:
 
 @pytest.mark.parametrize("n_frames", [10, 100_000])
 def test_sidecar_loaders_agree(tmp_path, n_frames):
-    from wl_xpreproc.contracts.sidecar import read_sidecar
+    from wl_xsavefile.contracts.sidecar import read_sidecar
 
     path = tmp_path / "bcam0.yaml"
     path.write_text(_sidecar_text(n_frames), encoding="utf-8")
@@ -111,7 +111,7 @@ def test_the_contract_fixture_sidecar_agrees():
 
 
 def test_sidecar_uses_libyaml(tmp_path, monkeypatch):
-    from wl_xpreproc.contracts import sidecar as module
+    from wl_xsavefile.contracts import sidecar as module
 
     loaders = []
     real = yaml.load
@@ -129,7 +129,7 @@ def test_sidecar_uses_libyaml(tmp_path, monkeypatch):
 
 
 def test_a_sidecar_is_parsed_once(tmp_path, monkeypatch):
-    from wl_xpreproc.contracts import sidecar as module
+    from wl_xsavefile.contracts import sidecar as module
 
     path = tmp_path / "bcam0.yaml"
     path.write_text(_sidecar_text(10), encoding="utf-8")

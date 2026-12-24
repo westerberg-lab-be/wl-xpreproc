@@ -58,7 +58,7 @@ def _write(path, columns=None, detection=None, series_dtype="float32", series_un
 
 
 def _findings(path):
-    from wl_xpreproc.nwb.read_layouts.declared import findings
+    from wl_xsavefile.nwb.read_layouts.declared import findings
 
     return findings(path, DECLARATION)
 
@@ -129,14 +129,14 @@ def test_a_required_object_that_is_missing_is_named(tmp_path):
 
 
 def test_load_reads_the_layout_from_the_repository():
-    from wl_xpreproc.nwb.read_layouts.declared import load
+    from wl_xsavefile.nwb.read_layouts.declared import load
 
     with pytest.raises(FileNotFoundError):
         load(999)
 
 
 def test_a_union_kind_admits_either(tmp_path):
-    from wl_xpreproc.nwb.read_layouts.declared import findings
+    from wl_xsavefile.nwb.read_layouts.declared import findings
 
     declaration = {**DECLARATION, "objects": {**DECLARATION["objects"], "/intervals/x": {
         **DECLARATION["objects"]["/intervals/x"],
@@ -164,7 +164,7 @@ def test_an_empty_table_without_column_names_is_read_by_its_datasets(tmp_path):
 
 
 def test_a_series_may_declare_more_datasets(tmp_path):
-    from wl_xpreproc.nwb.read_layouts.declared import findings
+    from wl_xsavefile.nwb.read_layouts.declared import findings
 
     def frame(handle):
         handle["series"].create_dataset("reference_frame", data="the screen's centre", dtype=TEXT)
@@ -180,7 +180,7 @@ def test_a_series_may_declare_more_datasets(tmp_path):
 def test_a_series_may_take_one_of_its_declared_forms(tmp_path):
     """A series declared with `forms` matches where any one form does (layout 3's pupil: OpenIris's five columns
     in pixels, or wl-xeyes' one in mm), and is named, with each form's departure, where none does."""
-    from wl_xpreproc.nwb.read_layouts.declared import findings
+    from wl_xsavefile.nwb.read_layouts.declared import findings
 
     forms = {"kind": "series", "means": "a pupil", "forms": [
         {"dtype": "float32", "shape": [None, 2], "unit": "degrees", "means": "the first form"},

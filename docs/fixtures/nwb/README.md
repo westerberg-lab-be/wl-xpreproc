@@ -1,16 +1,16 @@
-# wl-xpreproc's NWB layouts and their frozen files
+# wl-xsavefile's NWB layouts and their frozen files
 
 Design spec: `docs/superpowers/specs/2026-12-08-nwb-reader-design.md`.
 
 - `layout-<n>.json` declares everything the builder writes in layout n, with a meaning for each
-  column. `covered` marks what the reader (`wl_xpreproc/nwb/read.py`) reads.
+  column. `covered` marks what the reader (`wl_xsavefile/nwb/read.py`) reads.
 - `v<n>/` holds layout n's frozen files, one folder per case:
   - the `.nwb`;
   - `expected.json`, what the reader returned when it was frozen (identity, row counts, a digest
-    of each table: `wl_xpreproc/nwb/read_layouts/expected.py`);
+    of each table: `wl_xsavefile/nwb/read_layouts/expected.py`);
   - `inputs.json`, how it was built (the case's spec in `tests/schema/frozen_cases.py`, its
     identity and the commit);
-  - `inputs/xcon/` for a case grafted from a wl-xcon session (`wl_xpreproc/synth/graft.py`).
+  - `inputs/xcon/` for a case grafted from a wl-xcon session (`wl_xsavefile/synth/graft.py`).
 
 **A frozen set is never edited.** A change to what the builder writes, in shape or in meaning, is
 a new layout number, with its own declaration, its own branch of the reader and its own `v<n+1>/`,

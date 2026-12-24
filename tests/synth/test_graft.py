@@ -21,7 +21,7 @@ def _xcon(tmp_path, rows):
 
 
 def test_words_keep_their_order_and_spread_a_burst(tmp_path):
-    from wl_xpreproc.synth.graft import STROBE_SPACING_S, words_of
+    from wl_xsavefile.synth.graft import STROBE_SPACING_S, words_of
 
     ats = [100.0, 100.5, 100.5, 100.5, 101.0, 100.9]
     folder = _xcon(tmp_path, [{"at": at, "n": n, "process": 0, "word": 7 + n} for n, at in enumerate(ats)])
@@ -33,14 +33,14 @@ def test_words_keep_their_order_and_spread_a_burst(tmp_path):
 
 
 def test_the_strobes_never_touch():
-    from wl_xpreproc.synth import rhs
-    from wl_xpreproc.synth.graft import STROBE_SPACING_S
+    from wl_xsavefile.synth import rhs
+    from wl_xsavefile.synth.graft import STROBE_SPACING_S
 
     assert STROBE_SPACING_S == 2 * rhs.STROBE_WIDTH_S
 
 
 def test_close_words_are_spread_too(tmp_path):
-    from wl_xpreproc.synth.graft import STROBE_SPACING_S, words_of
+    from wl_xsavefile.synth.graft import STROBE_SPACING_S, words_of
 
     folder = _xcon(tmp_path, [{"at": 5.0, "n": 0, "process": 0, "word": 1},
                               {"at": 5.0 + STROBE_SPACING_S / 10, "n": 1, "process": 0, "word": 2}])
@@ -49,21 +49,21 @@ def test_close_words_are_spread_too(tmp_path):
 
 
 def _as(subject):
-    from wl_xpreproc.synth.graft import GRAFT_RECIPE
-    from wl_xpreproc.synth.recipe import SessionRecipe
+    from wl_xsavefile.synth.graft import GRAFT_RECIPE
+    from wl_xsavefile.synth.recipe import SessionRecipe
 
     return SessionRecipe.model_validate({**GRAFT_RECIPE.model_dump(), "subject": subject})
 
 
 def test_a_record_names_its_subject():
-    from wl_xpreproc.synth.graft import subject_of
+    from wl_xsavefile.synth.graft import subject_of
 
     assert subject_of(FIXTURES / "reference" / "xcon") == "testmonk"
     assert subject_of(FIXTURES / "fuzz-mqar0dl2" / "xcon") == "A"
 
 
 def test_a_graft_under_another_animal_is_refused(tmp_path):
-    from wl_xpreproc.synth.graft import graft
+    from wl_xsavefile.synth.graft import graft
 
     with pytest.raises(ValueError, match="testmonk"):
         graft(FIXTURES / "reference" / "xcon", tmp_path, _as("pico"))
@@ -72,7 +72,7 @@ def test_a_graft_under_another_animal_is_refused(tmp_path):
 
 def test_a_graft_under_the_records_id_is_its_own_animal(tmp_path):
     """A record naming its folder spelling lands under its ID."""
-    from wl_xpreproc.synth.graft import graft
+    from wl_xsavefile.synth.graft import graft
 
     graft(FIXTURES / "fuzz-mqar0dl2" / "xcon", tmp_path, _as("a"))
     assert list(tmp_path.iterdir())
@@ -80,7 +80,7 @@ def test_a_graft_under_the_records_id_is_its_own_animal(tmp_path):
 
 @pytest.fixture(scope="module")
 def grafted(tmp_path_factory):
-    from wl_xpreproc.synth.graft import graft
+    from wl_xsavefile.synth.graft import graft
 
     root, recipe = tmp_path_factory.mktemp("graft"), _as("testmonk")
     truth = graft(FIXTURES / "reference" / "xcon", root, recipe)
@@ -106,8 +106,8 @@ def test_the_synthetic_task_file_is_gone(grafted):
 def test_every_word_is_on_the_sync_box(grafted):
     from wl_sync.log import CodeWord, read_log
 
-    from wl_xpreproc.synth.graft import words_of
-    from wl_xpreproc.synth.syncbox import SYNCBOX_PRE_ROLL_S
+    from wl_xsavefile.synth.graft import words_of
+    from wl_xsavefile.synth.syncbox import SYNCBOX_PRE_ROLL_S
 
     session, truth = grafted
     words = words_of(FIXTURES / "reference" / "xcon")
@@ -122,7 +122,7 @@ def test_every_word_is_on_the_sync_box(grafted):
 
 def test_the_session_runs_past_the_last_word(grafted):
     session, truth = grafted
-    from wl_xpreproc.synth.graft import words_of
+    from wl_xsavefile.synth.graft import words_of
 
     last = words_of(FIXTURES / "reference" / "xcon")[-1][0]
 
@@ -134,7 +134,7 @@ def test_the_tool_grafts_a_folder(tmp_path):
     import subprocess
     import sys
 
-    from wl_xpreproc.synth.graft import GRAFT_RECIPE
+    from wl_xsavefile.synth.graft import GRAFT_RECIPE
 
     tool = Path(__file__).resolve().parents[2] / "tools" / "graft_xcon_session.py"
     out = subprocess.run([sys.executable, str(tool), str(FIXTURES / "fuzz-mqar0dl2" / "xcon"), str(tmp_path), "--seed", "7"],

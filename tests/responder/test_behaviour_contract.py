@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from wl_xpreproc.cli.main import export_schemas
-from wl_xpreproc.contracts.protocol import BehaviourRequest, BehaviourResults
+from wl_xsavefile.cli.main import export_schemas
+from wl_xsavefile.contracts.protocol import BehaviourRequest, BehaviourResults
 
 _REPO = Path(__file__).resolve().parents[2]
 

@@ -15,11 +15,11 @@ import pytest
 from wl_sync.session import SessionId
 
 from tests.xeyes_goldens import GOLDEN
-from wl_xpreproc.contracts.manifest import SessionManifest
-from wl_xpreproc.contracts.paths import SYSTEMS, XEYES_SYSTEM, SessionLayout
-from wl_xpreproc.ingest.discover import SystemState, discover_topology, systems_with_data
-from wl_xpreproc.synth.recipe import CI_RECIPE
-from wl_xpreproc.synth.session import generate_session
+from wl_xsavefile.contracts.manifest import SessionManifest
+from wl_xsavefile.contracts.paths import SYSTEMS, XEYES_SYSTEM, SessionLayout
+from wl_xsavefile.ingest.discover import SystemState, discover_topology, systems_with_data
+from wl_xsavefile.synth.recipe import CI_RECIPE
+from wl_xsavefile.synth.session import generate_session
 
 
 @pytest.fixture

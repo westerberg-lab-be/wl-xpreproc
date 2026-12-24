@@ -15,13 +15,13 @@ import yaml
 from wl_sync.session import SessionId
 
 from tests.xeyes_goldens import GOLDEN
-from wl_xpreproc.contracts.done import DoneMarker, blake3_file
-from wl_xpreproc.contracts.manifest import SessionManifest
-from wl_xpreproc.contracts.paths import XEYES_SYSTEM, SessionLayout
-from wl_xpreproc.ingest.sentinel import MarkerState, read_marker
-from wl_xpreproc.ingest.verify import Integrity, _check_files, verify_session
-from wl_xpreproc.synth.recipe import CI_RECIPE, STIM_RECIPE
-from wl_xpreproc.synth.session import generate_session
+from wl_xsavefile.contracts.done import DoneMarker, blake3_file
+from wl_xsavefile.contracts.manifest import SessionManifest
+from wl_xsavefile.contracts.paths import XEYES_SYSTEM, SessionLayout
+from wl_xsavefile.ingest.sentinel import MarkerState, read_marker
+from wl_xsavefile.ingest.verify import Integrity, _check_files, verify_session
+from wl_xsavefile.synth.recipe import CI_RECIPE, STIM_RECIPE
+from wl_xsavefile.synth.session import generate_session
 
 
 @pytest.fixture
@@ -454,7 +454,7 @@ def _expecting_the_rigs_record(layout):
     as wl-xcon writes it (spec amendment 35)."""
     import datetime
 
-    from wl_xpreproc.contracts.done import blake3_file
+    from wl_xsavefile.contracts.done import blake3_file
 
     text = layout.manifest_path.read_text().replace("expects_rig_record: false", "expects_rig_record: true")
     layout.manifest_path.write_text(text)

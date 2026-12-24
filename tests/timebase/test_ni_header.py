@@ -9,7 +9,7 @@ _META = "typeThis=nidq\nniSampRate={rate}\nsnsMnMaXaDw=0,0,18,1\n{more}"
 
 
 def _read(tmp_path, more="", rate="50000"):
-    from wl_xpreproc.timebase._nidq_meta import read_nidq_meta
+    from wl_xsavefile.timebase._nidq_meta import read_nidq_meta
 
     path = tmp_path / "run_g0_t0.nidq.meta"
     path.write_text(_META.format(rate=rate, more=more), encoding="utf-8")
@@ -27,7 +27,7 @@ def test_a_meta_that_does_not_state_its_termination_says_none(tmp_path, more):
 
 
 def _codes(termination="NRSE", rate=50_000.0):
-    from wl_xpreproc.timebase.ni_checks import header_problems
+    from wl_xsavefile.timebase.ni_checks import header_problems
 
     return [problem.code for problem in header_problems(rate, termination)]
 
@@ -49,7 +49,7 @@ def test_a_calibrated_rate_passes_and_another_rate_does_not(rate, codes):
 
 
 def test_the_words_name_what_was_read():
-    from wl_xpreproc.timebase.ni_checks import header_problems
+    from wl_xsavefile.timebase.ni_checks import header_problems
 
     termination, rate = header_problems(25_000.0, "RSE")
     assert "RSE" in termination.words and "NRSE" in termination.words

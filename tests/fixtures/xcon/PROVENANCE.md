@@ -2,7 +2,7 @@
 
 Each folder holds one session's `xcon/` folder as wl-xcon wrote it, copied byte for byte; `manifest-demo-testmonk`
 holds the whole session folder, its manifest included. The graft
-(`wl_xpreproc/synth/graft.py`, `tools/graft_xcon_session.py`) builds a synthetic sync-box session
+(`wl_xsavefile/synth/graft.py`, `tools/graft_xcon_session.py`) builds a synthetic sync-box session
 around each, and `docs/fixtures/nwb/v1/` freezes the files built from all but the demo (design spec
 `docs/superpowers/specs/2026-12-08-nwb-reader-design.md` section 7). Never edit them: the record is
 what the frozen files mean.

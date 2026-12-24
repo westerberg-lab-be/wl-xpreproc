@@ -3,10 +3,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from wl_xpreproc.eye.calibration import CalibrationMap, CalibrationModel, apply_map
-from wl_xpreproc.eye.gaze import gaze_trace, purkinje_vector, tracking_loss_fraction
-from wl_xpreproc.eye.ohdpi import read_columns
-from wl_xpreproc.eye.piece import OhdpiPiece
+from wl_xsavefile.eye.calibration import CalibrationMap, CalibrationModel, apply_map
+from wl_xsavefile.eye.gaze import gaze_trace, purkinje_vector, tracking_loss_fraction
+from wl_xsavefile.eye.ohdpi import read_columns
+from wl_xsavefile.eye.piece import OhdpiPiece
 
 FIXTURE = Path(__file__).parent.parent / "fixtures" / "ohdpi" / "OpenIris-sample.txt"
 _AFFINE = CalibrationModel.AFFINE
@@ -127,7 +127,7 @@ def test_tracking_loss_counts_every_frame_the_tracker_lost_per_eye(tmp_path):
 
 
 def _loss(n, blink=(), feature_lost=(), unreadable=()):
-    from wl_xpreproc.eye.ohdpi import TrackerLoss
+    from wl_xsavefile.eye.ohdpi import TrackerLoss
 
     def mask(rows):
         out = np.zeros(n, dtype=bool)
@@ -140,7 +140,7 @@ def _loss(n, blink=(), feature_lost=(), unreadable=()):
 def test_measured_rows_leaves_out_loss_and_pads_blinks_only():
     """Design spec `2026-12-08-calibration-valid-frames-design.md` section 1:
     the loss rule's rows, and a blink's pads; a lost reflection is not padded."""
-    from wl_xpreproc.eye.gaze import measured_rows
+    from wl_xsavefile.eye.gaze import measured_rows
 
     measured = measured_rows(_loss(20, blink=(8, 9), feature_lost=(15,), unreadable=(18,)), 2, 3)
 
@@ -150,7 +150,7 @@ def test_measured_rows_leaves_out_loss_and_pads_blinks_only():
 def test_a_blink_outside_the_hold_pads_into_it():
     """A blink just before FIXATION_ACQUIRED still disturbs the hold's first
     rows: pads are taken over the whole file, not the hold's slice."""
-    from wl_xpreproc.eye.gaze import hold_point, measured_rows
+    from wl_xsavefile.eye.gaze import hold_point, measured_rows
 
     trace = np.ones((20, 2))
     trace[5:8] = 1000.0
@@ -160,7 +160,7 @@ def test_a_blink_outside_the_hold_pads_into_it():
 
 
 def test_a_nan_row_is_not_averaged():
-    from wl_xpreproc.eye.gaze import hold_point, measured_rows
+    from wl_xsavefile.eye.gaze import hold_point, measured_rows
 
     trace = np.arange(40, dtype=float).reshape(20, 2)
     trace[7] = np.nan
@@ -171,7 +171,7 @@ def test_a_nan_row_is_not_averaged():
 
 
 def test_exactly_half_measured_is_kept():
-    from wl_xpreproc.eye.gaze import MIN_MEASURED_FRACTION, hold_point, measured_rows
+    from wl_xsavefile.eye.gaze import MIN_MEASURED_FRACTION, hold_point, measured_rows
 
     trace = np.ones((10, 2))
 
@@ -181,7 +181,7 @@ def test_exactly_half_measured_is_kept():
 
 
 def test_a_hold_with_no_loss_is_its_plain_mean():
-    from wl_xpreproc.eye.gaze import hold_point, measured_rows
+    from wl_xsavefile.eye.gaze import hold_point, measured_rows
 
     trace = np.random.default_rng(1208).normal(size=(50, 2))
 
@@ -196,8 +196,8 @@ def test_a_holds_inputs_are_one_pass_over_the_file(tmp_path, monkeypatch):
     cost about 2.5 s per eye on a real recording)."""
     import shutil
 
-    from wl_xpreproc.eye import ohdpi
-    from wl_xpreproc.eye.gaze import hold_inputs
+    from wl_xsavefile.eye import ohdpi
+    from wl_xsavefile.eye.gaze import hold_inputs
 
     path = tmp_path / "fresh.txt"
     shutil.copyfile(FIXTURE, path)

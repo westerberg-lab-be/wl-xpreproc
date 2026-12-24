@@ -21,7 +21,7 @@ import numpy as np
 import pytest
 
 from tests.xeyes_goldens import V1_CASES
-from wl_xpreproc.contracts.paths import OPENIRIS_SYSTEM, XEYES_SYSTEM
+from wl_xsavefile.contracts.paths import OPENIRIS_SYSTEM, XEYES_SYSTEM
 
 EYES = ("left", "right")
 SPLIT_S = 6.0
@@ -63,7 +63,7 @@ def _recipe(**update):
     """The OpenIris recipe, its dots held and named (`test_xeyes_calibration._with_dots`), its trials in one run,
     without the NI, so wl.works can ask for a file of it; `update` on top."""
     from tests.schema.test_xeyes_calibration import HOLDS_PX, _true, _with_dots
-    from wl_xpreproc.synth.recipe import RECIPES, SessionRecipe
+    from wl_xsavefile.synth.recipe import RECIPES, SessionRecipe
 
     base = RECIPES["eye"].model_copy(update={"systems": ("syncbox", OPENIRIS_SYSTEM), "runs": True})
     recipe, code_words = _with_dots(base, [_true(hold) for hold in HOLDS_PX], HOLDS_PX)
@@ -72,7 +72,7 @@ def _recipe(**update):
 
 def _land_generated(tmp_path_factory, name, recipe, code_words, session):
     from tests.schema.test_eye_populate import _land
-    from wl_xpreproc.synth.session import generate_session
+    from wl_xsavefile.synth.session import generate_session
 
     recipe = recipe.model_copy(update={"subject": session.subject, "session_id": session.session_id})
     root = tmp_path_factory.mktemp(name)
@@ -87,9 +87,9 @@ def sessions(dj_conn, prefix, tmp_path_factory):
     `"report"`; then wl.works' request for `split`'s file, and the pass that follows it."""
     from tests.identities import new_animal
     from tests.schema.test_nwb_build import _montage, _request
-    from wl_xpreproc import daemon
-    from wl_xpreproc.responder.jobs import accept
-    from wl_xpreproc.schema import core, pipeline
+    from wl_xsavefile import daemon
+    from wl_xsavefile.responder.jobs import accept
+    from wl_xsavefile.schema import core, pipeline
 
     daemon.activate_all(prefix=prefix)
     animal = new_animal()
@@ -112,19 +112,19 @@ def sessions(dj_conn, prefix, tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def built(sessions, tmp_path_factory):
-    from wl_xpreproc.nwb.build import build
+    from wl_xsavefile.nwb.build import build
 
     return build(sessions["activation"], tmp_path_factory.mktemp("nwb-two-pieces"))
 
 
 def _session_dir(key) -> Path:
-    from wl_xpreproc.schema import ingest
+    from wl_xsavefile.schema import ingest
 
     return Path((ingest.Ingestion & key).fetch1("session_dir"))
 
 
 def _pieces(key):
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     return eye.session_pieces(key, _session_dir(key))
 
@@ -139,7 +139,7 @@ def _crossing(rows, start: str, stop: str, bounds) -> list[dict]:
 
 
 def test_an_openiris_session_in_two_files_is_masked_detected_and_published(sessions, built):
-    from wl_xpreproc.schema import detect, main_sequence
+    from wl_xsavefile.schema import detect, main_sequence
 
     key = sessions["split"]
     assert not _eye_errors(sessions["report"]), _eye_errors(sessions["report"])
@@ -160,7 +160,7 @@ def test_an_openiris_session_in_two_files_is_masked_detected_and_published(sessi
 
 
 def test_no_run_or_event_crosses_a_piece_boundary(sessions):
-    from wl_xpreproc.schema import detect
+    from wl_xsavefile.schema import detect
 
     key = sessions["split"]
     pieces = _pieces(key)
@@ -182,7 +182,7 @@ def test_a_piece_keeps_its_own_times(sessions, built):
     file's timestamps are both pieces' end to end, and nothing lies in the second between them."""
     import h5py
 
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     key = sessions["split"]
     first, second = _pieces(key)
@@ -208,7 +208,7 @@ def _one_piece(key) -> dict:
     Engbert-Kliegl's `EyeDetection` with its runs and sources. `exact` hashes every value but a finite float, in
     order, as text (a float's place marked `f`); `floats` holds each float column's count, sum and sum of
     magnitudes, for a comparison to a tolerance (Linux rounds floats otherwise in their last digits)."""
-    from wl_xpreproc.schema import detect, paramset
+    from wl_xsavefile.schema import detect, paramset
 
     validity = {**key, "validity_paramset_idx": paramset.register("eye_validity", detect.default_validity_params())}
     detection = {**validity, "paramset_idx": detect.register_default_paramsets()["engbert_kliegl"]}
@@ -246,8 +246,8 @@ def test_one_piece_is_what_it_was(sessions):
 def test_detector_agreement_matches_events_piece_by_piece(sessions, monkeypatch):
     """`DetectorAgreement` scores each piece's events alone (`event_f1`'s `pieces`), the pieces' rows those
     `eye.session_pieces` concatenates, as the detections were."""
-    from wl_xpreproc.eye.detect import consensus as metrics
-    from wl_xpreproc.schema import consensus
+    from wl_xsavefile.eye.detect import consensus as metrics
+    from wl_xsavefile.schema import consensus
 
     key = sessions["split"]
     rows = [placed.rows for placed in _pieces(key)]
@@ -266,8 +266,8 @@ def test_detector_agreement_is_written_where_frames_were_dropped(sessions, monke
     """A dropped frame is a hole in the frame counter: `core.Segment.n_samples` counts it, the piece's rows do
     not. `DetectorAgreement` reads the pieces' rows from `session_pieces`, as the detections were concatenated,
     so a session with dropped frames, in one piece or two, is scored, and in one piece as it always was."""
-    from wl_xpreproc.eye.detect import consensus as metrics
-    from wl_xpreproc.schema import consensus, core, detect
+    from wl_xsavefile.eye.detect import consensus as metrics
+    from wl_xsavefile.schema import consensus, core, detect
 
     for name, n_pieces in (("dropped_whole", 1), ("dropped_split", 2)):
         key = sessions[name]
@@ -293,10 +293,10 @@ def test_detector_agreement_is_written_where_frames_were_dropped(sessions, monke
 def test_pieces_at_two_rates_are_refused_in_words(sessions, tmp_path_factory, monkeypatch):
     """Each stage reads one rate. Pieces at two refuse the mask, the detection, the calibration and the file, each
     in the same words. Last in this file: it deletes the `split` session's eye tables."""
-    from wl_xpreproc.eye.ohdpi import read_ohdpi
-    from wl_xpreproc.eye.piece import OhdpiPiece
-    from wl_xpreproc.nwb.build import build
-    from wl_xpreproc.schema import detect, eye
+    from wl_xsavefile.eye.ohdpi import read_ohdpi
+    from wl_xsavefile.eye.piece import OhdpiPiece
+    from wl_xsavefile.nwb.build import build
+    from wl_xsavefile.schema import detect, eye
 
     key = sessions["split"]
     monkeypatch.setattr(OhdpiPiece, "fs_hz", property(
@@ -335,10 +335,10 @@ def _published_row_for_row(key, session_dir, segments, folder) -> None:
 
     from pynwb import NWBHDF5IO, NWBFile
 
-    from wl_xpreproc.nwb.eye import MARK_COLUMNS, add_eye_series, add_xeyes_tables
-    from wl_xpreproc.eye.xeyes import read_xeyes
-    from wl_xpreproc.nwb.gather import BlockSet, _eye
-    from wl_xpreproc.schema import detect
+    from wl_xsavefile.nwb.eye import MARK_COLUMNS, add_eye_series, add_xeyes_tables
+    from wl_xsavefile.eye.xeyes import read_xeyes
+    from wl_xsavefile.nwb.gather import BlockSet, _eye
+    from wl_xsavefile.schema import detect
 
     (validity_idx,) = set((detect.CoarseValidity & key).to_arrays("validity_paramset_idx").tolist())
     whole = BlockSet([(segments[0]["start_s"] - 1.0, segments[-1]["end_s"] + 1.0)])
@@ -373,11 +373,11 @@ def test_coarse_validity_and_calibration_run_per_piece(dj_conn, prefix, tmp_path
 
     from tests.identities import new_animal
     from tests.schema.test_eye_populate import _land
-    from wl_xpreproc import daemon
-    from wl_xpreproc.eye import span as span_module
-    from wl_xpreproc.eye.gaze import hold_inputs
-    from wl_xpreproc.eye.xeyes import read_xeyes
-    from wl_xpreproc.schema import core, detect, eye, pipeline
+    from wl_xsavefile import daemon
+    from wl_xsavefile.eye import span as span_module
+    from wl_xsavefile.eye.gaze import hold_inputs
+    from wl_xsavefile.eye.xeyes import read_xeyes
+    from wl_xsavefile.schema import core, detect, eye, pipeline
 
     daemon.activate_all(prefix=prefix)
     detect.register_default_paramsets(XEYES_SYSTEM)
@@ -441,8 +441,8 @@ def test_overlapping_pieces_are_refused_in_words(sessions, tmp_path_factory):
     """Pieces are concatenated in `start_s` order, so one starting before the last has ended has no place there:
     `session_pieces` raises in words, and the mask, the detection, the calibration and the file refuse in them.
     Last in this file: it moves the second piece's start, and puts it back."""
-    from wl_xpreproc.nwb.build import build
-    from wl_xpreproc.schema import core, detect, eye
+    from wl_xsavefile.nwb.build import build
+    from wl_xsavefile.schema import core, detect, eye
 
     key = sessions["split"]
     first, second = (core.Segment & key & {"system": OPENIRIS_SYSTEM}).to_dicts(order_by="start_s")

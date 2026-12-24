@@ -4,7 +4,7 @@ section 4)."""
 
 from __future__ import annotations
 
-from wl_xpreproc.contracts.events import DecodeError, Escape, Marker, PayloadEvent, SimpleEvent
+from wl_xsavefile.contracts.events import DecodeError, Escape, Marker, PayloadEvent, SimpleEvent
 
 EVERYTHING = [(-1.0, 1e9)]
 
@@ -18,7 +18,7 @@ def _marker(time_s: float, marker: Marker) -> SimpleEvent:
 
 
 def _rows(decoded, bounds=EVERYTHING):
-    from wl_xpreproc.nwb.event_rows import stream_rows
+    from wl_xsavefile.nwb.event_rows import stream_rows
 
     return stream_rows(decoded, bounds)
 

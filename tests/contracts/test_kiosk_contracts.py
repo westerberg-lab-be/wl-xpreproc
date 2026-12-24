@@ -11,8 +11,8 @@ import pytest
 from pydantic import ValidationError
 from wl_sync.session import SessionId
 
-from wl_xpreproc.contracts.done import DoneMarker
-from wl_xpreproc.contracts.kiosk import (
+from wl_xsavefile.contracts.done import DoneMarker
+from wl_xsavefile.contracts.kiosk import (
     KIOSK_ANIMALS_DIRNAME,
     KIOSK_DAY_FILENAME,
     KIOSK_DIRNAME,
@@ -23,8 +23,8 @@ from wl_xpreproc.contracts.kiosk import (
     read_kiosk_day,
     write_kiosk_day,
 )
-from wl_xpreproc.contracts.manifest import SessionManifest
-from wl_xpreproc.contracts.paths import SYSTEMS, SessionLayout
+from wl_xsavefile.contracts.manifest import SessionManifest
+from wl_xsavefile.contracts.paths import SYSTEMS, SessionLayout
 
 AWARE = datetime.datetime(2027, 1, 4, 12, 0, tzinfo=datetime.timezone.utc)
 BASE = dict(

@@ -8,22 +8,22 @@ from types import SimpleNamespace
 import blake3
 import pytest
 
-from wl_xpreproc.archive.rehydrate import _check
-from wl_xpreproc.archive.scratch import (
+from wl_xsavefile.archive.rehydrate import _check
+from wl_xsavefile.archive.scratch import (
     RECLAIMING,
     REHYDRATING,
     Refused,
     refuse_leftovers,
     staging_dir,
 )
-from wl_xpreproc.archive.verify import _expected_digests
-from wl_xpreproc.cli import doctor
-from wl_xpreproc.contracts.manifest import SessionManifest
-from wl_xpreproc.contracts.paths import DONE_MARKER_FILENAME, MANIFEST_FILENAME
-from wl_xpreproc.ingest.landing import manifest_session_key
-from wl_xpreproc.ingest.watcher import _candidate_dirs
-from wl_xpreproc.synth.recipe import CI_RECIPE
-from wl_xpreproc.synth.session import generate_session
+from wl_xsavefile.archive.verify import _expected_digests
+from wl_xsavefile.cli import doctor
+from wl_xsavefile.contracts.manifest import SessionManifest
+from wl_xsavefile.contracts.paths import DONE_MARKER_FILENAME, MANIFEST_FILENAME
+from wl_xsavefile.ingest.landing import manifest_session_key
+from wl_xsavefile.ingest.watcher import _candidate_dirs
+from wl_xsavefile.synth.recipe import CI_RECIPE
+from wl_xsavefile.synth.session import generate_session
 
 
 def _session(tmp_path):

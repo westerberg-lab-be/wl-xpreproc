@@ -13,9 +13,9 @@ from pathlib import Path
 from wl_sync.barcode import decode_edges
 
 from tests.xeyes_goldens import V1_CASES, WHAT
-from wl_xpreproc.contracts.paths import XEYES_SYSTEM
-from wl_xpreproc.eye.xeyes import read_xeyes
-from wl_xpreproc.timebase.extract import extract_xeyes, find_recordings
+from wl_xsavefile.contracts.paths import XEYES_SYSTEM
+from wl_xsavefile.eye.xeyes import read_xeyes
+from wl_xsavefile.timebase.extract import extract_xeyes, find_recordings
 
 
 # The first barcode's start and value, and the time from one to the next (`what.json`'s `version_1.barcode`).

@@ -18,11 +18,11 @@ FOLDER = Path(__file__).resolve().parents[1] / "fixtures" / "xcon" / "manifest-d
 def landed(dj_conn, prefix, tmp_path_factory):
     """The folder copied whole into a landing root, scanned, and passed once;
     deleted when the module ends, so no later module's reads meet it."""
-    from wl_xpreproc import daemon
-    from wl_xpreproc.contracts.paths import SessionLayout
-    from wl_xpreproc.ingest import watcher
-    from wl_xpreproc.ingest.watcher import scan_once
-    from wl_xpreproc.schema import ingest, pipeline
+    from wl_xsavefile import daemon
+    from wl_xsavefile.contracts.paths import SessionLayout
+    from wl_xsavefile.ingest import watcher
+    from wl_xsavefile.ingest.watcher import scan_once
+    from wl_xsavefile.schema import ingest, pipeline
 
     daemon.activate_all(prefix=prefix)
     root = tmp_path_factory.mktemp("xcon-manifest")
@@ -41,7 +41,7 @@ def landed(dj_conn, prefix, tmp_path_factory):
 
 
 def test_it_lands_verified_with_only_the_rigs_record(landed):
-    from wl_xpreproc.ingest.watcher import Outcome
+    from wl_xsavefile.ingest.watcher import Outcome
 
     outcome, row, key = landed
     assert outcome is Outcome.INGESTED
@@ -51,7 +51,7 @@ def test_it_lands_verified_with_only_the_rigs_record(landed):
 
 
 def test_it_is_timed_by_the_rig_and_holds_its_eight_trials(landed):
-    from wl_xpreproc.schema import core, timebase
+    from wl_xsavefile.schema import core, timebase
 
     _outcome, _row, key = landed
     assert (timebase.SessionClock & key).fetch1("source") == "lab"
@@ -59,7 +59,7 @@ def test_it_is_timed_by_the_rig_and_holds_its_eight_trials(landed):
 
 
 def test_it_is_listed_as_a_demo(landed):
-    from wl_xpreproc.listing.entry import session_entry
+    from wl_xsavefile.listing.entry import session_entry
 
     _outcome, _row, key = landed
     entry = session_entry(key)

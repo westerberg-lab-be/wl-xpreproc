@@ -15,16 +15,16 @@ import pytest
 from wl_sync.barcode import decode_edges
 
 from tests.xeyes_goldens import GOLDEN
-from wl_xpreproc.contracts.done import DoneMarker
-from wl_xpreproc.contracts.paths import DONE_MARKER_FILENAME, OPENIRIS_SYSTEM, XEYES_SYSTEM
-from wl_xpreproc.eye.xeyes import CLOCK_TRUSTED, LAB_IS_ARRIVAL, EYES, open_recording, read_xeyes
-from wl_xpreproc.ingest.verify import _check_files
-from wl_xpreproc.ingest.xeyes import check_xeyes
-from wl_xpreproc.synth.ohdpi import eye_traces
-from wl_xpreproc.synth.recipe import RECIPES, SessionRecipe
-from wl_xpreproc.synth.session import generate_session
-from wl_xpreproc.synth.xeyes import COARSE_OFFSET_PX, COARSE_SCALE, PIXEL_SCALE, PRE_ROLL_S, dtype_of_template
-from wl_xpreproc.timebase.extract import extract_xeyes
+from wl_xsavefile.contracts.done import DoneMarker
+from wl_xsavefile.contracts.paths import DONE_MARKER_FILENAME, OPENIRIS_SYSTEM, XEYES_SYSTEM
+from wl_xsavefile.eye.xeyes import CLOCK_TRUSTED, LAB_IS_ARRIVAL, EYES, open_recording, read_xeyes
+from wl_xsavefile.ingest.verify import _check_files
+from wl_xsavefile.ingest.xeyes import check_xeyes
+from wl_xsavefile.synth.ohdpi import eye_traces
+from wl_xsavefile.synth.recipe import RECIPES, SessionRecipe
+from wl_xsavefile.synth.session import generate_session
+from wl_xsavefile.synth.xeyes import COARSE_OFFSET_PX, COARSE_SCALE, PIXEL_SCALE, PRE_ROLL_S, dtype_of_template
+from wl_xsavefile.timebase.extract import extract_xeyes
 
 
 def _xeyes_dir(root, recipe):
@@ -128,7 +128,7 @@ def test_a_held_fixation_is_as_quiet_as_a_dual_purkinje_trackers(tmp_path, profi
     (`tests/schema/test_xeyes_calibration.py`'s `TRUE_X`), as OpenIris's synthetic eye does at its own scale.
     OpenIris's 6 px of P1 jitter there was 1.5 deg, every image a saccade: noise, not an eye. And the free eye
     sweeps no more than a degree or so, as OpenIris's does in degrees, not 10."""
-    from wl_xpreproc.synth.recipe import EyeFixationSpec
+    from wl_xsavefile.synth.recipe import EyeFixationSpec
 
     start_s, end_s = 2.0, 3.0
     recipe = RECIPES[profile].model_copy(update={"eye_fixations": (
@@ -181,8 +181,8 @@ def test_an_edit_outside_the_rows_or_of_no_column_is_refused(tmp_path):
 
 
 def test_the_session_in_live_json_can_be_another(tmp_path):
-    from wl_xpreproc.synth.timeline import build_timeline
-    from wl_xpreproc.synth.xeyes import write_xeyes
+    from wl_xsavefile.synth.timeline import build_timeline
+    from wl_xsavefile.synth.xeyes import write_xeyes
 
     recipe = RECIPES["xeyes"]
     xeyes = tmp_path / XEYES_SYSTEM
@@ -198,9 +198,9 @@ def test_the_clocks_date_the_middle_of_the_exposure(tmp_path, rate):
     """`mid_ns`, `mid_pc_ns` and `lab_ns` are the middle of the exposure; `camera_ns` is
     its start, as is the barcode's reading (`read_at` 0). On the camera's own clock the middle is
     `camera_ns + exposure_ns / 2`, and the rig's clock is the camera's, offset."""
-    from wl_xpreproc.synth.recipe import SYNTH_EPOCH
-    from wl_xpreproc.synth.timeline import build_timeline
-    from wl_xpreproc.synth.xeyes import PC_OFFSET_NS, PRE_ROLL_S, RIG_OFFSET_S, write_xeyes
+    from wl_xsavefile.synth.recipe import SYNTH_EPOCH
+    from wl_xsavefile.synth.timeline import build_timeline
+    from wl_xsavefile.synth.xeyes import PC_OFFSET_NS, PRE_ROLL_S, RIG_OFFSET_S, write_xeyes
 
     drift_ppm = 50.0
     recipe = RECIPES["xeyes"].model_copy(update={"xeyes_rate_hz": rate})

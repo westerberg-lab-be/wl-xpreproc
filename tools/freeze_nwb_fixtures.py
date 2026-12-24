@@ -21,7 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from wl_xpreproc.nwb.layout import LAYOUT  # noqa: E402
+from wl_xsavefile.nwb.layout import LAYOUT  # noqa: E402
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -32,7 +32,7 @@ def main(argv: list[str] | None = None) -> int:
     if out.exists() and any(out.iterdir()):
         parser.error(f"{out} holds files: a frozen set is never edited; freeze into an empty folder")
     out.mkdir(parents=True, exist_ok=True)
-    env = {**os.environ, "WLXPP_FREEZE_OUT": str(out), "PYTHONPATH": str(ROOT)}
+    env = {**os.environ, "WLXSF_FREEZE_OUT": str(out), "PYTHONPATH": str(ROOT)}
     done = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
                            "tests/schema/test_nwb_freeze.py"], cwd=ROOT, env=env)
     if done.returncode != 0:

@@ -9,11 +9,11 @@ import json
 
 from wl_sync.log import CodeWord, read_log
 
-from wl_xpreproc.contracts.done import DoneMarker, blake3_file
-from wl_xpreproc.contracts.events import Escape, Marker, PayloadEvent, SimpleEvent, decode_stream
-from wl_xpreproc.contracts.kiosk import KIOSK_DIRNAME
-from wl_xpreproc.contracts.manifest import SessionManifest
-from wl_xpreproc.synth.kiosk import KIOSK_SPEC, write_kiosk_session
+from wl_xsavefile.contracts.done import DoneMarker, blake3_file
+from wl_xsavefile.contracts.events import Escape, Marker, PayloadEvent, SimpleEvent, decode_stream
+from wl_xsavefile.contracts.kiosk import KIOSK_DIRNAME
+from wl_xsavefile.contracts.manifest import SessionManifest
+from wl_xsavefile.synth.kiosk import KIOSK_SPEC, write_kiosk_session
 
 
 def _rows(path):

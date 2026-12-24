@@ -16,7 +16,7 @@ import pytest
 
 from tests.behaviour.helpers import finished_result, placed_canonical
 from tests.responder.test_http import TOKEN, _health_ok, _unused
-from wl_xpreproc.responder.handler import make_handler
+from wl_xsavefile.responder.handler import make_handler
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
 
@@ -48,14 +48,14 @@ def _get(url: str) -> tuple[int, str, bytes]:
 
 
 def _serve_db(serve_behaviour, root, prefix):
-    from wl_xpreproc.responder.behaviour import list_results, result_file
+    from wl_xsavefile.responder.behaviour import list_results, result_file
 
     return serve_behaviour(list_fn=lambda since, limit: list_results(since, limit, prefix=prefix),
                            file_fn=lambda result_id, path: result_file(root, result_id, path, prefix=prefix))
 
 
 def test_the_log_pages_by_cursor(dj_conn, prefix, tmp_path, serve_behaviour):
-    from wl_xpreproc.schema import behaviour
+    from wl_xsavefile.schema import behaviour
 
     key = placed_canonical("bhvlog1", prefix=prefix, share_root=tmp_path / "share", runs={1: "popout"})
     floor = int(max(list(behaviour.BehaviourResult.to_arrays("result_id")) or [0]))
@@ -87,7 +87,7 @@ def test_a_path_outside_the_result_is_404(dj_conn, prefix, tmp_path, serve_behav
     """Review Focus 2."""
     import hashlib
 
-    from wl_xpreproc.schema import behaviour
+    from wl_xsavefile.schema import behaviour
 
     key = placed_canonical("bhvlog3", prefix=prefix, share_root=tmp_path / "share", runs={1: "popout"})
     result = finished_result(key, root=tmp_path, files={"manifest.json": b"{}"})
@@ -125,7 +125,7 @@ def test_a_changed_copy_is_500_never_served(dj_conn, prefix, tmp_path, serve_beh
 
 
 def test_the_behaviour_action_needs_the_root(tmp_path):
-    from wl_xpreproc.responder.actions import available_actions
+    from wl_xsavefile.responder.actions import available_actions
 
     assert "behaviour" not in [action.name for action in available_actions(behaviour_root=None)]
     assert "behaviour" not in [action.name for action in available_actions(behaviour_root=tmp_path)]
