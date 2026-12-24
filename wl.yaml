@@ -452,7 +452,9 @@ learnings:
       everything below what it changes or land the session again; and 0
       probes read from a folder whose .ap.meta was lost looking the same
       as no probe recorded; and a rename changing the words inside
-      quotations of other repositories, which then quote nothing.
+      quotations of other repositories, which then quote nothing; and
+      an import alias not covering another repository's stand-ins in
+      sys.modules, or its reading of our source by folder.
 
 tools:
   - name: kiosk-lane-whole-lines

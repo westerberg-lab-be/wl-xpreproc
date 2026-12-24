@@ -300,3 +300,14 @@ that another repository's document or commit title read "wl-xpreproc ...", where
 - **Cost:** nine false quotations on `main` for 18 days, found while checking the next rename (2026-12-24).
 - **Rule:** after a rename by script, list the changed lines that hold a quotation mark and read each: text quoted from
   elsewhere keeps the name it had. So does a path or a command given for an old commit.
+
+## An import alias does not cover everything another repository does with a name
+
+A renamed package kept its old name as an import alias, handing back the same modules. wl-xcon's tests still failed on the
+branch: some read the package's source by its folder, and some put stand-ins in `sys.modules` under the old name, which
+the real modules never look up.
+
+- **Cost:** none on `main`: wl-xcon ran its tests on the branch before the merge (2026-12-24), and this package's own
+  suite could not have shown it.
+- **Rule:** before landing a rename, have every repository that uses the package run its tests on the branch. Search
+  them for the name as text (paths, `sys.modules`, `monkeypatch`), not only for imports.

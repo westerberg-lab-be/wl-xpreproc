@@ -6,7 +6,10 @@ a second copy would declare every DataJoint table twice and give every class
 a second identity. The finder below answers each `wl_xpreproc.` import by
 importing the `wl_xsavefile.` module and handing that object back.
 
-Who still uses it, on their mains on 2026-12-24: wl-xcon (one file) and
+It covers imports only: not this package's source read by its folder, nor a
+stand-in put in `sys.modules` under this name, which no real module looks up.
+
+Who still uses it, on their mains on 2026-12-24: wl-xcon's tests and
 wl-phantom (its exporter of our ground truth).
 It goes when wl-orchestrator says it goes, and each user is told first.
 `wl_preproc` is this package's other alias. Neither imports the other, so

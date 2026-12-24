@@ -41,9 +41,16 @@ differ in nothing else (`tests/schema/test_nwb_frozen_rebuild.py`).
 ## The aliases
 
 `wl_xpreproc` and `wl_preproc` are packages of one file each. Each warns once, about itself, and hands back
-`wl_xsavefile`'s own modules, never a second copy (`tests/test_rename_shim.py`). On their mains on 2026-12-24, wl-xcon
-imports both, and wl-phantom `wl_xpreproc`; wl-xeval's tests find this checkout by the folder `wl_preproc`. An alias
-goes when wl-orchestrator says so. The command, the prefix, the environment and the markers have none.
+`wl_xsavefile`'s own modules, never a second copy (`tests/test_rename_shim.py`). An alias goes when wl-orchestrator says
+so. The command, the prefix, the environment and the markers have none.
+
+**An alias covers imports and nothing else.** It does not cover reading this package's source by its folder, nor a
+stand-in put in `sys.modules` under an old name, which the real modules never look up. wl-xcon's tests do both: of
+its 52 test files that use this package, run on `db4b43e7`, 29 tests failed. So wl-xcon lands a change that accepts both names first,
+and this merge waits for its word.
+
+On their mains on 2026-12-24, wl-xcon uses both names, wl-phantom `wl_xpreproc`, and the tests of wl-xeval and wl-xonline
+find this checkout by the file `wl_preproc/__init__.py`.
 
 ## Moving a machine over
 
@@ -62,4 +69,5 @@ Nothing real is deployed, and the database is rebuilt, never migrated. On a host
 2. Move the checkout to `~/GitHub/wl-xsavefile` and run `git worktree repair` with every worktree's path, while no
    session is mid-task; reinstall the virtual environments, the old distribution uninstalled first.
 3. Send wl-orchestrator the merge commit for its registry, with both old names as aliases.
-4. Tell wl.works (its amendment is written), wl-xcon, wl-xeval, wl-xeyes, wl-phantom and wl-sync.
+4. Tell wl.works (its amendment is written), wl-xcon (for wl-xeval and wl-xonline too), wl-xeyes and wl-sync (for
+   wl-phantom).
