@@ -311,3 +311,16 @@ the real modules never look up.
   suite could not have shown it.
 - **Rule:** before landing a rename, have every repository that uses the package run its tests on the branch. Search
   them for the name as text (paths, `sys.modules`, `monkeypatch`), not only for imports.
+
+## A name is also in the sentences
+
+The NWB file names no one who acted, by a rule from 2026-10: each actor's mapping was cut to its kind. wl-xcon also writes
+who acted into sentences: a run's `stopped_because` is "stopped by <name>", and a pay-out's `reason` "paid out by
+<name>". The runs table and wl.works' listing published the first. The tests that search a built file for its actors'
+names passed: no actor of theirs had stopped a run.
+
+- **Cost:** a name in every file whose run a person stopped; only synthetic and demo files existed (found 2026-12-24,
+  while adding pay-outs).
+- **Rule:** to keep a name out, collect the names from the record and search every text of the built file for them
+  (`tests/schema/test_nwb_rewards.py`), with a session where each writer that puts a name in a sentence has run. Search
+  the writer's source for `{by}`, not only its fields.

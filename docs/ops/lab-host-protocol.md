@@ -1000,7 +1000,9 @@ Authorization: Bearer <token>
   - `runs`, measured from the recording's `RUN_START` (`0x8006`) and `RUN_END` (4): `run_number`
     (wl-xcon's `run_in_session`), `task_code`, `task` (wl-xcon's name for it), `task_hash` (the content hash of the task file it ran, `sha256:` and
     its digest, from its start row, or null where the rig named none or named a path), `start_s` and
-    `end_s` on the recording's clock, `closed`, wl-xcon's `stopped_because` and `stop_kind`,
+    `end_s` on the recording's clock, `closed`, wl-xcon's `stopped_because` and `stop_kind` (**since
+    2026-12-24 `stopped_because` names no one**: a person in the rig's sentence is their kind, as
+    `stopped by member (wl.works)`),
     `calibration` (the display calibration the run ran against, from its start row in wl-xcon's
     record, or null), `segments` (the `segment_id`s of the SpikeGLX segments it spans), and `blocks`.
     **Since 2026-12-03, each run's paradigm and config** (design spec `2026-12-03-paradigms-design.md`;

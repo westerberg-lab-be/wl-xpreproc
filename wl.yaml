@@ -454,7 +454,9 @@ learnings:
       as no probe recorded; and a rename changing the words inside
       quotations of other repositories, which then quote nothing; and
       an import alias not covering another repository's stand-ins in
-      sys.modules, or its reading of our source by folder.
+      sys.modules, or its reading of our source by folder; and a
+      person's name kept out of every actor field and published in a
+      sentence (stopped_because), so search a built file's every text.
 
 tools:
   - name: kiosk-lane-whole-lines
@@ -1011,7 +1013,8 @@ publishes:
       sessions, a replacement, an eye session with every detector, a demo,
       and one session's two montages; v2/: a kiosk animal's lab day; v3/: a
       wl-xeyes session, fine and coarse both calibrated; v4/: the same
-      file as layout 4 writes it), each with expected.json, what the
+      file as layout 4 writes it; v5/: a session that paid rewards and
+      tokens), each with expected.json, what the
       reader returned when it was frozen, and inputs.json, how it was built.
       wl-xeval's ask P2. Versioned, and never edited once published.
 
