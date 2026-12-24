@@ -3,11 +3,12 @@
 
 A file says which layout it was written in (its `file_identity` table, under
 `/processing/wl_xsavefile`, or `/processing/wl_xpreproc` in layouts 1 to 3:
-`layout.py`); the reader reads each layout by its own frozen branch (`read_layouts/v<n>.py`), so a file published under layout 1 reads the
-same way forever. A file it cannot vouch for is refused, naming the file and
-the part: one with no layout number, or a number it has no branch for; a table
-its layout requires that is missing; a column its layout does not list; a
-column of the wrong kind.
+`layout.py`); the reader reads each layout by its own frozen branch
+(`read_layouts/v<n>.py`), so a file published under layout 1 reads the same way
+forever. A file it cannot vouch for is refused, naming the file and the part:
+one with no layout number, or a number it has no branch for; a table its layout
+requires that is missing; a column its layout does not list; a column of the
+wrong kind.
 
 Imports only the standard library, NumPy and h5py: wl-xeval imports it on
 every job. Every call opens the file read-only and closes it before it
