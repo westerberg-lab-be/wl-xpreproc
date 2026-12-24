@@ -1005,21 +1005,27 @@ def _openiris_session(session_key: dict) -> bool:
         return False
 
 
-def eye_faults(session_key: dict, session_dir: Path, fits: list[dict], failing: list[dict]) -> list[waiver.Fault]:
+def eye_faults(session_key: dict, session_dir: Path | None, fits: list[dict], failing: list[dict]) -> list[waiver.Fault]:
     """The session's eye faults that hold it at tier D, waived or not (design
     spec `2026-12-23-eye-waiver-design.md` section 3), in the words each is
     refused in now. `failing` is its rejected files that fail it. An eye
     tracker that recorded nothing is one, unless it is a stray `xeyes/`
-    beside OpenIris's data, which fails nothing."""
+    beside OpenIris's data, which fails nothing.
+
+    `session_dir` is None for a session whose files are freed: the stored rows
+    alone are read, so a stray `xeyes/` is one beside any OpenIris file that
+    was placed or rejected, and a waived folder is not looked at."""
     session = {k: session_key[k] for k in pipeline.Session.primary_key}
     faults = waiver.piece_faults(failing, (core.EyeRecordingNote & session).to_dicts())
     for fit in fits:
         system = fit["system"]
         if system not in EYE_SYSTEMS or fit["fit_status"] != "no_recording":
             continue
-        if system == XEYES_SYSTEM and _openiris_session(session):
+        if system == XEYES_SYSTEM and (_openiris_session(session) if session_dir is not None else any(
+                len(table & session & {"system": OPENIRIS_SYSTEM}) for table in (core.Segment, core.RejectedSegment))):
             continue
-        refused = waiver.folder_refusal(session, session_dir) if system == XEYES_SYSTEM else None
+        refused = (waiver.folder_refusal(session, session_dir)
+                   if system == XEYES_SYSTEM and session_dir is not None else None)
         faults.append(waiver.Fault(system, "", waiver.NO_RECORDING, waiver.NO_RECORDING_WORDS) if refused is None
                       else waiver.Fault(system, "", waiver.FOLDER_UNREADABLE, refused))
     return faults
@@ -1035,12 +1041,13 @@ def _left_outside(rejected: list[dict], source: str | None) -> list[dict]:
             if source == "lab" or (source == "nidq" and row["reason"] == segments.OUTSIDE_COVERED_SPAN)]
 
 
-def stored_eye_faults(session_key: dict) -> list[waiver.Fault]:
-    """`eye_faults` of a landed session, from its stored rows."""
+def stored_eye_faults(session_key: dict, *, freed: bool = False) -> list[waiver.Fault]:
+    """`eye_faults` of a landed session, from its stored rows; `freed`, never
+    looking at its folder."""
     from wl_xpreproc.schema import ingest
 
     session = {k: session_key[k] for k in pipeline.Session.primary_key}
-    session_dir = Path((ingest.Ingestion & session).fetch1("session_dir"))
+    session_dir = None if freed else Path((ingest.Ingestion & session).fetch1("session_dir"))
     source = next(iter((SessionClock & session).to_arrays("source").tolist()), None)
     rejected = (core.RejectedSegment & session).to_dicts()
     outside = _left_outside(rejected, source)

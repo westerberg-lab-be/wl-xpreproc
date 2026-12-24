@@ -1511,7 +1511,10 @@ def _eye_holds(prefix: str = DEFAULT_PREFIX) -> list[str]:
     not, with the command that lets the session go. Not windowed: the session
     is held, with no file, until a person acts. A fault already waived is
     listed too, since the session is still held, by something else or because
-    the command stopped before its end."""
+    the command stopped before its end. A session whose files are freed is
+    judged from its stored rows alone, and is to be rehydrated first: the
+    command works its timing out from the files."""
+    from wl_xpreproc.archive.scratch import currently_freed
     from wl_xpreproc.contracts.paths import EYE_SYSTEMS
     from wl_xpreproc.eye import waiver
     from wl_xpreproc.schema import core, ingest, timebase
@@ -1521,15 +1524,20 @@ def _eye_holds(prefix: str = DEFAULT_PREFIX) -> list[str]:
     held = ingest.Ingestion.proj("session_dir") & (timebase.TimingProvenance & {"tier": "D"})
     faulted = [(core.RejectedSegment & eyes).proj(),
                (timebase.SystemTimebase & eyes & {"fit_status": "no_recording"}).proj()]
+    freed = currently_freed(prefix=prefix)
     lines = []
     for row in (held & faulted).to_dicts(order_by=("subject", "session_datetime")):
-        faults = timebase.stored_eye_faults(row)
+        gone = {"subject": row["subject"], "session_datetime": row["session_datetime"]} in freed
+        faults = timebase.stored_eye_faults(row, freed=gone)
         waived = waiver.covered(row, faults)
         for fault in faults:
             what = f"{fault.system} piece {fault.piece}" if fault.piece else fault.system
             how = ("already waived, and the session is still at tier D: something else holds it, or the command did "
                    f"not finish, and running it again says which: {_waive_command(row['session_dir'])}"
                    if fault in waived else f"to publish without it: {_waive_command(row['session_dir'])}")
+            if gone:
+                how = (f"its files are freed, so rehydrate it first: `wlxpp rehydrate --session {row['session_dir']} "
+                       f"--nas-root <mount>`, then {_waive_command(row['session_dir'])}")
             lines.append(f"- `{Path(row['session_dir']).name}` — `{row['subject']}` @ "
                          f"{row['session_datetime']:%Y-%m-%d %H:%M} — {what}: {fault.words} — {how}")
     return lines

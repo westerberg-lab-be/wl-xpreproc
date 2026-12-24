@@ -332,6 +332,43 @@ def test_the_listing_and_the_report_name_a_waiver(landed, refused, prefix, tmp_p
     assert [row["reason"] for row in entry["rejected_segments"]] == ["xeyes_refused"] and entry["tier"] != "D"
 
 
+def test_a_freed_sessions_eye_faults_are_not_judged_from_the_disk(landed, refused, prefix, tmp_path, monkeypatch):  # noqa: F811
+    """The final review's M4: with the files gone, a folder's own state says nothing. The stored refusals are named,
+    and the person is sent to rehydrate first; a stray empty `xeyes/` beside OpenIris is not called a fault."""
+    from wl_xpreproc.archive import scratch
+    from wl_xpreproc.cli.report import build_report
+    from wl_xpreproc.schema import core, eye, timebase
+
+    monkeypatch.setattr(scratch, "currently_freed", lambda **_: [dict(refused)])
+    monkeypatch.setattr(eye, "eye_system", lambda *a, **k: pytest.fail("the disk was read"))
+    # As a waived folder's session: the only case whose folder is looked at.
+    _give(refused, Fault(XEYES_SYSTEM, "", "folder_unreadable", "recordings.json: not there"))
+    session_dir = str(landed.session_dir("refused"))
+
+    def held() -> list[str]:
+        body = build_report(tmp_path, prefix=prefix, now=AT.replace(tzinfo=datetime.UTC))
+        section = body.partition("## Eye recordings holding a session")[2].partition("\n## ")[0]
+        return [line for line in section.splitlines() if session_dir in line]
+
+    (line,) = held()
+    assert f"xeyes piece 1/0: {REFUSED_WORDS}" in line and "rehydrate it first" in line
+    assert line.index(f"wlxpp rehydrate --session {session_dir}") < line.index("wlxpp waive-eye")
+
+    stored = (timebase.SystemTimebase & refused & {"system": XEYES_SYSTEM}).fetch1()
+    core.AcquisitionSystem.insert1({**refused, "system": OPENIRIS_SYSTEM})
+    core.RejectedSegment.insert1({**refused, "system": OPENIRIS_SYSTEM, "file_path": "a.txt", "reason": "too_short"})
+    (core.RejectedSegment & refused & {"system": XEYES_SYSTEM}).delete(prompt=False)
+    timebase.SystemTimebase.update1({**stored, "fit_status": "no_recording"})
+    try:
+        (line,) = held()
+        assert "ohdpi piece a.txt: too_short" in line
+    finally:
+        (core.AcquisitionSystem & refused & {"system": OPENIRIS_SYSTEM}).delete(prompt=False)
+        timebase.SystemTimebase.update1(stored)
+        core.RejectedSegment.insert1({**refused, "system": XEYES_SYSTEM, "file_path": "1/0",
+                                      "reason": "xeyes_refused"})
+
+
 def test_an_unreadable_folders_quarantine_names_the_command():
     from wl_xpreproc.cli.report import _quarantine_lines
 
