@@ -124,6 +124,35 @@ def _eye_datasets(path: Path) -> dict:
     return out
 
 
+#: The cases whose BMD events are not compared between computers. BMD samples a random chain, and a last-digit
+#: difference in the gaze can send it another way: on this case GitHub's Linux fits the map to within 3e-13 degrees
+#: of macOS's, every other detector's rows are the same, and BMD starts an event two samples earlier (2026-12-25).
+#: BMD on one input is held by `tests/eye/detect/test_bmd_*.py`, and its rows in a file by the case `eye`.
+BMD_SAMPLED_APART = frozenset({"eye-maps"})
+
+
+def _tables_but_bmd(session):
+    """`session` without BMD's events, sources and agreement rows, which it must have."""
+    import dataclasses
+
+    agreement = session.agreement
+    others = (agreement["detector_a"] != "bmd") & (agreement["detector_b"] != "bmd")
+    assert others.any() and not others.all() and "bmd" in session.sources
+    return dataclasses.replace(
+        session, agreement={column: values[others] for column, values in agreement.items()},
+        detections={key: table for key, table in session.detections.items() if key[0] != "bmd"},
+        sources={name: table for name, table in session.sources.items() if name != "bmd"})
+
+
+def _datasets_but_bmd(datasets: dict) -> dict:
+    """The same of `_eye_datasets`' values."""
+    agreement = "processing/eye_events/detector_agreement/"
+    others = (datasets[f"{agreement}detector_a"] != b"bmd") & (datasets[f"{agreement}detector_b"] != b"bmd")
+    assert others.any() and not others.all()
+    return {name: value[others] if name.startswith(agreement) else value for name, value in datasets.items()
+            if not name.startswith("processing/eye_events/bmd_")}
+
+
 def test_the_agreement_rows_are_read_in_the_keys_order(rebuilt, monkeypatch):
     """The table's second reference to `EyeDetection` gives MySQL another index to read by, and it chose that one in
     one run of several (2026-12-23), so the file's rows came in another order. The file's order is the key's."""
@@ -148,7 +177,8 @@ def test_the_published_eye_data_is_what_was_frozen(rebuilt, case):
     """Guard test 4 for the eye: each frozen file's eye data, rebuilt today, is what it was. `expected.json`'s
     eye digests are the frozen file's own, read back exactly, and the rebuild holds the same rows as the frozen
     file with its floats to a tolerance (Linux rounds them otherwise in their last digits), so a change that
-    moves what a one-piece session publishes fails here. A detector change that moves its rows needs a new
+    moves what a one-piece session publishes fails here. BMD's rows are left out where they cannot be the same on
+    another computer (`BMD_SAMPLED_APART`). A detector change that moves its rows needs a new
     layout, as any meaning does."""
     import numpy as np
 
@@ -165,17 +195,21 @@ def test_the_published_eye_data_is_what_was_frozen(rebuilt, case):
     eye = sorted(name for name in expected["digests"] if name.split("/", 1)[0] in EYE_TABLES)
     assert {name: (held["rows"][name], held["digests"][name]) for name in eye} == {
         name: (expected["rows"][name], expected["digests"][name]) for name in eye}
-    assert differences(was, read_session(result.path), EYE_TABLES) == []
-
+    now = read_session(result.path)
     old, new = _eye_datasets(frozen), _eye_datasets(result.path)
+    if case in BMD_SAMPLED_APART:
+        was, now = _tables_but_bmd(was), _tables_but_bmd(now)
+        old, new = _datasets_but_bmd(old), _datasets_but_bmd(new)
+    assert differences(was, now, EYE_TABLES) == []
+
     assert sorted(old) == sorted(new)
     for name, value in old.items():
-        now = new[name]
+        built = new[name]
         if isinstance(value, np.ndarray) and value.dtype.kind == "f":
-            assert value.shape == now.shape, name
-            assert np.allclose(value, now, rtol=EYE_RTOL, atol=EYE_ATOL, equal_nan=True), name
+            assert value.shape == built.shape, name
+            assert np.allclose(value, built, rtol=EYE_RTOL, atol=EYE_ATOL, equal_nan=True), name
         else:
-            assert np.array_equal(value, now) if isinstance(value, np.ndarray) else value == now, name
+            assert np.array_equal(value, built) if isinstance(value, np.ndarray) else value == built, name
     if case == "eye":
         assert "processing/behavior/EyeTracking/gaze_left/data" in old
         assert any(name.startswith("detections/") for name in eye)
@@ -231,6 +265,9 @@ LAYOUT_2_REWORDED = frozenset({"intervals/trials/rig_outcome@description",
 #: controls table, which names the rig's token rows, and that table's kinds.
 LAYOUT_5_REWORDED = frozenset({"processing/rig_record@description", "processing/rig_record/controls@description",
                                "processing/rig_record/controls/kind@description"})
+
+#: What layout 6 reworded in a file whose runs declared color sets: what a set's source says of who added a color.
+LAYOUT_6_REWORDED = "intervals/runs/color_sets@description"
 
 
 def _same(value, now) -> bool:
@@ -340,8 +377,8 @@ def test_the_stable_comparison_sees_a_changed_description(tmp_path):
 def test_an_earlier_file_is_byte_stable_but_for_layout(rebuilt, case):
     """Design spec `2026-12-19-xeyes-reader-design.md` section 9, and the rename of 2026-12-24: a file of an earlier
     layout, built today, changes in nothing but its layout number, what layout 4 renamed in every file, the
-    identity's label and the texts that name this package (`_in_layout_4_words`), and what layout 5 reworded
-    (`LAYOUT_5_REWORDED`) and names by kind (`_naming_no_one`). Every dataset and every attribute of
+    identity's label and the texts that name this package (`_in_layout_4_words`), what layouts 5 and 6 reworded
+    (`LAYOUT_5_REWORDED`, `LAYOUT_6_REWORDED`), and what layout 5 names by kind (`_naming_no_one`). Every dataset and every attribute of
     the rebuild is the frozen file's, floats to a tolerance (Linux rounds a fit otherwise in its last digits),
     and only the identity's layout has moved. A layout 1 file gains only what layout 2 added to every file: the
     identity's two kiosk columns ('' for a rig's session), their attributes, and their two names at the end of
@@ -384,5 +421,13 @@ def test_an_earlier_file_is_byte_stable_but_for_layout(rebuilt, case):
     for name in LAYOUT_5_REWORDED & set(new):
         assert new[name] == said[name], name
     skip |= LAYOUT_5_REWORDED
+    # Layout 6 says one thing more, in its declaration's words, and keeps the rest of the sentence before it.
+    if LAYOUT_6_REWORDED in new:
+        from wl_xsavefile.nwb.read_layouts.declared import load
+
+        end = " As JSON text ('' if none)."
+        assert new[LAYOUT_6_REWORDED] == load(LAYOUT)["objects"]["/intervals/runs"]["optional"]["color_sets"]["means"]
+        assert new[LAYOUT_6_REWORDED].startswith(old[LAYOUT_6_REWORDED].removesuffix(end))
+        skip.add(LAYOUT_6_REWORDED)
     assert _moved(old, new, skip=frozenset(skip)) == []
     assert sum("@" in name for name in old) > 100, "the attributes are compared"

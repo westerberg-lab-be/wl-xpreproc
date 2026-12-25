@@ -461,7 +461,10 @@ learnings:
       person's name kept out of every actor field and published in a
       sentence (stopped_because), so search a built file's every text; and
       a digest pinned over every field of a record that a concurrent
-      branch added fields to, failing at merge with no conflict to show it.
+      branch added fields to, failing at merge with no conflict to show it;
+      and BMD's random chain turning a last-digit difference between macOS
+      and Linux into other events, found by building the case in a Linux
+      container and comparing the two files.
 
 tools:
   - name: kiosk-lane-whole-lines

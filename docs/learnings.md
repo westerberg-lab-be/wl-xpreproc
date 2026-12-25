@@ -357,3 +357,18 @@ names passed: no actor of theirs had stopped a run.
   other row names (the branch's review, 2026-12-24).
 - **Do not clean fields that hold the task's own words.** A box name typed as `easy` turned the reward size `easy` into
   `box`, with nothing said.
+
+## A sampling detector does not give the same events on two computers
+
+The eye maps' frozen file was made on macOS. CI's Linux built it again and one BMD event started two samples earlier. The
+recording was the same byte for byte, and BMD on the same numbers gave the same events on both. The calibration's fit
+differed in its last digits (3e-13 degrees), and BMD's random chain can take another way from that. Six other detectors
+gave the same rows.
+
+- **Cost:** one full CI run, 3.5 hours (2026-12-25).
+- **Rule:** never compare BMD's rows across computers in a new frozen case (`BMD_SAMPLED_APART` in
+  `tests/schema/test_nwb_frozen_rebuild.py`); compare the rest. To find where two platforms part, build the case in a
+  Linux container (`docker run --platform linux/amd64`, the Docker socket mounted for the suite's MySQL, 2 minutes) and
+  compare the two files value by value.
+- **A watcher that waits on two runs in a loop ends with the last command's exit code.** This one ended 0 with a failed
+  run in it. Read each run's conclusion.
