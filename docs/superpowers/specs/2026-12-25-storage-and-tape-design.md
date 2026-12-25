@@ -132,6 +132,8 @@ declined. Waiting, and no outcome at all, both keep the originals. A session ope
    and checksum. It lies **outside the session's folder**, under `video/<session>/`: the archive compresses, and freeing
    scratch refuses, whatever is inside that folder. It goes straight to the NAS, is proven there, and is not
    recompressed.
+   The two markers may arrive in either order: video without measurements means "wait", with an alert after a time. The
+   daily report's list of sessions whose rig may clear its copy waits for both, where a session has eye video.
 3. **The offline pass** over the behavior video (section 9) writes its products to the session on the NAS.
 4. **To tape**, section 6. **Off the NAS**, section 7. **Back**, section 8.
 

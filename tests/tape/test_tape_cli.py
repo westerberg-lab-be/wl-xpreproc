@@ -1,0 +1,63 @@
+"""`wlxsf tape`, as a person types it."""
+
+from __future__ import annotations
+
+import fcntl
+
+import pytest
+
+from wl_xsavefile.cli.main import main
+
+
+@pytest.fixture
+def wlxsf(tmp_path, prefix, capsys):
+    def do(action: str, *more: str, cartridge: str | None = None) -> tuple[int, str]:
+        line = ["tape", action, *more, "--prefix", prefix]
+        if cartridge is not None:
+            line += ["--drive-folder", str(tmp_path / "shelf"), "--capacity-bytes", "100000", "--cartridge", cartridge]
+        capsys.readouterr()
+        return main(line), capsys.readouterr().out
+
+    return do
+
+
+def test_from_two_blank_cartridges_to_a_session_on_tape(wlxsf, nas):
+    nas.archive("tpcli1")
+    root = ("--nas-root", str(nas.root))
+    code, out = wlxsf("status", *root)
+    assert code == 0 and "1 of 1 not on tape" in out and "new-pair" in out
+    assert wlxsf("write", *root, cartridge="x")[0] == 3
+    assert wlxsf("new-pair", cartridge="x") == (0, "labelled WL0001A\nnext: load a blank cartridge for WL0001B\n")
+    assert wlxsf("new-pair", cartridge="y") == (0, "labelled WL0001B\n")
+    code, out = wlxsf("write", *root, cartridge="x")
+    assert code == 0 and "written and checked: archive tpcli1" in out and "next: load WL0001B" in out
+    code, out = wlxsf("write", *root, cartridge="x")
+    assert code == 3 and "next: load WL0001B" in out
+    code, out = wlxsf("write", *root, cartridge="y")
+    assert code == 0 and "next" not in out
+    code, out = wlxsf("status", *root)
+    assert code == 0 and "0 of 1 not on tape" in out and "nothing to load" in out
+
+
+def test_a_cartridge_is_marked_and_a_sentence_is_refused(wlxsf, tape):
+    wlxsf("new-pair", cartridge="x"), wlxsf("new-pair", cartridge="y")
+    assert wlxsf("mark", "WL0001A", "full", "--reason", "moved", "--place", "offsite")[0] == 0
+    assert "WL0001A: full, offsite" in wlxsf("status")[1]
+    assert wlxsf("mark", "WL0001A", "lost", "--reason", "left in a car")[0] == 2
+    assert wlxsf("mark", "WL0009A", "lost", "--reason", "missing")[0] == 1
+
+
+def test_without_a_nas_nothing_is_called_done(wlxsf, tape):
+    code, out = wlxsf("status")
+    assert code == 2 and "not checked" in out
+
+
+def test_a_foreign_cartridge_and_a_busy_drive_are_refused(wlxsf, nas, tmp_path):
+    folder = tmp_path / "shelf" / "z"
+    folder.mkdir(parents=True)
+    (folder / "holiday.mov").write_bytes(b"x")
+    code, out = wlxsf("write", "--nas-root", str(nas.root), cartridge="z")
+    assert code == 1 and "refused" in out
+    with (tmp_path / "shelf" / ".lock").open("w") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        assert "another `wlxsf tape`" in wlxsf("new-pair", cartridge="z")[1]

@@ -119,7 +119,7 @@ def test_a_run_cut_short_is_no_copy_and_the_next_makes_one(pair, nas, write, swa
         patch.setattr(run, cut_at, cut)
         with pytest.raises(KeyboardInterrupt):
             write()
-    assert Record.read(prefix).copied_to(1) == set()
+    assert not any(Record.read(prefix).copied_to(n) for n in Record.read(prefix).sets)
     assert len(write().written) == 1
     assert len(_sets(shelf, label_a)) == 2
     swap(label_b)

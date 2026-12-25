@@ -509,6 +509,10 @@ def main(argv: list[str] | None = None) -> int:
     # fix 2).
     tape_p.add_argument("--nas-root", type=Path, default=None)
 
+    from wl_xsavefile.cli import tape as tape_cli
+
+    tape_cli.add_parser(subparsers, absolute_path)
+
     try:
         args = parser.parse_args(argv)
     except SystemExit as exc:
@@ -979,6 +983,9 @@ def main(argv: list[str] | None = None) -> int:
         count = timebase.backfill_session_clocks()
         print(f"{count} session{'' if count == 1 else 's'} given the sync box's clock (amendment 48's back-fill)")
         return 0
+
+    if args.group == "tape":
+        return tape_cli.run(args)
 
     if args.group == "tape-manifest":
         from wl_xsavefile.archive.tape import staging_manifest

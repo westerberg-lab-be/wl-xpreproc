@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import datetime
 import errno
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -22,7 +23,7 @@ from wl_xsavefile.tape.cartridge import ForeignCartridge, Label, label_for
 from wl_xsavefile.tape.drive import Drive, DriveError
 from wl_xsavefile.tape.record import LIVE, Record
 from wl_xsavefile.tape.sources import Waiting, sources
-from wl_xsavefile.tape.write import FileEntry, SourceNotProven, check_set, digest_of, entries_of, write_set
+from wl_xsavefile.tape.write import FileEntry, Source, SourceNotProven, check_set, digest_of, entries_of, write_set
 
 
 class WrongCartridge(Exception):
@@ -178,19 +179,14 @@ def _begin(tape, source, entries: tuple[FileEntry, ...], set_id: int | None, pai
     return set_id, attempt
 
 
-def _recorded(tape, set_id: int) -> tuple[FileEntry, ...]:
-    return tuple(FileEntry(row["relative_path"], row["n_bytes"], row["blake3"])
-                 for row in (tape.TapeSet.File & {"set_id": set_id}).to_dicts(order_by="relative_path"))
-
-
 def _write_one(drive: Drive, tape, one: Waiting, set_id: int | None, pair: int, label: str) -> str | None:
     """One attempt, from proof to check. None when it is a good copy."""
     entries = entries_of(one.source)
     if set_id is not None:
         # Compared before writing: a source that was damaged since the first
-        # copy must not take tape on every run. Sorted as the table sorts.
-        held = {entry.relative_path: entry for entry in _recorded(tape, set_id)}
-        if held != {entry.relative_path: entry for entry in entries}:
+        # copy must not take tape on every run. By the digest, which is there
+        # also when a rebuilt record lacks the list of files.
+        if digest_of(entries) != (tape.TapeSet & {"set_id": set_id}).fetch1("digest"):
             raise SourceNotProven("the NAS copy is not what the first tape copy was made from")
     begun: dict = {}
 
@@ -235,6 +231,102 @@ def wants(record: Record, waiting: list[Waiting]) -> str | None:
     if sizes and pair is None:
         return "load a blank cartridge and run `wlxsf tape new-pair`"
     return None
+
+
+def _staged(staging: Path, set_id: int) -> Path:
+    return staging / f"wlxsf-set-{set_id}"
+
+
+def _stage(drive: Drive, tape, record: Record, label: str, staging: Path, set_ids: list[int], result: RunResult) -> None:
+    """Read sets off the loaded cartridge into `staging`, as many as its disk
+    takes. One that does not read back is recorded as a failed check: the
+    record must not go on calling it a copy."""
+    for set_id in set_ids:
+        row, final = record.sets[set_id], _staged(staging, set_id)
+        if final.exists():
+            continue
+        if shutil.disk_usage(staging).free < row.n_bytes * 1.05:
+            break
+        partial = staging / f".part-{final.name}"
+        if partial.exists():
+            shutil.rmtree(partial)  # this command's own, from a run cut short
+        copy = [one for one in record.attempts(set_id, label) if one.good][-1]
+        try:
+            shutil.copytree(drive.mount() / cartridges.SETS_DIR / copy.folder, partial)
+            entries = entries_of(Source(kind=row.kind, owner=row.owner, version=row.version, root=partial))
+            reason = None if digest_of(entries) == row.digest else "it reads back otherwise than it was written"
+        except OSError as error:  # `shutil.Error` is one
+            reason = f"it cannot be read: {error}"
+        if reason is None:
+            partial.rename(final)
+            continue
+        tape.TapeCheck.insert1({"set_id": set_id, "label": label, "attempt": copy.attempt, "checked_at": now_utc(),
+                                "good": False, "reason": reason[:255]})
+        result.failed.append(f"{row.kind} {row.owner} on {label}: {reason}")
+
+
+def replace_partner(drive: Drive, label: str, staging: Path, kind: str, *, prefix: str = DEFAULT_PREFIX) -> RunResult:
+    """One step of making `label` a new partner, by what is loaded: `label`
+    itself is read into `staging`; a blank cartridge becomes the partner; and
+    the partner takes what is staged. `RunResult.wants` says what to load
+    next, None when every set on `label` has two copies again."""
+    tape, record = _tables(prefix), Record.read(prefix)
+    kept = record.cartridges.get(label)
+    if kept is None or kept.state not in LIVE:
+        raise WrongCartridge(f"{label} is not a cartridge in a good state, so nothing can be copied from it")
+    others = [c for c in record.live(kept.pair) if c.label != label]
+    held = cartridges.read_label(drive.mount())
+    result = RunResult()
+    if held is None:
+        if others:
+            raise WrongCartridge(f"{label} has a partner, {others[0].label}: mark that lost, damaged or retired first")
+        used = {c.side for c in record.cartridges.values() if c.pair == kept.pair}
+        free = [side for side in cartridges.SIDES if side not in used]
+        if not free:
+            raise WrongCartridge(f"pair {kept.pair} has used up its labels: copy its sessions to a new pair")
+        made = label_for(kept.pair, free[0], partner_side=kept.side,
+                         made_at=now_utc().isoformat(timespec="seconds"))
+        make_cartridge(drive, made, kind, prefix)
+        if kept.state == "full":
+            mark(made.label, "full", "replaced", prefix=prefix)
+        record = Record.read(prefix)
+        others, held = [record.cartridges[made.label]], made
+    needed = [row.set_id for row in record.sets.values()
+              if label in record.copied_to(row.set_id) and len(record.copied_to(row.set_id)) < 2]
+    staging.mkdir(parents=True, exist_ok=True)
+    if held.label == label:
+        _stage(drive, tape, record, label, staging, needed, result)
+    elif others and held.label == others[0].label:
+        for set_id in needed:
+            row, root = record.sets[set_id], _staged(staging, set_id)
+            if not root.exists():
+                continue
+            one = Waiting(Source(kind=row.kind, owner=row.owner, version=row.version, root=root, digest=row.digest),
+                          now_utc(), row.n_bytes)
+            name = f"{row.kind} {row.owner} on {held.label}"
+            try:
+                reason = _write_one(drive, tape, one, set_id, row.pair, held.label)
+            except (OSError, SourceNotProven) as error:
+                reason = str(error)
+            if reason is None:
+                result.written.append(name)
+                shutil.rmtree(root)  # staged by this command, and now on tape
+            else:
+                result.failed.append(f"{name}: {reason}")
+    else:
+        raise WrongCartridge(f"{held.label} is loaded: load {label}, or a blank cartridge for its partner")
+    problem = write_index(drive, held.label, prefix)
+    if problem:
+        result.failed.append(problem)
+    record = Record.read(prefix)
+    left = [set_id for set_id in needed
+            if label in record.copied_to(set_id) and len(record.copied_to(set_id)) < 2]
+    if left:
+        if any(_staged(staging, set_id).exists() for set_id in left):
+            result.wants = f"load {others[0].label}" if others else f"load a blank cartridge for {label}'s partner"
+        else:
+            result.wants = f"load {label}"
+    return result
 
 
 def write_loaded(drive: Drive, nas_root: Path | None, nwb_shares: dict[str, Path], *,

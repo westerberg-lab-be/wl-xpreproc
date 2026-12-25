@@ -1,0 +1,105 @@
+"""The tape record read back from cartridges, when the database is lost.
+
+A cartridge's newest index holds every cartridge, set, copy and check known
+when it was written, and the files of its own sets
+(`tape/run.py::_index`). So the newest cartridge gives nearly all, and each
+other one its lists of files. What is added never contradicts what is there:
+a disagreement refuses the whole cartridge.
+
+**Holds are only told, never entered**: the index leaves out who held and
+why, and a hold is a person's (design spec
+`2026-12-25-storage-and-tape-design.md`, section 10).
+"""
+
+from __future__ import annotations
+
+import datetime
+from dataclasses import dataclass, field
+
+from wl_xsavefile.schema import DEFAULT_PREFIX
+from wl_xsavefile.tape.cartridge import INDEX_SCHEMA, latest_index, read_label
+from wl_xsavefile.tape.drive import Drive
+
+
+class Disagrees(Exception):
+    """The cartridge cannot be read into this record. Nothing was changed."""
+
+
+@dataclass
+class Rebuilt:
+    label: str
+    added: int = 0
+    without_files: list[int] = field(default_factory=list)
+    load_for_files: list[str] = field(default_factory=list)
+    holds: list[list[str]] = field(default_factory=list)
+
+
+def _moments(row: dict, *names: str) -> dict:
+    return {**row, **{name: datetime.datetime.fromisoformat(row[name]) for name in names}}
+
+
+def _rows(tape, index: dict) -> list[tuple[type, tuple[str, ...], list[dict]]]:
+    """Each table, its key, and the index's rows for it, masters first."""
+    cartridges, changes, sets, files, copies, checks = ([] for _ in range(6))
+    for one in index["cartridges"]:
+        row = _moments(one, "made_at")
+        changes += [_moments({**change, "label": one["label"]}, "changed_at") for change in row.pop("changes")]
+        cartridges.append(row)
+    for one in index["sets"] + index["elsewhere"]:
+        row = _moments(one, "chosen_at")
+        files += [{"set_id": one["set_id"], "relative_path": path, "n_bytes": size, "blake3": digest}
+                  for path, size, digest in row.pop("files", [])]
+        for copy in row.pop("copies"):
+            key = {"set_id": one["set_id"], "label": copy["label"], "attempt": copy["attempt"]}
+            copies.append(_moments({**key, "folder": copy["folder"], "begun_at": copy["begun_at"]}, "begun_at"))
+            checks += [_moments({**key, **check}, "checked_at") for check in copy["checks"]]
+        sets.append(row)
+    copy_key = ("set_id", "label", "attempt")
+    return [(tape.Cartridge, ("label",), cartridges), (tape.CartridgeChange, ("label", "changed_at"), changes),
+            (tape.TapeSet, ("set_id",), sets), (tape.TapeSet.File, ("set_id", "relative_path"), files),
+            (tape.TapeCopy, copy_key, copies), (tape.TapeCheck, (*copy_key, "checked_at"), checks)]
+
+
+def rebuild(drive: Drive, *, prefix: str = DEFAULT_PREFIX) -> Rebuilt:
+    """Add what the loaded cartridge's index knows to the tables."""
+    import datajoint as dj
+
+    from wl_xsavefile.schema import tape
+
+    tape.activate(prefix=prefix)
+    label = read_label(drive.mount())
+    index = latest_index(drive.mount()) if label is not None else None
+    if index is None:
+        raise Disagrees("the cartridge loaded has no whole index")
+    if index["schema"] != INDEX_SCHEMA or index["label"] != label.label:
+        raise Disagrees(f"its index is of {index['label']}, as {index['schema']}; this software reads {INDEX_SCHEMA} "
+                        f"of {label.label}")
+    found = Rebuilt(label=label.label, holds=index["holds"])
+    # One transaction: a refusal halfway takes everything back.
+    with dj.conn().transaction:
+        for table, key, rows in _rows(tape, index):
+            wanted = [{name: row[name] for name in key} for row in rows]
+            held = {tuple(row[name] for name in key): row
+                    for row in ((table & wanted).to_dicts() if wanted else [])}
+            new = []
+            for row in rows:
+                there = held.get(tuple(row[name] for name in key))
+                if there is None:
+                    new.append(row)
+                    continue
+                # A set may have moved to a later pair since: the later holds.
+                if table is tape.TapeSet and row["pair"] != there["pair"]:
+                    if row["pair"] > there["pair"]:
+                        tape.TapeSet.update1({"set_id": row["set_id"], "pair": row["pair"]})
+                    row = {**row, "pair": there["pair"]}
+                if any(there[name] != value for name, value in row.items()):
+                    raise Disagrees(f"{table.__name__} {', '.join(str(row[name]) for name in key)} is otherwise in the "
+                                    "record than on the cartridge")
+            table.insert(new)
+            found.added += len(new)
+    with_files = set(tape.TapeSet.File.to_arrays("set_id").tolist())
+    found.without_files = [int(n) for n in sorted(tape.TapeSet.to_arrays("set_id")) if n not in with_files]
+    if found.without_files:
+        rows = (tape.TapeCopy & [{"set_id": n} for n in found.without_files]).to_dicts()
+        found.load_for_files = sorted({row["label"] for row in rows})
+    return found
