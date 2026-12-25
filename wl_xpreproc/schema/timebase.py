@@ -16,10 +16,12 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 import datajoint as dj
 
+from wl_xpreproc.contracts.paths import EYE_SYSTEMS, OPENIRIS_SYSTEM, XEYES_SYSTEM
+from wl_xpreproc.eye import waiver
 from wl_xpreproc.schema import DEFAULT_PREFIX, core, pipeline
 
 if TYPE_CHECKING:
@@ -59,9 +61,11 @@ _KEEPS_TIME = {"syncbox": "syncbox", "nidq": "spikeglx"}
 # The systems carrying the sync box's barcodes that, under the NI's clock, are
 # fitted by them against the NI's own (part 3b-3; design spec
 # `2026-10-18-training-records-and-backup-clock-design.md`, amendment 56): the
-# box itself, from its `B` records, the eye tracker and the cameras. SpikeGLX
-# keeps the identity map and Intan its strobes, so neither is here.
-_BY_THE_NIS_BARCODES = frozenset({"syncbox", "ohdpi", "bcam"})
+# box itself, from its `B` records, the eye trackers and the cameras. SpikeGLX
+# keeps the identity map and Intan its strobes, so neither is here. wl-xeyes
+# is placed by its barcodes alone, never by an analog copy (design spec
+# `2026-12-19-xeyes-reader-design.md` sections 7.2 and 7.3).
+_BY_THE_NIS_BARCODES = frozenset({"syncbox", OPENIRIS_SYSTEM, "bcam", XEYES_SYSTEM})
 
 # 'A', 'B', 'C' or 'D' -- 'pending' retired -- or 'N', where the NI kept time
 # and its codes hold every run (part 3b-1). Design spec section 8: tier D was
@@ -588,9 +592,23 @@ class SystemTimebase(dj.Computed):
                 "session_dir"
             )
         )
-        scans = segments.scan_system(key["system"], session_dir / key["system"])
+        if key["system"] == XEYES_SYSTEM and waiver.folder_refusal(key, session_dir) is not None:
+            # A person published the session without this folder, which cannot
+            # be read as a whole (design spec `2026-12-23-eye-waiver-design.md`):
+            # no piece in it is used, though one could be read alone.
+            scans, refused = [], []
+        else:
+            scans, refused = segments.scan_system_and_refusals(key["system"], session_dir / key["system"])
         row = {**key, "time_source": "barcode", "n_barcodes_decoded": 0,
                "n_barcodes_matched": 0}
+
+        if not scans and refused:
+            # Every wl-xeyes piece was refused (the plan's ruling C18): the
+            # recording is there, so this is not `no_recording`, and
+            # `Segment.make` must still reach it to name each refusal. No
+            # scan states a rate, so the first recording's `live.json` does.
+            self.insert1({**row, "fit_status": "unfittable", "nominal_rate_hz": _live_json_rate(refused[0].path)})
+            return
 
         if not scans:
             # Device absence never blocks ingest (1c-2's rule) -- but an
@@ -630,6 +648,8 @@ class SystemTimebase(dj.Computed):
         # rate. On every system but ohdpi, and on any ohdpi recording with no
         # gaps, this is identical to the raw decode.
         decoded = [barcode for scan in scans for barcode in scan.barcodes]
+        # wl-xeyes' is its first accepted piece's, which is `live.json`'s
+        # `rate_hz` (`eye/xeyes.py::XeyesPiece.fs_hz`).
         nominal_rate_hz = scans[0].stream.fs_hz
         row["n_barcodes_decoded"] = len(decoded)
 
@@ -665,11 +685,17 @@ class SystemTimebase(dj.Computed):
         # The eye tracker under the NI, by its analog copy (amendments 77-80).
         # One eye file only: a session with more keeps 3b-3's rules, and no
         # copy is looked for (amendment 77's builder's call).
-        if clock.source == "nidq" and key["system"] == "ohdpi" and len(scans) == 1:
+        # OpenIris only: wl-xeyes' voltage copy comes later, and its piece is
+        # placed by barcode alone (design spec
+        # `2026-12-19-xeyes-reader-design.md` section 7.3).
+        if clock.source == "nidq" and key["system"] == OPENIRIS_SYSTEM and len(scans) == 1:
             self._make_by_copy(key, row, scans[0], session_dir, clock, reference, nominal_rate_hz)
             return
 
-        self.insert1(self._by_barcodes(row, scans, clock, reference, nominal_rate_hz)[0])
+        fitted = self._by_barcodes(row, scans, clock, reference, nominal_rate_hz)[0]
+        self.insert1(fitted)
+        if key["system"] == XEYES_SYSTEM:
+            _note_rate_off(fitted)
 
     def _by_barcodes(self, row: dict, scans: list, clock, reference: dict, nominal_rate_hz: float) -> tuple:
         """The row the barcode path gives, and its rate fit, or None where the
@@ -821,6 +847,34 @@ class SystemTimebase(dj.Computed):
         )
 
 
+def _live_json_rate(piece: Path) -> float | None:
+    """The `rate_hz` of the `live.json` beside a wl-xeyes piece's virtual path
+    (`<xeyes>/<n>/<r>`), or None where it cannot be read: a refused
+    recording's `live.json` may be the reason it was refused."""
+    import json
+
+    try:
+        return float(json.loads((piece.parent / "live.json").read_text(encoding="utf-8"))["rate_hz"])
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+
+
+def _note_rate_off(row: dict) -> None:
+    """A warning, never a refusal (design spec
+    `2026-12-19-xeyes-reader-design.md` section 15.4): where a fitted
+    wl-xeyes rate is further from `live.json`'s `rate_hz` than the rig
+    clock's limit, `events/rigtiming.py::RIG_CLOCK_DRIFT_LIMIT_PPM`, one
+    `core.EyeRecordingNote` `rate_off` says both rates and how far apart they
+    are, where `""`: the session's, not one recording's. The fit stands."""
+    from wl_xpreproc.events.rigtiming import RIG_CLOCK_DRIFT_LIMIT_PPM
+
+    if row["fit_status"] != "fitted" or abs(row["drift_ppm"]) <= RIG_CLOCK_DRIFT_LIMIT_PPM:
+        return
+    text = (f"the fitted rate, {row['fitted_rate_hz']:.3f} a second, is {row['drift_ppm']:+.0f} ppm from "
+            f"live.json's rate_hz, {row['nominal_rate_hz']:g} a second: more than {RIG_CLOCK_DRIFT_LIMIT_PPM} ppm")
+    core.insert_eye_notes(row, [("rate_off", "", text)])
+
+
 def copy_identity(scan, session_dir: Path) -> tuple[str, int, int]:
     """The eye file a copy's placement belongs to, as `SystemTimebase.Copy`
     records it and `Segment.make` checks it (fix round 2): its path within the
@@ -939,6 +993,77 @@ def _carried_lag(rig: str, session_datetime) -> tuple | None:
     return latest["lag_s"], latest["session_datetime"]
 
 
+def _openiris_session(session_key: dict) -> bool:
+    """True where the session's eye tracker is OpenIris (`eye.eye_system`).
+    False where it is not, or where the disk names both trackers, a fault
+    `eye_system` raises and nothing here chooses between."""
+    from wl_xpreproc.schema import eye
+
+    try:
+        return eye.eye_system(session_key) == OPENIRIS_SYSTEM
+    except ValueError:
+        return False
+
+
+def eye_faults(session_key: dict, session_dir: Path | None, fits: list[dict], failing: list[dict]) -> list[waiver.Fault]:
+    """The session's eye faults that hold it at tier D, waived or not (design
+    spec `2026-12-23-eye-waiver-design.md` section 3), in the words each is
+    refused in now. `failing` is its rejected files that fail it. An eye
+    tracker that recorded nothing is one, unless it is a stray `xeyes/`
+    beside OpenIris's data, which fails nothing.
+
+    `session_dir` is None for a session whose files are freed: the stored rows
+    alone are read, so a stray `xeyes/` is one beside any OpenIris file that
+    was placed or rejected, and a waived folder is not looked at."""
+    session = {k: session_key[k] for k in pipeline.Session.primary_key}
+    faults = waiver.piece_faults(failing, (core.EyeRecordingNote & session).to_dicts())
+    for fit in fits:
+        system = fit["system"]
+        if system not in EYE_SYSTEMS or fit["fit_status"] != "no_recording":
+            continue
+        if system == XEYES_SYSTEM and (_openiris_session(session) if session_dir is not None else any(
+                len(table & session & {"system": OPENIRIS_SYSTEM}) for table in (core.Segment, core.RejectedSegment))):
+            continue
+        refused = (waiver.folder_refusal(session, session_dir)
+                   if system == XEYES_SYSTEM and session_dir is not None else None)
+        faults.append(waiver.Fault(system, "", waiver.NO_RECORDING, waiver.NO_RECORDING_WORDS) if refused is None
+                      else waiver.Fault(system, "", waiver.FOLDER_UNREADABLE, refused))
+    return faults
+
+
+def _left_outside(rejected: list[dict], source: str | None) -> list[dict]:
+    """The rejected files left out and named without failing the session: all
+    of them under lab time, which places no system (section 6.4), and under
+    the NI's clock those whose barcodes the NI did not record (amendment 57)."""
+    from wl_xpreproc.timebase import segments
+
+    return [row for row in rejected
+            if source == "lab" or (source == "nidq" and row["reason"] == segments.OUTSIDE_COVERED_SPAN)]
+
+
+def stored_eye_faults(session_key: dict, *, freed: bool = False) -> list[waiver.Fault]:
+    """`eye_faults` of a landed session, from its stored rows; `freed`, never
+    looking at its folder."""
+    from wl_xpreproc.schema import ingest
+
+    session = {k: session_key[k] for k in pipeline.Session.primary_key}
+    session_dir = None if freed else Path((ingest.Ingestion & session).fetch1("session_dir"))
+    source = next(iter((SessionClock & session).to_arrays("source").tolist()), None)
+    rejected = (core.RejectedSegment & session).to_dicts()
+    outside = _left_outside(rejected, source)
+    return eye_faults(session, session_dir, (SystemTimebase & session).to_dicts(),
+                      [row for row in rejected if row not in outside])
+
+
+class _Measured(NamedTuple):
+    """What `TimingProvenance` found of one session: its row, its `Bridge`
+    rows, and what fails its timing check, in words."""
+
+    row: dict
+    bridges: list[dict]
+    holds: list[str]
+
+
 @schema
 class TimingProvenance(dj.Computed):
     definition = f"""
@@ -1010,6 +1135,27 @@ class TimingProvenance(dj.Computed):
         return pipeline.Session & ingest.Ingestion
 
     def make(self, key: dict) -> None:
+        """Measure the session (`_measured`) and store what it found."""
+        found = self._measured(key)
+        self.insert1(found.row)
+        if found.bridges:
+            self.Bridge.insert(found.bridges)
+
+    def retime(self, key: dict) -> tuple[str, list[str]]:
+        """Measure a session that has its row again, and update that row in
+        place: its tier now, and what still fails its timing check, in words.
+        For `wlxpp waive-eye` alone (design spec
+        `2026-12-23-eye-waiver-design.md` section 5), whose waiver changes
+        which eye pieces are left out and nothing else, so `Bridge` stands.
+
+        Updated, never deleted and made again: `timebase/clock.py::
+        landed_facts` reads the row to know the session was timed, and one
+        missing even briefly could be given another clock."""
+        found = self._measured({k: key[k] for k in self.primary_key})
+        self.update1(found.row)
+        return found.row["tier"], found.holds
+
+    def _measured(self, key: dict) -> _Measured:
         """Record parent spec section 4.7's timing metrics, and resolve the
         tier.
 
@@ -1096,8 +1242,7 @@ class TimingProvenance(dj.Computed):
         # by the NI's barcodes (`time_source` 'barcode'): with no reference
         # nothing is outside it (the plan's decision 2), whatever a file's
         # reason says.
-        outside = [row for row in rejected
-                   if under_lab or (under_the_ni and row["reason"] == segments.OUTSIDE_COVERED_SPAN)]
+        outside = _left_outside(rejected, clocks[0]["source"] if clocks else None)
         left_out = {
             fit["system"] for fit in fits
             if fit["fit_status"] == "unfittable" and fit["time_source"] == "barcode"
@@ -1105,18 +1250,53 @@ class TimingProvenance(dj.Computed):
             and all(row["reason"] == segments.OUTSIDE_COVERED_SPAN
                     for row in rejected if row["system"] == fit["system"])
         } | ({fit["system"] for fit in fits if fit["fit_status"] == "unfittable"} if under_lab else set())
+        # A stray `xeyes/` folder beside OpenIris's data (the xeyes reader's
+        # final review, I1): landing gives it an `AcquisitionSystem` row, and
+        # it recorded nothing, but the session's tracker is OpenIris
+        # (`eye.eye_system`, by landing's own `has_eye_data`), so it is left
+        # out, never failed, and the tier comes from the other systems. A
+        # declared wl-xeyes that recorded nothing, with no other eye tracker,
+        # stays a failure, as any declared device that recorded nothing is.
+        if any(fit["system"] == XEYES_SYSTEM and fit["fit_status"] == "no_recording" for fit in fits) \
+                and _openiris_session(session_key):
+            left_out.add(XEYES_SYSTEM)
+
+        # What a person waived (design spec `2026-12-23-eye-waiver-design.md`
+        # section 5): an eye piece refused or rejected, or an eye tracker that
+        # recorded nothing, is left out and named, not failed, while it is
+        # refused in the words it was waived in. The eye trackers' alone
+        # (`eye/waiver.py::piece_faults`), so a waiver never excuses another
+        # system's file. An eye tracker with no piece placed is left out too,
+        # where each of its pieces is waived or already outside.
+        failing = [row for row in rejected if row not in outside]
+        waived = waiver.covered(session_key, eye_faults(session_key, session_dir, fits, failing))
+        waived_pieces = {(fault.system, fault.piece) for fault in waived if fault.piece}
+        failing = [row for row in failing if (row["system"], row["file_path"]) not in waived_pieces]
+        left_out |= {fault.system for fault in waived if not fault.piece}
+        left_out |= {fit["system"] for fit in fits
+                     if fit["fit_status"] == "unfittable"
+                     and any(system == fit["system"] for system, _piece in waived_pieces)
+                     and not any(row["system"] == fit["system"] for row in failing)}
 
         # A timing check failed if any present system could not be fitted, or
         # if any file was rejected. Both are failures of THIS phase's own
         # checks, unrelated to any of TierInputs' own fields and unchanged
         # from before 1c-5, but for what amendment 57 leaves out.
-        failed = len(aligned) + len(left_out) < len(systems) or len(rejected) > len(outside)
+        failed = len(aligned) + len(left_out) < len(systems) or bool(failing)
+        # The same failures in words, for the person who waived one of several
+        # (`retime`).
+        fitted = {fit["system"] for fit in aligned}
+        holds = [f"{row['system']} file {row['file_path']} is rejected: {row['reason']}" for row in failing]
+        holds += [f"{system} has no fitted clock" for system in sorted(system_names - fitted - left_out)
+                  if not any(row["system"] == system for row in failing)]
 
         # And if the eye tracker's copy measured a lag that fails amendment
         # 79's checks: below 0 or past the ceiling, or a corrected copy more
         # than a frame off the barcodes over the span.
         copies = (SystemTimebase.Copy * SystemTimebase.proj("nominal_rate_hz") & session_key).to_dicts()
-        failed = failed or any(copy_fails(copy, copy["nominal_rate_hz"]) for copy in copies)
+        if any(copy_fails(copy, copy["nominal_rate_hz"]) for copy in copies):
+            failed = True
+            holds.append("the eye tracker's analog copy failed its checks")
 
         # And if the box lost code words of session time where they mattered:
         # in a measured run, or by a desync no code word follows, after which
@@ -1137,7 +1317,9 @@ class TimingProvenance(dj.Computed):
             runs = measured_runs(session_key)
             try:
                 session = bridges.bridged_session(session_dir)
-                failed = failed or session.fails_the_timing_check(runs)
+                if session.fails_the_timing_check(runs):
+                    failed = True
+                    holds.append("the sync box lost records in a run")
             except (FileNotFoundError, ValueError):
                 pass
             else:
@@ -1409,6 +1591,14 @@ class TimingProvenance(dj.Computed):
         # the set the stream's cut keeps (`events/rigtrials.py`), so agreeing
         # codes earn C and a disagreement D (the controller's ruling, the
         # kiosk intake's Task 8 fix round 1). None where it has no lines.
+        # The same distinct trial numbers on both sides, so a line written
+        # twice is one trial (the deferred minor B7), and equal counts of
+        # different numbers are no agreement (the review's M1); None where the day's lines hold
+        # no trial: nothing to cross-check earns nothing, as a session with no
+        # task file earns nothing (the deferred minor B8). A rig session whose
+        # task file lists no trial and whose codes frame none earns nothing
+        # either (`events.agreement.task_file_agreement`, the owner's ruling of
+        # 2026-12-19).
         from wl_xpreproc.contracts.kiosk import read_kiosk_day
 
         trial_count_agreement = None
@@ -1417,16 +1607,20 @@ class TimingProvenance(dj.Computed):
             from wl_xpreproc.events.rigtrials import read_rig_trials
 
             kiosk_lines = None if under_the_ni else read_rig_trials(session_dir, session_key["subject"])
-            if kiosk_lines is not None:
-                trial_count_agreement = len(kiosk_lines.trials) == len(pipeline.trial.Trial & session_key)
+            lined = {trial.number for trial in kiosk_lines.trials} if kiosk_lines is not None else set()
+            if lined:
+                coded = set((pipeline.trial.Trial & session_key).to_arrays("trial_id").tolist())
+                trial_count_agreement = lined == coded
         elif task_file.is_file() and not under_the_ni:
             try:
                 task_trials = SyntheticTaskFileReader().trials(task_file)
             except UnsupportedTaskFile:
                 trial_count_agreement = None
             else:
+                from wl_xpreproc.events.agreement import task_file_agreement
+
                 n_trials_from_codes = len(pipeline.trial.Trial & session_key)
-                trial_count_agreement = len(task_trials) == n_trials_from_codes
+                trial_count_agreement = task_file_agreement(len(task_trials), n_trials_from_codes)
 
         # -- camera_trigger_count: the bcam sidecar versus frames actually
         # received. `None` with no bcam system at all -- nothing measured, not
@@ -1472,7 +1666,9 @@ class TimingProvenance(dj.Computed):
         else:
             tier = "D" if failed else agreement.resolve_tier(inputs)
 
-        self.insert1(
+        if tier == "D" and not holds:
+            holds.append("its event codes, trials and records do not earn a better tier")
+        return _Measured(
             {
                 **key,
                 "tier": tier,
@@ -1506,10 +1702,10 @@ class TimingProvenance(dj.Computed):
                 "decode_errors": decode_errors,
                 "covered_start_s": None if covered_span is None else covered_span[0],
                 "covered_end_s": None if covered_span is None else covered_span[1],
-            }
+            },
+            [] if bridged is None else _bridge_rows(key, bridged),
+            holds,
         )
-        if bridged is not None:
-            self.Bridge.insert(_bridge_rows(key, bridged))
 
 
 def _bridge_rows(key: dict, session: SyncBoxSession) -> list[dict]:
@@ -1641,6 +1837,47 @@ def backfill_session_clocks() -> int:
     SessionClock.insert([{**key, "source": "syncbox", "reason": BACKFILL_REASON} for key in sessions],
                         allow_direct_insert=True, skip_duplicates=True)
     return len(sessions)
+
+
+@schema
+class XeyesCrossCheck(dj.Computed):
+    definition = """
+    # Each placed wl-xeyes piece's own promised times against where the barcode put its rows (design spec
+    # `2026-12-19-xeyes-reader-design.md` section 7.4). A row outside the bound is a warning, never a refusal and
+    # never a tier input. Key: (subject, session_datetime, system, segment_id).
+    -> core.Segment
+    ---
+    n_rows               : int unsigned
+    max_residual_us=null : double
+    bound_us             : double     # one image period
+    within=null          : bool
+    """
+
+    @property
+    def key_source(self):
+        return core.Segment & {"system": XEYES_SYSTEM}
+
+    def make(self, key: dict) -> None:
+        """Fit the piece's promised `mid_ns` to its placed times (`timebase/cross_check.py`). A piece's rows
+        are read in arrays: it can be 43 million of them."""
+        from wl_xpreproc.eye.xeyes import open_recording
+        from wl_xpreproc.schema import eye as eye_schema
+        from wl_xpreproc.schema import ingest
+        from wl_xpreproc.timebase.cross_check import cross_check
+
+        session_dir = Path((ingest.Ingestion & {k: key[k] for k in pipeline.Session.primary_key}).fetch1("session_dir"))
+        segment = (core.Segment & key).fetch1()
+        recording_number = segment["segment_id"].partition("/")[0]
+        (piece,) = [p for p in open_recording(session_dir / XEYES_SYSTEM / recording_number).pieces()
+                    if p.segment_id == segment["segment_id"]]
+        period_s = 1.0 / piece.fs_hz
+        result = cross_check(eye_schema.row_session_times(segment, piece.offsets()), piece.mid_ns(),
+                             piece.mid_error_ns(), piece.promised(), period_s)
+        self.insert1({
+            **key, "n_rows": result.n_rows,
+            "max_residual_us": None if result.max_residual_s is None else result.max_residual_s * 1e6,
+            "bound_us": period_s * 1e6, "within": result.within,
+        })
 
 
 def activate(prefix: str = DEFAULT_PREFIX) -> None:

@@ -392,16 +392,21 @@ status:
   # Was `c8c88b8` until the one-pass eye read's and public-visibility merge `b78f3f2` on 2026-12-12.
   # Was `b78f3f2` until the xcon-asks and manifest-demo merge `cc7eb6e` on 2026-12-13.
   # Was `cc7eb6e` until the kiosk intake's merge `0ea3c62` on 2026-12-14.
+  # Was `0ea3c62` until the kiosk minors' merge `321ade0` on 2026-12-19.
+  # Was `321ade0` until the kiosk drinker fix's merge `7e0f6f7` on 2026-12-20.
+  # Was `7e0f6f7` until the Python 3.13-only merge `20561b0` on 2026-12-23.
+  # Was `20561b0` until the wl-xeyes reader's and score-limit merges `6bdcef4` on 2026-12-23.
   # Quoted: an all-digit SHA is otherwise read by YAML as an integer.
-  describes: "0ea3c62"
+  describes: "6bdcef4"
 
 learnings:
   - at: docs/learnings.md
-    topics: [ci, linux, testing, processes, nwb, fixtures, kiosk, timing]
+    topics: [ci, linux, testing, processes, nwb, fixtures, kiosk, timing, datajoint, mysql, migrations, eye, dependencies]
     what: >-
       What this repository paid to learn: Linux ps cutting command lines to
       $COLUMNS (use ps -ww), and trigonometric floats differing on CI's Linux
-      runners, each with how to prove a fix where macOS cannot; a wl-xcon
+      runners, each with how to prove a fix where macOS cannot; a neural
+      network's scores needing a wider limit than times there; a wl-xcon
       subject longer than element-animal's eight characters; nwbinspector
       refusing a session dated in the future; the guardrail scan flagging
       importlib; git add skipping ignored fixtures while local tests read
@@ -420,14 +425,40 @@ learnings:
       join before its cut sees the decode error, so a test sends it
       malformed into both the card and the log; and the NWB file's notes
       living in its published description, not the .nwb, so a notes change
-      moves no frozen file; and a digest pinned over every field of a
-      record that a concurrent branch added fields to, failing at merge
-      with no conflict to show it.
+      moves no frozen file; DataJoint 2.3 giving a key-copied child an empty
+      column comment rather than its parent's :enum(...):, so an enum
+      migration rewrites the comment only where it has one; and system being
+      a reserved word in MySQL 8, so raw SQL backquotes it; U'n'Eye at 1000
+      a second halved to its network's 500 Hz, measured on the Andersson
+      recordings upsampled (recall 0.989 and 0.993 against 0.985 and 0.987
+      native, timing unchanged; told 1000 Hz it ends saccades 7 ms later),
+      ruled resample, to be re-measured on real 1000 a second recordings,
+      with scipy's decimate padding by zeros so its result moved with where
+      the eye points (pad by the line), and a 2 ms bound against the coders
+      that the network fails at its own rate (compare against the native
+      run); and dj.U refusing a list as its restriction; and two OpenIris
+      files of one session measuring their rates a last digit apart, so
+      pieces share a rate within the rig clock's 1000 ppm, not by equality;
+      and core.Segment.n_samples counting a dropped frame's hole, so an eye
+      piece's rows come from session_pieces, never from n_samples; and
+      CI's unpinned torch reaching 2.16, which
+      refuses U'n'Eye's 2020 networks under weights_only=True while the
+      local interpreters' older torch reads them; and a kiosk opening
+      with an empty roster, which the synthetic kiosk hid by writing it
+      equal to the enrolled animals; and a disk fault's words naming the
+      file's full path, which reached the listing and the NWB notes; and
+      a command that repaired a landed session in place leaving coverage
+      rows, a running archive and a daemon pass behind it wrong, so list
+      everything below what it changes or land the session again; and 0
+      probes read from a folder whose .ap.meta was lost looking the same
+      as no probe recorded; and a digest
+      pinned over every field of a record that a concurrent branch added
+      fields to, failing at merge with no conflict to show it.
 
 tools:
   - name: kiosk-lane-whole-lines
     at: wl_xpreproc/events/kiosk.py
-    topics: [kiosk, records, wl-xcon]
+    topics: [kiosk]
     what: >-
       wl-xcon's reader's rule for a kiosk lane's own record file
       (record.whole_lines, with behind, line_of and unwritten): the file's
@@ -451,10 +482,13 @@ builds_on: [dws, mws]
 
 third_party:
   - name: python
-    constraint: ">=3.11"
+    constraint: ">=3.13"
     why: >-
-      3.11 is the floor wl-sync also supports; 3.13 is what Fedora ships on the
-      preprocessing server. CI tests both ends.
+      The lab tests one Python, the one its machines run (the owner's rule of
+      2026-12-20, wl-orchestrator learnings/python-version.md). Fedora ships
+      3.13 on the preprocessing server, and every stage runs in a container.
+      The 3.11 floor this replaced had no machine behind it: it was kept
+      because wl-sync supported 3.11, and wl-sync kept it for this package.
   - name: numpy
     constraint: ">=1.26"
     why: >-
@@ -471,6 +505,19 @@ third_party:
       (numba below): numba 0.67 declares numpy<2.6,>=1.22, so a numpy
       release past 2.5 waits on a numba release that admits it. The ceiling
       is numba's, and this constraint does not restate it.
+  - name: blake3
+    constraint: ">=1.0,<2"
+    why: >-
+      Every checksum the package writes or verifies: ingest's DoneMarker v1
+      sums (contracts/done.py, ingest/watcher.py), the archive's copies and
+      their verification and rehydration (archive/store.py, verify.py,
+      rehydrate.py), wl-xcon's closed-session xcon/DONE (which wl-xcon declares with the
+      same package), and the behaviour-camera sidecar, whose frozen interface
+      (spec section 4.6) already specified `checksum: <blake3>` before ingest
+      existed. Measured 2026-08-15 at 1.83 GB/s against hashlib.blake2b's
+      1.15 GB/s, so a 360 GB session verifies in about 3.3 minutes. Wheels exist
+      for cp311 and cp313, which CI runs. The bound is the one pyproject.toml
+      carries; nothing above 1.x has been checked.
   - name: scipy
     constraint: ">=1.17"
     why: >-
@@ -921,10 +968,15 @@ publishes:
       (trial_in_animal, identity_source, lab_day), rig_outcome's left and
       animal_changed (in no condition's count), and the identity's
       kiosk_session and lab_day ('' for a rig's session). Layout 3 is layout
-      2 with more than one eye map per session: two columns of trials
-      (mapping_version, interlude), two of eye_calibration, and the rig's
-      eye_map_log. Files already published stay layout 1. Units (Kilosort
-      output) are still planned. Read it through nwb-reader, not by path.
+      2 with a wl-xeyes session's eye: the pupil in mm (pupil_mm, one
+      column), each eye's marks beside its validity table (eye_marks_{eye}),
+      coarse (pupil - P1) raw and calibrated (coarse_raw_{eye},
+      gaze_coarse_{eye}) with its own calibration_coarse and
+      validity_coarse_{eye}, and the pieces and gaps (eye_pieces); its notes
+      name each piece's barcode cross-check, the recording's notes and
+      session over. An OpenIris file is layout 2's in all but its number.
+      Files already published keep their layout. Units (Kilosort output) are
+      still planned. Read it through nwb-reader, not by path.
 
   - name: nwb-reader
     kind: python-model
@@ -948,8 +1000,8 @@ publishes:
       sessions and a reference session grafted onto synthetic sync-box
       sessions, a replacement, an eye session with every detector, a demo,
       and one session's two montages; v2/: a kiosk animal's lab day; v3/: a
-      session whose eye was calibrated again partway), each with
-      expected.json, what the
+      wl-xeyes session, fine and coarse both calibrated), each
+      with expected.json, what the
       reader returned when it was frozen, and inputs.json, how it was built.
       wl-xeval's ask P2. Versioned, and never edited once published.
 
@@ -1002,3 +1054,11 @@ consumes:
       PAYLOAD_WORD_COUNTS rather than importing it. New task events are
       requested there and never added here. When wl-xtasks ships a package this
       becomes a `requires` edge with a commit pin, the way wl-sync already is.
+  - name: xeyes-files
+    why: >-
+      The xeyes-files format wl-xeyes writes (live.json, live.bin,
+      events.jsonl, exchanges.bin, settings.jsonl, per recording) is what the
+      eye-tracker reader reads. tests/fixtures/xeyes/ holds wl-xeyes' own
+      goldens of version 1, the frozen one, copied unedited at
+      7660a049f72deb92f1192e6775c30e1d0941f5c9 (see its PROVENANCE.md). The
+      reader accepts version 1 and no other.

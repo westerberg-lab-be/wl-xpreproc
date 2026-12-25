@@ -80,12 +80,19 @@ class _Copy:
 class _Assessment:
     blockers: list[str] = field(default_factory=list)
     copies: list[_Copy] = field(default_factory=list)
-    # Files no recorded digest names, each with its place in a copy and that
-    # copy: compared with the archive by `free_kiosk` alone.
-    unrecorded: list[tuple[str, str, _Copy]] = field(default_factory=list)
+    # Files no recorded digest names, each with its place in a copy and every
+    # copy holding it: compared with each copy's archive by `free_kiosk`
+    # alone, since every copy holding one must agree (the deferred minor A2).
+    unrecorded: list[tuple[str, str, list[_Copy]]] = field(default_factory=list)
     # The leftovers archive's row and what it recorded, when there is one.
     leftovers: dict | None = None
     leftover_files: dict[str, str] = field(default_factory=dict)
+
+
+#: What a disagreement between archived copies asks of a person: nothing a
+#: later scan does clears it (the review's M2).
+DISAGREE_NEXT = ("Waiting will not clear this: the copies were archived from this one folder, so a person must find "
+                 "out why they differ before the folder can be freed")
 
 
 def _shown(names: list[str]) -> str:
@@ -266,7 +273,9 @@ def _assess(kiosk_dir: Path, prefix: str) -> _Assessment:
     uncovered: dict[str, list[str]] = {}
     drinkers: list[str] = []
     laneless: list[str] = []
-    to_hash: list[tuple[str, set[str]]] = []
+    # Each file to hash, with what each copy holding it recorded: every one
+    # must have recorded its bytes now (the deferred minors A2 and A5).
+    to_hash: list[tuple[str, list[tuple[str, str]]]] = []
     for relative in files:
         if relative in skipped:
             continue
@@ -279,7 +288,8 @@ def _assess(kiosk_dir: Path, prefix: str) -> _Assessment:
         elif top in drinker_names:
             # No day copy carries it: held only by the leftovers archive.
             if relative in found.leftover_files:
-                to_hash.append((relative, {found.leftover_files[relative]}))
+                to_hash.append((relative, [("the kiosk folder's leftovers archive",
+                                            found.leftover_files[relative])]))
             elif found.leftovers is None:
                 if top not in drinkers:
                     drinkers.append(top)
@@ -303,30 +313,49 @@ def _assess(kiosk_dir: Path, prefix: str) -> _Assessment:
             holding = [copy for copy in holders if place == XCON_MANIFEST_COPY
                        or any(path.startswith(folder + "/") for path in copy.recorded)]
             if holding:
-                found.unrecorded.append((relative, place, holding[0]))
+                found.unrecorded.append((relative, place, holding))
             else:
                 uncovered.setdefault(top, []).append(relative)
             continue
-        digests = {copy.recorded[place] for copy in holders if place in copy.recorded}
+        digests = [(copy.where, copy.recorded[place]) for copy in holders if place in copy.recorded]
         if digests:
             to_hash.append((relative, digests))
         else:
             uncovered.setdefault(top, []).append(relative)
     found.blockers += [f"{name} has an xcon/ and no manifest, and the kiosk's session log does not name it an "
                        "animal with no lane: none of its days can land" for name in laneless]
-    found.blockers += [f"a drinker's doses ({drinker}) are in no archive yet: the daemon archives the kiosk "
-                       "folder's leftovers once every animal-day copied from it is archived" for drinker in drinkers]
+    failed = leftovers_failure(kiosk_dir) if drinkers else None
+    if failed:
+        # The daemon made it and it failed verification, on every pass since:
+        # said, with why, rather than as an archive still to be made (the
+        # deferred minor A3, the re-review's N5).
+        found.blockers.append(f"the kiosk folder's leftovers archive failed verification, so the drinker's doses "
+                              f"({', '.join(drinkers)}) are in no verified archive: {failed}")
+    else:
+        found.blockers += [f"a drinker's doses ({drinker}) are in no archive yet: the daemon archives the kiosk "
+                           "folder's leftovers once every animal-day copied from it is archived"
+                           for drinker in drinkers]
     found.blockers += [f"{top}/: {len(names_)} file(s) are in no archived, verified copy: {_shown(names_)}"
                        for top, names_ in uncovered.items()]
     if found.blockers:
         return found
 
     changed: dict[str, list[str]] = {}
+    disagree: list[str] = []
     for relative, digests in to_hash:
-        if blake3_file(kiosk_dir / relative) not in digests:
+        now = blake3_file(kiosk_dir / relative)
+        apart = [where for where, digest in digests if digest != now]
+        if len(apart) == len(digests):
             changed.setdefault(relative.partition("/")[0], []).append(relative)
+        elif apart:
+            # Every copy holding a file must hold it as it is: one that
+            # recorded other bytes means the shared record changed between
+            # copies, which a person must look at before the folder goes.
+            disagree.append(f"{relative} differs from what {_shown(apart)} recorded, though the other copies "
+                            f"recorded it as it is: the copies disagree. {DISAGREE_NEXT}")
     found.blockers += [f"{top}/: {len(names_)} file(s) differ from what their archived copies recorded: "
                        f"{_shown(names_)}" for top, names_ in changed.items()]
+    found.blockers += disagree
     return found
 
 
@@ -377,18 +406,35 @@ def free_kiosk(kiosk_dir: Path, *, nas_root: Path, prefix: str = DEFAULT_PREFIX,
     # A same-size or any edit to a file no digest names would otherwise be
     # freed unseen: `free_session`'s third check, for the kiosk folder's own
     # copy of each. A rebuild that raises is a disagreement, not a crash.
-    changed = []
-    for relative, place, copy in found.unrecorded:
-        artifact = artifacts[(copy.key["subject"], copy.key["session_datetime"])]
-        try:
-            same = blake3_file(kiosk_dir / relative) == hash_reconstruction(artifact, place)
-        except Exception:  # noqa: BLE001 -- nothing is changed yet, and the refusal says so
-            same = False
-        if not same:
-            changed.append(relative)
-    if changed:
-        raise Refused(f"{len(changed)} file(s) no marker names differ from the archive's copy of them, so "
-                      f"freeing would lose them: {_shown(changed)}")
+    # Every copy holding such a file is compared, not the first alone: a copy
+    # that differs means the folder and the copies disagree, and the refusal
+    # names that copy (the deferred minor A2). A file every copy holds
+    # otherwise would be lost; one only some copies hold otherwise is kept as
+    # it is by the rest, so the refusal says the copies disagree instead, and
+    # each counts once however many copies hold it (the review's M2).
+    lost: list[str] = []
+    disagree = []
+    for relative, place, holding in found.unrecorded:
+        now = blake3_file(kiosk_dir / relative)
+        apart = []
+        for copy in holding:
+            artifact = artifacts[(copy.key["subject"], copy.key["session_datetime"])]
+            try:
+                same = now == hash_reconstruction(artifact, place)
+            except Exception:  # noqa: BLE001 -- nothing is changed yet, and the refusal says so
+                same = False
+            if not same:
+                apart.append(copy.where)
+        if len(apart) == len(holding):
+            lost.append(relative)
+        elif apart:
+            disagree.append(f"{relative} (in {_shown(apart)})")
+    if lost:
+        raise Refused(f"{len(lost)} file(s) no marker names differ from every archived copy of them, so freeing "
+                      f"would lose them: {_shown(lost)}")
+    if disagree:
+        raise Refused(f"{len(disagree)} file(s) no marker names differ between the archived copies, the kiosk "
+                      f"folder's matching another copy's: {_shown(disagree)}. {DISAGREE_NEXT}")
 
     bytes_freed = sum(path.stat().st_size for path in kiosk_dir.rglob("*") if path.is_file())
     remove_through_staging(
@@ -427,11 +473,36 @@ LEFTOVERS_AREA = "_kiosk"
 @dataclass(frozen=True)
 class LeftoversOutcome:
     """`archive_leftovers`' result: where the artifact was published, each
-    file's verdict, and whether all matched (the row is written only then)."""
+    file's verdict, and whether all matched (the row is written only then);
+    and, when not, why."""
 
     artifact_path: Path
     verdicts: list
     all_matched: bool
+    reason: str = ""
+
+
+#: What a failed leftovers archive leaves in its work folder on scratch, beside
+#: what it staged: why it failed. The folder is kept on a failure, as a
+#: session's `.archiving` folder is, and removed with it on a success, so the
+#: note says why the latest attempt failed, for as long as none has passed.
+LEFTOVERS_FAILED = "verification-failed.txt"
+
+
+def leftovers_work(kiosk_dir: Path) -> Path:
+    """The scratch folder `archive_leftovers` stages and writes the store in,
+    beside the kiosk folder."""
+    return Path(kiosk_dir).parent / f".{Path(kiosk_dir).name}.leftovers"
+
+
+def leftovers_failure(kiosk_dir: Path) -> str | None:
+    """Why the kiosk folder's latest leftovers archive failed verification,
+    from the note it left (`LEFTOVERS_FAILED`), or None where none failed or
+    the note cannot be read."""
+    try:
+        return (leftovers_work(kiosk_dir) / LEFTOVERS_FAILED).read_text(encoding="utf-8").strip() or None
+    except OSError:
+        return None
 
 
 #: What a drinker's folder may hold: wl-xcon files the doses of an animal
@@ -443,11 +514,14 @@ _DRINKER_FILES = frozenset({f"{_XCON}/doses.jsonl", f"{_XCON}/{_DONE}"})
 
 def drinker_folders(kiosk_dir: Path) -> set[str]:
     """The folders of `kiosk_dir` that are a drinker's by wl-xcon's own
-    record: named on the session log's `opened` row's `roster`, named by no
-    `lane_opened` row's `animal` (an animal with no lane), holding no
-    manifest, and holding its doses alone (`_DRINKER_FILES`). wl-xcon
-    (3cbac978, `kiosk.py`) writes both rows, and so does the synthetic
-    kiosk. Any other folder outside the kiosk's shared folders and its
+    record: one of the kiosk's group, named by no `lane_opened` row's
+    `animal` (an animal with no lane), holding no manifest, and holding its
+    doses alone (`_DRINKER_FILES`). The group is the `opened` row's
+    `enrolled`, with its `roster`: wl-xcon opens a kiosk with an empty roster
+    unless the console names animals, any enrolled face may work, and a
+    roster names only enrolled animals (`identity.Group.may_work` and
+    `link.py`'s open check, b4aae09e; its XC-790). wl-xcon (3cbac978,
+    `kiosk.py`) writes both rows, and so does the synthetic kiosk. Any other folder outside the kiosk's shared folders and its
     animals' is no drinker, whatever it holds (the controller's ruling on
     the re-review's N1)."""
     from wl_xpreproc.contracts.animals import same_animal
@@ -458,14 +532,15 @@ def drinker_folders(kiosk_dir: Path) -> set[str]:
     kiosk_dir = Path(kiosk_dir)
     rows = [row for row in session_log_rows(kiosk_dir) if isinstance(row, dict)]
     opened = next((row for row in rows if row.get("kind") == "opened"), None)
-    roster = [name for name in (opened or {}).get("roster") or [] if isinstance(name, str)]
+    group = [name for key in ("enrolled", "roster") for name in (opened or {}).get(key) or []
+             if isinstance(name, str)]
     lanes = [row["animal"] for row in rows if row.get("kind") == "lane_opened" and isinstance(row.get("animal"), str)]
     found = set()
     for folder in sorted(kiosk_dir.iterdir()) if kiosk_dir.is_dir() else []:
         name = folder.name
         if not folder.is_dir() or name in {KIOSK_DIRNAME, *SYSTEMS} or (folder / MANIFEST_FILENAME).exists():
             continue
-        if not any(same_animal(name, member) for member in roster):
+        if not any(same_animal(name, member) for member in group):
             continue
         if any(same_animal(name, animal) for animal in lanes):
             continue
@@ -577,7 +652,7 @@ def archive_leftovers(kiosk_dir: Path, nas_root: Path, host: str, share: str, *,
 
     # Only the leftovers, under a folder named by the kiosk session, so the
     # store is `<kiosk_session>.zarr` and holds them at their own paths.
-    work = kiosk_dir.parent / f".{kiosk_dir.name}.leftovers"
+    work = leftovers_work(kiosk_dir)
     if work.exists():
         shutil.rmtree(work)
     staged = work / "files" / kiosk_session
@@ -593,10 +668,15 @@ def archive_leftovers(kiosk_dir: Path, nas_root: Path, host: str, share: str, *,
         shutil.rmtree(published)  # no row names it (checked above): what is there was never recorded
     published.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(result.path, published)
-    if manifest_digest(published) != result.manifest_digest:
-        all_matched = False
-    if not all_matched:
-        return LeftoversOutcome(published, verdicts, False)
+    share_differs = manifest_digest(published) != result.manifest_digest
+    if not all_matched or share_differs:
+        mismatched = sorted(verdict.relative_path for verdict in verdicts if not verdict.matched)
+        why = ([f"{len(mismatched)} of {len(verdicts)} file(s) did not match what their marker names: "
+                f"{_shown(mismatched)}"] if mismatched else [])
+        why += ["the share's copy differs from the store written (its manifest digest)"] if share_differs else []
+        reason = "; ".join(why)
+        (work / LEFTOVERS_FAILED).write_text(reason + "\n", encoding="utf-8")
+        return LeftoversOutcome(published, verdicts, False, reason)
     shutil.rmtree(work)
     (published / SENTINEL_NAME).write_text(datetime.datetime.now(datetime.UTC).isoformat(), encoding="utf-8")
     now = landing.to_naive_utc(datetime.datetime.now(datetime.UTC))
@@ -639,7 +719,5 @@ def archive_due_leftovers(nas_root: Path, host: str, share: str, *,
         if outcome.all_matched:
             made += 1
         else:
-            failed = sum(1 for verdict in outcome.verdicts if not verdict.matched)
-            errors.append(f"kiosk leftovers {kiosk_dir}: verification failed ({failed} of "
-                          f"{len(outcome.verdicts)} files mismatched, or the share's copy differs)")
+            errors.append(f"kiosk leftovers {kiosk_dir}: verification failed: {outcome.reason}")
     return made, errors

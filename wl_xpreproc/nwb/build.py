@@ -9,7 +9,7 @@ from pathlib import Path
 
 from wl_xpreproc.nwb.checksums import dataset_checksums
 from wl_xpreproc.nwb.describe import describe
-from wl_xpreproc.nwb.eye import add_eye_series, add_eye_tables
+from wl_xpreproc.nwb.eye import add_eye_series, add_eye_tables, add_xeyes_tables
 from wl_xpreproc.nwb.eye_events import add_agreement, add_detections, add_sources
 from wl_xpreproc.nwb.gather import Refused, gather, readiness
 from wl_xpreproc.nwb.identity import add_file_identity, identity_row
@@ -78,8 +78,13 @@ def build(activation_key: dict, nwb_root: Path) -> BuildResult:
         add_rig_record(nwb, data.rig_record)
     add_rig_tables(nwb, data.rig_tables)
     if data.eye is not None:
-        add_eye_series(nwb, data.eye["times"], data.eye["gaze"], data.eye["pupil"])
+        xeyes = data.eye.get("xeyes")
+        add_eye_series(nwb, data.eye["times"], data.eye["gaze"], data.eye["pupil"], data.eye["system"],
+                       coarse=None if xeyes is None else xeyes["coarse"])
         add_eye_tables(nwb, data.eye["calibration"], data.eye["validity"], data.eye["repairs"])
+        if xeyes is not None:
+            add_xeyes_tables(nwb, data.eye["times"], xeyes["marks"], xeyes["calibration_coarse"],
+                             xeyes["validity_coarse"], xeyes["pieces"])
         add_detections(nwb, data.eye["detections"])
         add_sources(nwb, data.eye["sources"])
         add_agreement(nwb, data.eye["agreement"])
@@ -235,6 +240,27 @@ def _discard(key: dict) -> None:
     (nwb_schema.NwbFile & key).delete(prompt=False)
     if path:
         Path(path).unlink(missing_ok=True)
+
+
+def discard_tier_d(session_key: dict) -> int:
+    """Remove the session's `NwbFile` rows refused because it was at tier D,
+    so the daemon's next pass builds each; how many. For `wlxpp waive-eye`,
+    once the session has a better tier (design spec
+    `2026-12-23-eye-waiver-design.md` section 5). A row refused for another
+    reason, and a file that was written, stay; and so does the row of an
+    activation the stage never builds again, superseded or of a retired
+    montage, with its history. The caller holds the NWB stages' lock
+    (`nwb/lock.py`), so no build begun at tier D records its refusal after."""
+    from wl_xpreproc.nwb.gather import TIER_D_REFUSAL
+    from wl_xpreproc.schema import nwb as nwb_schema
+    from wl_xpreproc.schema import request
+
+    keys = (nwb_schema.NwbFile & {k: session_key[k] for k in ("subject", "session_datetime")}
+            & {"status": "refused", "reason": TIER_D_REFUSAL}).keys()
+    keys = [key for key in keys if not request.is_superseded(key) and request.retired_by(key) is None]
+    for key in keys:
+        _discard(key)
+    return len(keys)
 
 
 def run_stage(nwb_root: Path, freed: list[dict] | None = None) -> tuple[int, list[str]]:

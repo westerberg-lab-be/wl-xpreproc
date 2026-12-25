@@ -554,3 +554,39 @@ def test_adjacent_runs_of_different_event_labels_are_one_event():
     mask = np.ones(len(labels), dtype=bool)
 
     assert _event_starts(labels, mask) == [5]
+
+
+def test_event_f1_scores_each_piece_alone_and_sums_its_counts():
+    """A session's pieces (xeyes reader design section 9) are scored apart: an event running across a seam is
+    an event in each piece, never folded into one, and two events within the tolerance across it are never
+    paired. Each piece's matched and event counts are summed before F1; one piece of every row is the old score."""
+    from wl_xpreproc.eye.detect.consensus import CONSENSUS_METRICS, event_f1
+
+    fixation, saccade = Label.FIXATION, Label.SACCADE
+    mask = np.ones(20, dtype=bool)
+    seam = [slice(0, 10), slice(10, 20)]
+
+    # A saccade across the seam in `a`, ending at it in `b`: as one trace it is one event in each; by piece, `a`
+    # has two (8 and 10) and `b` one (8), so one matches of two and one.
+    across = np.array([fixation] * 8 + [saccade] * 4 + [fixation] * 8)
+    ending = np.array([fixation] * 8 + [saccade] * 2 + [fixation] * 10)
+    assert event_f1(across, ending, mask, 5) == 1.0
+    assert event_f1(across, ending, mask, 5, pieces=seam) == pytest.approx(2 * 0.5 * 1.0 / 1.5)
+
+    # A saccade at 9 in `a`, at 11 in `b`: 2 samples apart, within tolerance, but either side of the seam.
+    before = np.array([fixation] * 9 + [saccade] + [fixation] * 10)
+    after = np.array([fixation] * 11 + [saccade] + [fixation] * 8)
+    assert event_f1(before, after, mask, 5) == 1.0
+    assert event_f1(before, after, mask, 5, pieces=seam) == 0.0
+
+    # Summed, not averaged: piece one agrees on 3 events, piece two has one event only in `a`.
+    a = np.array([saccade, fixation] * 3 + [fixation] * 4 + [fixation] * 5 + [saccade] + [fixation] * 4)
+    b = np.array([saccade, fixation] * 3 + [fixation] * 4 + [fixation] * 10)
+    assert event_f1(a, b, mask, 0, pieces=seam) == pytest.approx(2 * (3 / 4) * 1.0 / (3 / 4 + 1.0))
+
+    for labels_a, labels_b in ((across, ending), (before, after), (a, b)):
+        assert event_f1(labels_a, labels_b, mask, 5, pieces=[slice(0, 20)]) == event_f1(labels_a, labels_b, mask, 5)
+        # Every metric takes the pieces; kappa, per sample, reads no seam.
+        assert CONSENSUS_METRICS["cohen_kappa"].compute(labels_a, labels_b, mask, 5, seam) == \
+            CONSENSUS_METRICS["cohen_kappa"].compute(labels_a, labels_b, mask, 5, None)
+    assert np.isnan(event_f1(across, ending, np.zeros(20, dtype=bool), 5, pieces=seam))

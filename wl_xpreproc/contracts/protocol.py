@@ -18,6 +18,8 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_serializer, model_validator
 from pydantic_core import PydanticCustomError
 
+from wl_xpreproc.contracts.paths import OPENIRIS_SYSTEM, XEYES_SYSTEM
+
 SCHEMA_VERSION = 1
 
 Verdict = Literal["ok", "degraded", "down", "unknown"]
@@ -742,6 +744,15 @@ ListedFlagCode = Literal[
     "position_edge_ambiguous",
     "position_edge_inside_run",
     "probe_without_position",
+    "eye_recording_warning",
+    "eye_cross_check_outside",
+    "eye_system_unknown",
+    "eye_recording_waived",
+    "ni_termination_not_nrse",
+    "ni_termination_not_stated",
+    "ni_rate_unexpected",
+    "nidq_missing",
+    "probe_files_unread",
 ]
 
 
@@ -1144,14 +1155,19 @@ class SessionEntry(BaseModel):
     reopens: list[ListedReopen] = []
     # A kiosk animal's lab day names its kiosk session; ABSENT (not null) for a
     # rig session, so a rig session's entry, and its digest, are what they were
-    # before the field existed (`_without_absent_kiosk`).
+    # before the field existed (`_without_absent`).
     kiosk: ListedKiosk | None = None
+    # The session's eye tracker, named from the stored rows of its eye stream (placed or refused), never the disk: the two
+    # names `contracts/paths.py` gives. ABSENT (not null) for a session with none, so a session without a tracker
+    # keeps the entry, and the digest, it had before the field existed.
+    eye_system: Literal[OPENIRIS_SYSTEM, XEYES_SYSTEM] | None = None  # type: ignore[valid-type]
 
     @model_serializer(mode="wrap")
-    def _without_absent_kiosk(self, handler):
+    def _without_absent(self, handler):
         body = handler(self)
-        if body.get("kiosk") is None:
-            body.pop("kiosk", None)
+        for name in ("kiosk", "eye_system"):
+            if body.get(name) is None:
+                body.pop(name, None)
         return body
 
 

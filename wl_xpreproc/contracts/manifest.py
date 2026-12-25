@@ -53,6 +53,10 @@ class SessionManifest(BaseModel):
     # A group-cage kiosk's animal: the folder of this animal's files inside the
     # kiosk session. Absent for every other session.
     animal_folder: str | None = None
+    # Made by this package's generator (`synth/`), which alone sets it: no rig
+    # does. Its data is made up, so it is not checked as a rig's is (design
+    # spec `2026-12-23-ni-checks-design.md` section 3).
+    synthetic: bool = False
 
     @field_validator("animal_folder")
     @classmethod

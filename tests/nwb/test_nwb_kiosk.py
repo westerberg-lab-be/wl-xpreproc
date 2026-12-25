@@ -99,7 +99,7 @@ def test_a_kiosk_day_file_has_its_columns_and_names(kiosk_file):
     result, spec, _key, _landed = kiosk_file
     trials = read_session(result.path).trials
 
-    assert layout_of(result.path) == LAYOUT == 3
+    assert layout_of(result.path) == LAYOUT
     assert findings(result.path, load(LAYOUT)) == []
     assert list(trials["trial_id"]) == [5, 6, 7]
     assert list(trials["trial_in_animal"]) == [3, -1, 4]
@@ -270,6 +270,101 @@ def test_a_kiosk_day_whose_lines_disagree_with_its_codes_is_tier_d(daemon_module
 
     assert _tier(keys[(animal_id(second), LAB_DAY)]) == "D"
     assert _tier(keys[(animal_id(second), DAY)]) == "C"
+
+
+def test_a_duplicated_trial_line_is_one_trial_to_the_cross_check(daemon_module, prefix, tmp_path_factory):
+    """A trial line written twice is one trial: the cross-check compares the
+    distinct trial numbers on the day's lines with the codes' trials, so the
+    day keeps its C (the deferred minor B7)."""
+    import json
+
+    from tests.schema.frozen_cases import append_lane_rows, kiosk_spec, land_kiosk
+    from wl_xpreproc.contracts.animals import animal_id
+    from wl_xpreproc.schema import timebase
+
+    first, second, drinker = (new_animal().subject for _ in range(3))
+    spec = kiosk_spec(first, second, drinker, DAY)
+
+    def twice(kiosk) -> None:
+        lines = [json.loads(line) for line in (kiosk / second / "xcon" / "trials.jsonl").read_text().splitlines()]
+        last = [line for line in lines if line.get("lab_day") == LAB_DAY.isoformat() and "trial_number" in line][-1]
+        append_lane_rows(kiosk, second, "trials.jsonl", [last])
+
+    keys = land_kiosk(daemon_module, prefix, tmp_path_factory, f"{second}-twice", spec, twice)
+
+    row = (timebase.TimingProvenance & keys[(animal_id(second), LAB_DAY)]).fetch1()
+    assert (row["trial_count_agreement"], row["tier"]) == (1, "C")
+
+
+def test_the_cross_check_compares_the_trial_numbers_not_their_count(daemon_module, prefix, tmp_path_factory,
+                                                                    monkeypatch):
+    """The day's lines and its codes must hold the same trial numbers, not
+    only as many: a line numbered where the codes have no trial, beside a
+    coded trial no line names, is a disagreement, and the day is D (the
+    review's M1). The cut keeps the lined trials alone, so the lines are read
+    here as if one number had changed after it."""
+    import dataclasses
+
+    from tests.schema.frozen_cases import kiosk_spec, land_kiosk
+    from wl_xpreproc.contracts.animals import animal_id
+    from wl_xpreproc.events import rigtrials
+    from wl_xpreproc.schema import timebase
+
+    first, second, drinker = (new_animal().subject for _ in range(3))
+    keys = land_kiosk(daemon_module, prefix, tmp_path_factory, f"{second}-renumbered",
+                      kiosk_spec(first, second, drinker, DAY))
+    key = keys[(animal_id(second), LAB_DAY)]
+    assert _tier(key) == "C"
+    real = rigtrials.read_rig_trials
+
+    def renumbered(session_dir, subject):
+        record = real(session_dir, subject)
+        last = record.trials[-1]
+        return dataclasses.replace(record, trials=(*record.trials[:-1], dataclasses.replace(last, number=30000)))
+
+    monkeypatch.setattr(rigtrials, "read_rig_trials", renumbered)
+    (timebase.TimingProvenance & key).delete(prompt=False)
+    timebase.TimingProvenance.populate(key)
+
+    row = (timebase.TimingProvenance & key).fetch1()
+    assert (row["trial_count_agreement"], row["tier"]) == (0, "D")
+
+
+def test_a_kiosk_day_with_no_trial_earns_nothing_from_the_cross_check(daemon_module, prefix, tmp_path_factory):
+    """The second animal's first lab day, every trial line of it carrying a
+    trial number that is not a number: no trial on its lines, none in its
+    codes, and its sync box timed as on any day. There is nothing to
+    cross-check, so it earns no C from it, as a session with nothing to check
+    against earns none: its agreement is null and the day is D (the deferred
+    minor B8). Its other day keeps its C."""
+    import json
+
+    from tests.schema.frozen_cases import kiosk_spec, land_kiosk
+    from wl_xpreproc.contracts.animals import animal_id
+    from wl_xpreproc.ingest.sentinel import read_marker_at
+    from wl_xpreproc.schema import pipeline, timebase
+    from wl_xpreproc.synth.session import write_done_marker
+
+    first, second, drinker = (new_animal().subject for _ in range(3))
+    spec = kiosk_spec(first, second, drinker, DAY)
+
+    def unnumbered(kiosk) -> None:
+        xcon = kiosk / second / "xcon"
+        lines = [json.loads(line) for line in (xcon / "trials.jsonl").read_text().splitlines()]
+        lines = [{**line, "trial_number": str(line["trial_number"])}
+                 if line.get("lab_day") == DAY.isoformat() and "trial_number" in line else line for line in lines]
+        (xcon / "trials.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines))
+        _state, marker = read_marker_at(xcon / "DONE")
+        write_done_marker(xcon, "xcon", marker.transfer_finished_at)
+
+    keys = land_kiosk(daemon_module, prefix, tmp_path_factory, f"{second}-unnumbered", spec, unnumbered)
+    key = keys[(animal_id(second), DAY)]
+
+    assert len(pipeline.trial.Trial & key) == 0
+    row = (timebase.TimingProvenance & key).fetch1()
+    assert (row["n_full_code_records"], row["decode_errors"], row["n_rejected_segments"]) == (1, 0, 0)
+    assert (row["trial_count_agreement"], row["tier"]) == (None, "D")
+    assert _tier(keys[(animal_id(second), LAB_DAY)]) == "C"
 
 
 def test_a_decode_error_inside_a_trial_puts_only_its_day_at_tier_d(daemon_module, prefix, tmp_path_factory):

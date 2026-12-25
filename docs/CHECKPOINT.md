@@ -1,6 +1,83 @@
 # Where this build actually is
 
-**Last updated 2026-12-14**, describing `main` at `0ea3c62`: the merge of `feat/kiosk-intake`, wl-xcon's XC-678.
+**Last updated 2026-12-23**, describing `main` at `6bdcef4`: the merges of `feat/xeyes-reader`,
+`docs/ni-cards-not-ordered` and `fix/uneye-score-tolerance`.
+- **wl-xeyes' files are read, version 1** (`63be313`; spec `2026-12-19-xeyes-reader-design.md`): landing, placing on
+  session time, calibration, the pupil, the NWB file and the listing. OpenIris stays for old sessions.
+- **No NI card or server is ordered** (`4793930`): the task card is a PCIe-6353, the signal card a PXIe-6353. The first
+  real NI recording is about April 2027.
+- **The frozen-file guard gives U'n'Eye's score 1e-5** (`6bdcef4`): CI's Linux moved one by 1.2e-6, which failed `main`
+  at `4793930` (`gh run view 51445825578`). Lesson in `docs/learnings.md`.
+- Full suite on the reader's branch, on 3.13 with every reference: 5157 passed. CI is green on `6bdcef4`
+  (`gh run view 51482718787`).
+- Next, in the owner's order of 2026-12-23:
+  1. A waiver for a refused eye recording (`feat/eye-waiver`): built and reviewed, in CI as pull request 1; the merge
+     waits on the owner's OK.
+  2. The recording NI's checks, and no positions for a session with no probe (`feat/ni-checks`): built, in review.
+  3. The rename to wl-xsavefile, with a new NWB layout for the label inside the file.
+  4. **The half of Phase 2b that needs no GPU: recording readers, filtering, LFP and multiunit activity.** A design
+     comes first; packaging the stages in containers waits for the server.
+  5. The kiosk end-to-end test, on wl-xcon's sample.
+  6. The raw-data storage and tape design.
+- Not placed in that order yet:
+  - **Trim-and-export (24b, for DANDI):** Phase 3 of the 2026-08-12 design (its section 12.1), not built.
+  - wl-xeyes' files version 2, which also lines up two eyes recorded some triggers apart; until then such a recording is
+    refused. Our design comes first.
+  - Rewards and tokens: codes 4146 to 4149 and the trial line's reward fields (wl-xcon's XC-802).
+  - The kiosk camera's picture logs: the clock fit and the join to camera frames. A design comes first.
+  - Lab time: comparing each computer's with the sync box, each device's delay for tier L (wl-time's design, sections
+    5.3 and 5.4), and calling a start `lab_time` only where the clock was checked. Our own design comes first.
+- Waiting on others: the eye maps need code 101 on wl-xtasks' `main` and wl-xcon's calibration demo; the behaviour job
+  needs wl-xeval's build on its `main`. Sorting and everything after it need the server.
+
+**Before that, `20561b0`**: the merges of `fix/manifest-blake3` and `ci/python-313-only`.
+- **Python 3.13 only** (`20561b0`, the lab's rule of 2026-12-20): CI's matrix, `requires-python` and `wl.yaml`.
+  `manifest.yml` stays on 3.11, the rule's own exception.
+- **`blake3` is declared in `wl.yaml`'s `third_party`** (`42462ec`), as `pyproject.toml` installs it.
+- Full suite on the branch, on 3.13: 4473 passed. CI is green on `42462ec` (`gh run view 50671281484`) and `20561b0`
+  (`gh run view 51329717210`).
+
+**Before that, `7e0f6f7`**: the merges of `fix/empty-rig-no-c`,
+`fix/torch-legacy-weights` and `fix/kiosk-drinker-enrolled`.
+- **A rig session with no trial on either side earns no C** (`94265e6`, the owner's ruling of 2026-12-19): its task
+  file and its codes both showing no trial is held at tier D, as a kiosk day with no trial is.
+- **U'n'Eye's networks read under torch 2.16** (`b745412`). CI installs torch unpinned, and 2.16 refuses checkpoints
+  saved before its zipfile format under the default `weights_only=True`; every stage running U'n'Eye failed on CI.
+  The package's own networks, held to upstream's sha256, are read with `weights_only=False`; tests that call upstream's
+  `DNN.predict` load through `tests/eye/detect/_upstream_load.py`. Lesson in `docs/learnings.md`.
+- **A kiosk's drinker is one of its enrolled animals** (`7e0f6f7`, wl-xcon's XC-790). wl-xcon opens a kiosk with an
+  empty roster unless the console names animals; `archive/kiosk.py::drinker_folders` reads the `opened` row's
+  `enrolled` with its `roster`, and the synthetic kiosk writes the roster empty. Lesson in `docs/learnings.md`.
+- Full suite on each branch: 4473 passed on 3.11 and on 3.13; the torch fix's failing tests also passed under torch
+  2.16. The crossing tests on the kiosk merge passed (64 on 3.11, 65 on 3.13). CI is green on `b745412`
+  (`gh run view 50619146155`) and `7e0f6f7` (`gh run view 50622390485`).
+- Next:
+  - wl-xeyes' reader: approved 2026-12-19, building subagent-driven on `feat/xeyes-reader` (Tasks 1-12 done); merge
+    waits on wl-xeyes' version-1 goldens and the owner's OK.
+  - Then the recording NI's landing checks (the owner's ruling of 2026-12-20), then the raw-data storage design.
+  - Eye maps (layout 3), which waits on code 101 and wl-xcon's real calibration demo.
+  - The kiosk end-to-end test, on wl-xcon's sample once its session-manifest branch merges.
+
+**Before that, `321ade0`**: the merges of `fix/kiosk-minors` and `docs/wl-works-kiosk`.
+- **The kiosk intake's deferred minors and their review's.**
+  - Freeing names the archive that holds a freed day. It compares every copy of a file, says why a leftovers archive
+    failed verification, and says what to do when copies disagree.
+  - A kiosk folder the daemon freed has its own daily-report line, and leftovers archives are on the tape manifest
+    ("Archives staged for tape").
+  - The tier-C cross-check compares trial numbers as sets, and a kiosk day with no trial earns no C.
+  - A missing or empty kiosk word log is a named problem.
+  - Non-text kiosk-day names, and an animal folder too long to record, are refused.
+  - Spec §12, items 9 and 10.
+- **wl.works' open amendment for the kiosk intake** (`docs/pending-wl-works-amendments.md`). The kiosk lane tool's
+  topics are `[kiosk]`, which clears the registry's V016.
+- Full suite on `fix/kiosk-minors`: 4461 passed on 3.11 and on 3.13. The crossing tests on the merged tree passed, 49 on
+  each. CI on `321ade0` is green (`gh run view 50492812731`).
+- Next:
+  - A rig session with no trial on either side earns no C (`fix/empty-rig-no-c`, the owner's ruling of 2026-12-19).
+  - wl-xeyes' reader, designed in `docs/xeyes-reader` and awaiting approval.
+  - Eye maps (layout 3), which waits on code 101 and wl-xcon's real calibration demo.
+
+**Before that, `0ea3c62`**: the merge of `feat/kiosk-intake`, wl-xcon's XC-678.
 - **A kiosk session is taken in as one session per animal per lab day:** each animal's lab day is copied from the
   shared kiosk folder into its own complete session (`wl_xpreproc/ingest/kiosk.py`), the shared sync-box stream is cut
   to that animal's day before assembly (`events/kiosk.py`, `schema.events.session_stream`), and each run and block
@@ -36,7 +113,7 @@
 - **Two test faults fixed**, met in a suite that took 3 h 44 min on a loaded machine (`docs/learnings.md`).
 - **The repository is public**, by the owner's ruling of 2026-12-12. The vendored U'n'Eye copy has no licence and
   stays, by the owner's ruling of the same day (`wl_xpreproc/eye/vendor/uneye/PROVENANCE.md`).
-- **The camera package is split:** wl-xcamacq for the behaviour cameras, wl-xeyes for the eye cameras.
+- **The camera package is split:** wl-xspectator for the behaviour cameras, wl-xeyes for the eye cameras.
 - CI read off `b78f3f2` is green on both interpreters (`gh run view 49001640431`).
 - Next: `GAZE_CALIBRATION_TASK_CODE` once wl-xtasks allocates it; wl-xcon's 9-point calibration-block demo, to test
   the fit end to end; a reader for wl-xeyes' `xeyes/` folder, once its file format reaches version 1 and the owner
@@ -1958,9 +2035,11 @@ else. 1c-5 was the piece chosen to be productive while the box was in transit, s
 again. What is still unblocked, and why, is in
 `handoffs/2026-08-23-next-session-phase-2b-is-hardware-blocked.md`.
 
-**The NI cards are ordered** (2026-08-23), closing the item that stood here as the longest-lead
-purchase on §12's list. **The compute machine is bought or on order** as of the same date, which is
-what makes the P6000 spike runnable — it gates nothing else in Phase 2b.
+**CORRECTED 2026-12-23: no NI card has been ordered, and no server is in hand or on order** (the lab
+owner, that day). This paragraph said since 2026-08-23 that the NI cards were ordered and the compute
+machine was bought or on order. The cards are still the longest-lead purchase on §12's list: buying
+starts in January 2027, and NI quotes 8-9 weeks for the task card and 12-13 for the signal card, so no real NI recording before about April 2027. The
+P6000 spike waits for the compute machine, and gates nothing else in Phase 2b.
 
 ---
 
@@ -2297,9 +2376,9 @@ leaves something behind that does:
 
 - **Item 4 is closed (2026-08-13).** MonkeyLogic declares behavioral-code lines multiline
   with no cap, so **the 16-bit protocol was never at risk** and no frozen contract moved.
-  What it left behind is a *procurement clock*: the task-PC board is an **NI PCIe-6343** (§12,
-  corrected 2026-08-16 from the 6363), whose lead time is the least slack of any purchase on that
-  list against January and wants re-confirming for the corrected model. The 6321/6323 went end-of-life 31 Dec 2024 — and the 6323 is the board
+  What it left behind is a *procurement clock*: the task-PC board is an **NI PCIe-6353** (§12;
+  the owner's choice of 2026-12-23, for NI's 8-9 weeks, in place of the PCIe-6343). The signal card, the
+  PXIe-6353 at 12-13 weeks, now has the least slack on that list. The 6321/6323 went end-of-life 31 Dec 2024 — and the 6323 is the board
   NIMH's own documentation uses in its examples, so it is easy to inherit by accident.
 - **Items 9 and 10 are closed (2026-08-13), and together they hand Phase 1c a requirement.**
   Block rows are created by the session planner in wl.works; wl-xpreproc cross-validates its

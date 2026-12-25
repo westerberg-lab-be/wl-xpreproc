@@ -1,9 +1,102 @@
 # Amendments to wl-works
 
-**Twenty-five are outstanding: two opened 2026-08-22, one 2026-09-28, one 2026-09-29, two 2026-09-30, one 2026-10-01, one 2026-10-05, one 2026-10-14, one 2026-10-18, one 2026-11-07, one 2026-11-20, two 2026-11-24, two 2026-11-28, one 2026-11-29, one 2026-11-30, one 2026-12-01, one 2026-12-02, two 2026-12-03, two 2026-12-05, one 2026-12-07.** The earlier two
+**Twenty-nine are outstanding: two opened 2026-12-23, one opened 2026-12-20, two opened 2026-08-22, one 2026-09-28, one 2026-09-29, two 2026-09-30, one 2026-10-01, one 2026-10-05, one 2026-10-14, one 2026-10-18, one 2026-11-07, one 2026-11-20, two 2026-11-24, two 2026-11-28, one 2026-11-29, one 2026-11-30, one 2026-12-01, one 2026-12-02, two 2026-12-03, two 2026-12-05, one 2026-12-07, one 2026-12-14.** The earlier two
 batches are closed; their records are kept below, because
 [`specs/2026-08-12-wl-preproc-design.md`](superpowers/specs/2026-08-12-wl-preproc-design.md)
 §14 items 10–11 point at it and a reference that dead-ends teaches nothing.
+
+---
+
+# OPEN — warnings about a session's NI recording, and no positions for a session with no probe
+
+**Added by the NI checks (2026-12-23).** Opened with
+[`specs/2026-12-23-ni-checks-design.md`](superpowers/specs/2026-12-23-ni-checks-design.md). **Ships at that merge**, not
+before. wl.works' session says its reader takes any flag `code` (read in its code, not run), so the new codes break no
+page. **Still to check there:** how its pages show a session with a recording that is `not_needed` with no
+`PUT /positions`.
+
+- **Five flag codes, blocking nothing:** `ni_termination_not_nrse`, `ni_termination_not_stated` and
+  `ni_rate_unexpected`, each with the NI file in `segment_id`; and `nidq_missing`, once, with `segment_id` null. A
+  nidq file that arrives after its session landed is not picked up yet, so that flag stays: adding it is a later piece.
+  The fifth, `probe_files_unread`, once, with `segment_id` null: probe files that no probe was read from.
+- **`positions_status` is `not_needed` for a session whose SpikeGLX recorded no probe** (and no probe file, and with
+  no Intan), once its
+  census is complete: one montage over every run, at once, with no `PUT /positions`. Positions sent for it are still
+  taken and placed.
+- `session_listing.json` is re-exported (the five codes), and `session_manifest.json` (an optional `synthetic`, which
+  only this package's generator sets). No listing field is added.
+
+---
+
+# OPEN — a session a person published without its refused eye recording
+
+**Added by the eye waiver (2026-12-23).** Opened with
+[`specs/2026-12-23-eye-waiver-design.md`](superpowers/specs/2026-12-23-eye-waiver-design.md). **Ships at that merge**,
+not before. wl.works' session says its reader takes any flag `code` (read in its code, not run), so the new code breaks
+no page.
+
+- **One flag code, blocking nothing:** `eye_recording_waived`, one for each refused piece of the eye recording, or
+  whole eye recording, that a person waived. Its message gives the piece, why it was refused and the date. Its
+  `segment_id` is a wl-xeyes piece (`"1/0"`), and null otherwise. It never says who waived it, nor their reason.
+- **The session's `tier` moves once,** from `D` to the one the rest of the session earned, and its digest with it.
+  `rejected_segments` and the other eye flags stay as they were.
+- `session_listing.json` is re-exported (the one code). No field is added.
+
+---
+
+# OPEN — the listing names each session's eye tracker, and warns of eye faults
+
+**Added by the wl-xeyes reader (2026-12-20).** Opened with
+[`specs/2026-12-19-xeyes-reader-design.md`](superpowers/specs/2026-12-19-xeyes-reader-design.md), which takes the
+wl-xeyes eye tracker into the pipeline beside OpenIris. **Shipped at that merge**, not before.
+
+- **`SessionEntry` gains `eye_system`:** `"ohdpi"` (OpenIris) or `"xeyes"` (wl-xeyes), present only for a session
+  with an eye tracker and **absent**, not null, otherwise. It is the tracker named by the stored rows of the
+  session's eye stream, its placed pieces and its refused ones together, never from the disk and never from what
+  the session declared, so reclaiming a session's files, or an unmounted share, never changes it. A session whose
+  stored rows name two different trackers (landing refuses that), whether among its placed pieces, among its
+  refused ones, or one in each, has no `eye_system` and one `eye_system_unknown` flag naming them; it is listed,
+  not left out. `session_listing.json` is re-exported (the field, and the three flag codes below).
+- **Three flag codes, none blocking anything:**
+  - `eye_recording_warning`: one for each note the eye recording carries (for example a recording not closed, rows
+    cut or lost while recording, a recording `recordings.json` calls missing or empty). Its `segment_id` is the
+    piece (`"1/0"`, recording then piece) when the note is about one piece, and null when it is about the recording.
+  - `eye_cross_check_outside`: one for each wl-xeyes piece whose rows, placed by the barcodes, lie farther from the
+    piece's own promised times than the larger of one image period and the piece's own timestamp error. Its
+    `segment_id` is that piece. It is a warning about the recording's timing, never a refusal and never an input to
+    the tier.
+  - `eye_system_unknown`: the fault above.
+- **Each OpenIris session's entry gains `eye_system: "ohdpi"` once:** at deploy for a session whose eye stream is
+  already placed or refused, otherwise when it first is. Its digest moves then, and the session reappears in
+  `GET /sessions`. Nothing moves it again. A session with no eye tracker keeps its entry and its digest.
+- **A wl-xeyes session's NWB file is at layout 3**, as every file this build writes. A second branch, the one eye
+  map per dot rerun, also claims layout 3: whichever merges second renumbers, and this paragraph is corrected then.
+
+---
+
+# OPEN — the kiosk intake: one session per animal per lab day, and what its listing entry says of the kiosk
+
+**Added by the kiosk intake (2026-12-14).** Opened with
+[`specs/2026-12-13-kiosk-intake-design.md`](superpowers/specs/2026-12-13-kiosk-intake-design.md), which takes
+wl-xcon's XC-678 group-cage kiosk session into the pipeline; its §12 records the requester's decisions after review.
+**Shipped at that merge** (`0ea3c62`), not before. No kiosk session reaches this host until wl-xcon's kiosk work merges.
+
+- **What a kiosk session becomes:** one session per animal per lab day (Brussels), each a complete folder of its own,
+  listed like any session under the animal's id. Its trials, runs and events are that animal's of that day only:
+  no other animal's code is in its tables or its NWB file.
+- **`SessionEntry` gains `kiosk`**, present only on a kiosk animal's lab day and **absent**, not null, from a rig
+  session's entry, so a rig entry and its digest are unchanged. It is `{session_id, lab_day, others, counts,
+  behind}`; [`ops/lab-host-protocol.md`](ops/lab-host-protocol.md) gives each part's meaning. `session_listing.json`
+  is re-exported.
+- **No staff name is published:** on a kiosk day an accepted warning's `by` names its `kind` only, with `name` and
+  `account` null. The fields stay required and nullable, as they were.
+- **The NWB file is layout 2:** each trial gains `trial_in_animal`, `identity_source` and `lab_day`, and the file names
+  its kiosk session and lab day (`kiosk_session`, `lab_day` in its identity table). A rig file has none of these three
+  columns (a trial column is written only where a line carries it), and its `kiosk_session` and `lab_day` are empty. A kiosk day's description notes say the `counts` and `behind` the listing gives.
+- **Timing:** a kiosk has no second code record, so a kiosk day's codes are checked against the animal's own trial lines
+  for that day. Agreeing earns tier C, and disagreeing earns D, which is held, as any D is.
+- **We suggest** you show a kiosk day's `others` beside it, and its `behind` where a record was declared short, so a
+  short day is not read as a whole one.
 
 ---
 

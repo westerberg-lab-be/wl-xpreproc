@@ -59,6 +59,7 @@ from wl_xpreproc.schema import (
     # pre-activation object.
     pipeline,
     request,
+    systems_enum,
     timebase,
 )
 
@@ -191,6 +192,8 @@ def _computed_tables() -> list:
         timebase.SyncBoxSegment,
         timebase.SystemTimebase,
         core.Segment,
+        # After `Segment`, whose xeyes rows are its key_source: a warning, never a tier input.
+        timebase.XeyesCrossCheck,
         # After `Segment`, whose rows are its key_source and whose `segment_id`
         # names the run it reads (design spec `2026-09-30-nwb-probes-design.md`
         # section 2.1).
@@ -207,6 +210,10 @@ def _computed_tables() -> list:
         # Real as of Task 10 -- see this function's own docstring above for
         # why their position here still is not what makes them correct.
         eye.EyeCalibration,
+        # After `EyeCalibration`, as its twin for wl-xeyes' `coarse`: it
+        # carries forward only its own maps, so the order between the two
+        # changes nothing it writes.
+        eye.CoarseCalibration,
         eye.EyeQuality,
         # Real as of `314d82b`, and BELOW `eye.EyeCalibration` on purpose:
         # `EyeValidity.key_source` requires that table to have run, and
@@ -215,6 +222,9 @@ def _computed_tables() -> list:
         # two up actually costs -- it is not the same before and after the
         # M5 restriction, and both answers are recorded there.
         detect.EyeValidity,
+        # BELOW `eye.CoarseCalibration`, for `EyeValidity`'s reason: its
+        # `key_source` requires that table to have run. Nothing reads it.
+        detect.CoarseValidity,
         detect.EyeDetection,
         # BELOW `detect.EyeDetection`, and that position IS load-bearing:
         # `DetectorAgreement.key_source` is a self-join of that table's own
@@ -344,6 +354,13 @@ _COMPUTED_TABLES_EXEMPT: frozenset[str] = frozenset()
 # (design spec section 6.1), and its key has no consensus-paramset column to
 # record one under. It does depend on `detect`'s registration for a second
 # detector to compare -- see `wl_xpreproc/schema/consensus.py`'s own docstring.
+#
+# `systems_enum` (the xeyes reader, 2026-12-19) is shaped as `events` once
+# was: it declares no table and has no `.schema`, so `_project_schemas()`
+# gives `None` for it. It keeps the enum columns `core` and `ingest` declare
+# widened to what this code declares, and `run_once` calls it first. It is
+# listed because it sits in `wl_xpreproc/schema/`, where the test below
+# counts every module as one to sweep.
 _PROJECT_SCHEMA_MODULES: tuple[tuple[str, object], ...] = (
     ("archive", archive),
     ("behaviour", behaviour),
@@ -359,6 +376,7 @@ _PROJECT_SCHEMA_MODULES: tuple[tuple[str, object], ...] = (
     ("nwb", nwb),
     ("paramset", paramset),
     ("request", request),
+    ("systems_enum", systems_enum),
     ("timebase", timebase),
 )
 
@@ -373,8 +391,8 @@ def _project_schemas() -> list[tuple[str, dj.Schema | None]]:
     of its own.
 
     `events` was the one entry this applied to, until the kiosk intake gave
-    it one Manual table (`KioskCut`) and so a schema; none does today. `None`
-    is returned rather
+    it one Manual table (`KioskCut`) and so a schema; `systems_enum` is the
+    one today (the xeyes reader). `None` is returned rather
     than the module being left out of this list entirely, because
     `test_every_schema_module_is_swept_for_job_tables` compares NAMES here
     against every module `pkgutil` discovers under `wl_xpreproc/schema/` —
@@ -470,8 +488,17 @@ def register_default_paramsets() -> dict[str, dict[str, int]]:
 
     Must run AFTER `activate_all`: `paramset.register` writes to
     `paramset.ParamSet`, which is not bound to a database until then.
+
+    **`detect` registers both eye systems' defaults** (xeyes reader design
+    spec amendment 15.3): OpenIris's in samples, exactly the dicts it always
+    registered, under `"detect"`, and wl-xeyes' in ms under `"detect_xeyes"`.
+    Each session is paired with its own system's alone.
     """
-    return {name: module.register_default_paramsets() for name, module in _PARAMSET_MODULES}
+    from wl_xpreproc.contracts.paths import XEYES_SYSTEM
+
+    registered = {name: module.register_default_paramsets() for name, module in _PARAMSET_MODULES}
+    registered["detect_xeyes"] = detect.register_default_paramsets(XEYES_SYSTEM)
+    return registered
 
 
 def job_tables() -> list:
@@ -514,7 +541,7 @@ def _any_schema_activated() -> bool:
     first.
 
     `schema_obj` is `None` for a module that declares no schema of its own
-    (none today; `events` until the kiosk intake — see `_project_schemas()`); such an entry contributes
+    (`systems_enum` today; `events` until the kiosk intake — see `_project_schemas()`); such an entry contributes
     nothing to activation state either way, so it is skipped rather than
     read.
     """
@@ -539,7 +566,7 @@ def _activated_job_tables():
     not ``coverage``/``paramset``).
 
     `schema_obj` is `None` for a module that declares no schema of its own
-    (none today; `events` until the kiosk intake — see `_project_schemas()`); it owns no `~jobs` table
+    (`systems_enum` today; `events` until the kiosk intake — see `_project_schemas()`); it owns no `~jobs` table
     either way, so it is skipped exactly like an unactivated one.
     """
     for _name, schema_obj in _project_schemas():
@@ -1003,8 +1030,11 @@ def _kiosk_leftovers_stage(nas_root: Path, host: str, share: str, *, prefix: str
 def _auto_reclaim_stage(nas_root: Path | None, *, enabled: bool, prefix: str) -> tuple[int | None, list[str]]:
     """Automatic reclamation (design spec `2026-12-06-auto-reclaim-design.md`):
     off unless asked, and only with the NAS whose proof it frees from. Returns
-    how many were freed (None when off) and its error lines; a failure is an
-    error line, never an exception out of the pass, as every stage here."""
+    how many sessions were freed (None when off) and its error lines; a
+    failure is an error line, never an exception out of the pass, as every
+    stage here. A kiosk folder it frees is no session, so it is not counted:
+    the daily report gives each a line of its own (the kiosk intake's
+    deferred minor A4)."""
     if enabled and nas_root is not None:
         from wl_xpreproc.archive.auto_reclaim import auto_reclaim as free_eligible
 
@@ -1012,7 +1042,7 @@ def _auto_reclaim_stage(nas_root: Path | None, *, enabled: bool, prefix: str) ->
             freed_now, reclaim_errors = free_eligible(nas_root, prefix=prefix)
         except Exception as error:  # noqa: BLE001 -- a failing stage must not stop the others
             return 0, [f"auto-reclaim: {type(error).__name__}: {error}"]
-        return len(freed_now), reclaim_errors
+        return sum(1 for row in freed_now if "kiosk_dir" not in row), reclaim_errors
     return None, []
 
 
@@ -1087,6 +1117,10 @@ def run_once(
     whole-branch review, cheap correction -- so the citation moved to the
     function that still does.)
     """
+    # FIRST: a database whose enums lack a value this code writes would take
+    # rows until the first such insert failed mid-stage. See
+    # `schema/systems_enum.py`.
+    systems_enum.require_widened(prefix)
     activate_all(prefix=prefix)
     # SECOND, and before the `_computed_tables()` loop below: two of its
     # stages have a `key_source` that names no candidate at all until these

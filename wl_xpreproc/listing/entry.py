@@ -26,14 +26,19 @@ from __future__ import annotations
 import collections
 import dataclasses
 import datetime
+import re
 from pathlib import Path
 
+from wl_xpreproc.eye.waiver import in_force, left_out
 from wl_xpreproc.events.rigrecords import acts, change_fields
 from wl_xpreproc.events.runs import starts_inside
 from wl_xpreproc.listing import order
+from wl_xpreproc.listing.ni import gather_ni
 
+from wl_xpreproc.contracts.paths import EYE_SYSTEMS
 from wl_xpreproc.contracts.protocol import SessionEntry
 from wl_xpreproc.montage.stored import StoredMontages, read_stored
+from wl_xpreproc.timebase import ni_checks
 
 
 # A listed run's paradigm and config (the paradigms piece), as `core.RunConfig`
@@ -102,6 +107,29 @@ class SessionFacts:
     demo: dict | None = None
     # A kiosk animal's lab day: {session_id, lab_day, others, counts, behind}; None for a rig session (kiosk intake).
     kiosk: dict | None = None
+    # The session's eye tracker, named from stored rows only, never the disk (a reclaimed scratch folder must not
+    # move the entry): the one eye system that the session's `core.Segment` and `core.RejectedSegment` rows name,
+    # both tables together, so placed and refused pieces count alike. None until its eye stream is first placed or
+    # refused, and None where those rows name two trackers, which is `eye_fault`.
+    eye_system: str | None = None
+    # The eye systems, as words, when the stored rows name more than one (landing refuses that): the listing flags
+    # it as `eye_system_unknown` and names no tracker. Never a path.
+    eye_fault: str | None = None
+    # Its `core.EyeRecordingNote` rows as {code, where, text}, and the `timebase.XeyesCrossCheck` rows with
+    # `within = 0` as {segment_id, n_rows, max_residual_us, bound_us}.
+    eye_notes: list[dict] = ()
+    eye_cross_checks: list[dict] = ()
+    # The `ingest.EyeWaiver` rows that cover something stored now (`eye/waiver.py::in_force`), from the database alone.
+    eye_waivers: list[dict] = ()
+    # Its `core.NidqHeader` rows as {file_path, sample_rate_hz, ai_termination}, and whether it should have a nidq file
+    # and has none (`listing/ni.py`); empty and False for a demo and a synthetic session.
+    nidq_headers: list[dict] = ()
+    nidq_missing: bool = False
+    # Its `ephys.ProbeCensus.Unmatched` paths, each once: probe files no probe was read from.
+    unmatched_probe_files: list[str] = ()
+
+
+_PIECE_ID = re.compile(r"\d+/\d+")
 
 
 def _repeats(numbers: list[int]) -> list[tuple[int, int]]:
@@ -266,7 +294,47 @@ def build_entry(facts: SessionFacts) -> dict:
     }
     if facts.kiosk is not None:
         entry["kiosk"] = facts.kiosk
+    if facts.eye_system is not None:
+        entry["eye_system"] = facts.eye_system
+    entry["flags"] = [*entry["flags"], *_eye_flags(facts), *_ni_flags(facts)]
     return SessionEntry.model_validate(entry).model_dump(mode="json")
+
+
+def _eye_flags(facts: SessionFacts) -> list[dict]:
+    """One `eye_recording_warning` per stored note, naming its piece (`segment_id`) when its place is one, `"1/0"`
+    and not `"recording 2"`; one `eye_cross_check_outside` per piece whose placed times lie outside its bound; and one
+    `eye_recording_waived` per fault a person waived, never saying who."""
+    flags = [_flag("eye_recording_warning", f"the eye recording{', ' + note['where'] if note['where'] else ''}: {note['text']}",
+                   segment_id=note["where"] if _PIECE_ID.fullmatch(note["where"]) else None)
+             for note in sorted(facts.eye_notes, key=lambda note: (note["where"], note["code"]))]
+    if facts.eye_fault is not None:
+        flags.append(_flag("eye_system_unknown", f"the session's stored eye rows name more than one eye tracker: "
+                                                 f"{facts.eye_fault}"))
+    flags += [_flag("eye_cross_check_outside",
+                    f"the eye piece {check['segment_id']}: its rows lie up to {check['max_residual_us']:.0f} us from "
+                    f"where its own times put them, beyond its bound of {check['bound_us']:.0f} us",
+                    segment_id=check["segment_id"])
+              for check in sorted(facts.eye_cross_checks, key=lambda check: check["segment_id"])]
+    flags += [_flag("eye_recording_waived", left_out(row),
+                    segment_id=row["piece"] if _PIECE_ID.fullmatch(row["piece"]) else None)
+              for row in facts.eye_waivers]
+    return flags
+
+
+def _ni_flags(facts: SessionFacts) -> list[dict]:
+    """One flag per thing an NI file's header says that the lab's setting does not, naming the file; one
+    `nidq_missing`; and one `probe_files_unread` for every probe file no probe was read from. Warnings: none holds the session (design spec `2026-12-23-ni-checks-design.md`)."""
+    flags = [_flag(problem.code, f"the NI file {header['file_path']}: {problem.words}", segment_id=header["file_path"])
+             for header in sorted(facts.nidq_headers, key=lambda header: header["file_path"])
+             for problem in ni_checks.header_problems(header["sample_rate_hz"], header["ai_termination"])]
+    if facts.nidq_missing:
+        flags.append(_flag(ni_checks.MISSING, ni_checks.MISSING_WORDS))
+    files = sorted(facts.unmatched_probe_files)
+    if files:
+        more = f" and {len(files) - 3} more" if len(files) > 3 else ""
+        flags.append(_flag("probe_files_unread", "the recording holds probe files that no probe was read from, so a "
+                                                 f"probe may be missing here: {', '.join(files[:3])}{more}"))
+    return flags
 
 
 def _montages(facts: SessionFacts, ordered_runs: list[dict]) -> dict:
@@ -411,6 +479,9 @@ def gather_all(keys: list[dict]) -> dict[tuple[str, datetime.datetime], SessionF
     run_configs = _by_session((core.RunConfig & keys).to_dicts())
     demos = {_session(row): row for row in (core.SessionDemo & keys).to_dicts()}
     kiosks = _kiosk_days(ingest, keys)
+    eye_notes = _by_session((core.EyeRecordingNote & keys).proj("note_code", "note_where", "note_text").to_dicts())
+    eye_waivers = in_force(keys)
+    eye_checks = _by_session((timebase.XeyesCrossCheck & keys & {"within": 0}).to_dicts())
     blocks = _by_session(core.measured_blocks(keys))
     segments = _by_session((core.Segment & keys & {"system": "spikeglx"}).to_dicts())
     strobed_runs, strobed_blocks = strobed("RUN_START", "run_number"), strobed("BLOCK_START", "block_id")
@@ -436,10 +507,19 @@ def gather_all(keys: list[dict]) -> dict[tuple[str, datetime.datetime], SessionF
     clocks = {_session(row): row["source"] for row in (timebase.SessionClock & keys).proj("source").to_dicts()}
     references = {_session(row): row for row in (timebase.ClockReference & keys).proj(
         "reference_time", "reference_source").to_dicts()}
+    ni_facts = gather_ni(keys)
+    unmatched = _by_session((ephys.ProbeCensus.Unmatched & keys).to_dicts())
+    stored_eyes = collections.defaultdict(set)
+    for table in (core.Segment, core.RejectedSegment):
+        for row in (table & keys & [{"system": system} for system in EYE_SYSTEMS]).proj().to_dicts():
+            stored_eyes[(table.__name__, _session(row))].add(row["system"])
     facts = {}
     for ingestion in (ingest.Ingestion & keys).proj("session_dir").to_dicts():
         session = _session(ingestion)
         mine = census.get(session, [])
+        named = stored_eyes[("Segment", session)] | stored_eyes[("RejectedSegment", session)]
+        eye_kind = next(iter(named)) if len(named) == 1 else None
+        eye_fault = ", ".join(sorted(named)) if len(named) > 1 else None
         facts[session] = SessionFacts(
             subject=session[0],
             session_datetime=session[1],
@@ -452,6 +532,16 @@ def gather_all(keys: list[dict]) -> dict[tuple[str, datetime.datetime], SessionF
             run_configs={row["run_number"]: row for row in run_configs.get(session, [])},
             demo=demos.get(session),
             kiosk=kiosks.get(session),
+            eye_system=eye_kind,
+            eye_fault=eye_fault,
+            eye_notes=[{"code": row["note_code"], "where": row["note_where"], "text": row["note_text"]}
+                       for row in eye_notes.get(session, [])],
+            eye_cross_checks=[{name: row[name] for name in ("segment_id", "n_rows", "max_residual_us", "bound_us")}
+                              for row in eye_checks.get(session, [])],
+            eye_waivers=eye_waivers.get(session, []),
+            nidq_headers=ni_facts[session].headers,
+            nidq_missing=ni_facts[session].missing,
+            unmatched_probe_files=sorted({row["file_path"] for row in unmatched.get(session, [])}),
             blocks=blocks.get(session, []),
             block_attributes=dict(attributes.get(session, {})),
             trial_counts=trials.get(session, {}),

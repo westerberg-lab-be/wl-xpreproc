@@ -57,12 +57,17 @@ from __future__ import annotations
 
 import datetime
 import hashlib
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 from wl_xpreproc.contracts.manifest import SessionManifest
-from wl_xpreproc.contracts.paths import SessionLayout
+from wl_xpreproc.contracts.paths import XEYES_SYSTEM, SessionLayout
 from wl_xpreproc.ingest.discover import SystemState, systems_with_data
 from wl_xpreproc.ingest.verify import Integrity
 from wl_xpreproc.schema import DEFAULT_PREFIX, core, ingest, pipeline
+
+if TYPE_CHECKING:
+    from wl_xpreproc.eye.xeyes import Note
 
 # element-animal requires a birth date and does not allow null. This machine
 # cannot know one -- it is wl.works' authored record (section 11.1) -- so an
@@ -113,6 +118,16 @@ QUARANTINE_SESSION_DIR_MAX_LEN = 255
 # checked by Task 8's watcher before land_session is ever called, not a
 # write-time clamp.
 INGESTION_SESSION_DIR_MAX_LEN = 255
+
+# `ingest.KioskCopy.animal_folder`'s own column (`ingest.py`): the kiosk
+# animal's folder name as wl-xcon's manifest gives it. A REJECT threshold as
+# INGESTION_SESSION_DIR_MAX_LEN is, checked by `ingest/kiosk.py::check_animal`
+# before any day copy is made: `record_kiosk_copy` writes the row only after
+# the copy has landed, so a name the column cannot hold would otherwise land
+# a session with no kiosk record, as an unexpected failure (the review's M6).
+# A rig session has no such column: its folder is its 13-character session id,
+# and its path is held to INGESTION_SESSION_DIR_MAX_LEN.
+KIOSK_COPY_ANIMAL_FOLDER_MAX_LEN = 64
 
 
 def to_naive_utc(value: datetime.datetime) -> datetime.datetime:
@@ -301,8 +316,17 @@ def land_session(
     manifest_hash: str,
     prefix: str = DEFAULT_PREFIX,
     now: datetime.datetime | None = None,
+    eye_notes: Sequence[Note] = (),
 ) -> dict:
-    """Write Subject, Session, AcquisitionSystem and Ingestion. Returns the Session key.
+    """Write Subject, Session, AcquisitionSystem, the session's `eye_notes` and
+    Ingestion. Returns the Session key.
+
+    `eye_notes` (what `ingest.xeyes.check_xeyes` noted, as
+    `core.EyeRecordingNote` rows) are written before Ingestion, never after:
+    Ingestion is what marks the session done (`already_ingested`), so a note
+    insert that failed after it would leave a session every later scan calls
+    ALREADY, its notes lost without a word. Before it, the failure quarantines
+    the session as `unexpected_failure`, and the next scan lands it whole.
 
     Not wrapped in one transaction: each insert is independently idempotent, so
     a partial run followed by a re-run converges on the same rows. A transaction
@@ -357,6 +381,8 @@ def land_session(
         [{**key, "system": system} for system in systems_with_data(topology)],
         skip_duplicates=True,
     )
+    if eye_notes:
+        record_eye_notes(key, list(eye_notes), prefix=prefix)
 
     ingest.Ingestion.insert1(
         {
@@ -366,11 +392,35 @@ def land_session(
             "integrity": str(integrity),
             "topology": {system: str(state) for system, state in topology.items()},
             "manifest_hash": manifest_hash,
+            "synthetic": int(manifest.synthetic),
         },
         skip_duplicates=True,
     )
 
     return key
+
+
+#: `core.EyeRecordingNote.note_text : varchar(1024)`.
+EYE_NOTE_TEXT_MAX_LEN = 1024
+
+
+def record_eye_notes(key: dict, notes: list[Note], prefix: str = DEFAULT_PREFIX) -> None:
+    """One `core.EyeRecordingNote` row per note `check_xeyes` gave the session `key`, under the `xeyes` system it
+    holds. Called by `land_session` before Ingestion, never after it (see there). Idempotent, as landing is: a
+    re-run inserts nothing new. Several notes of one code in one place are one row, their words joined
+    (`eye/xeyes.py::joined_notes`), since the table is keyed by code and place. A note's words longer than the
+    column are cut to fit, never refused: the code and the place are what a query reads."""
+    from wl_xpreproc.eye.xeyes import joined_notes
+
+    core.activate(prefix=prefix)
+    core.EyeRecordingNote.insert(
+        [
+            {**key, "system": XEYES_SYSTEM, "note_code": code, "note_where": where, "note_text": text}
+            for code, where, text in joined_notes(
+                [(note.code, note.where, note.text) for note in notes], EYE_NOTE_TEXT_MAX_LEN)
+        ],
+        skip_duplicates=True,
+    )
 
 
 def record_kiosk_copy(

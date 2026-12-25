@@ -32,6 +32,7 @@ from wl_xpreproc.contracts.kiosk import (
 from wl_xpreproc.contracts.manifest import SessionManifest
 from wl_xpreproc.contracts.paths import DONE_MARKER_FILENAME, MANIFEST_FILENAME, SYSTEMS, XCON_DIRNAME
 from wl_xpreproc.events.kiosk import TRIALS, session_log_rows, whole_lines
+from wl_xpreproc.ingest.landing import KIOSK_COPY_ANIMAL_FOLDER_MAX_LEN
 from wl_xpreproc.ingest.sentinel import MarkerState, read_marker_at
 from wl_xpreproc.ingest.verify import Mismatch, _check_files
 
@@ -111,7 +112,9 @@ def check_animal(kiosk_dir: Path, animal_dir: Path, *,
     `waiting` for a marker, or a quarantine's reason and detail, with its
     manifest where it could be read. Checked in this order: the manifest
     parses; its `session_id` is the kiosk folder's name; its `animal_folder`
-    is this folder's, compared as a subject is (`same_animal`); every marker
+    is this folder's, compared as a subject is (`same_animal`), and no longer
+    than `ingest.KioskCopy` holds (`landing.KIOSK_COPY_ANIMAL_FOLDER_MAX_LEN`,
+    the review's M6); every marker
     it waits on is there; and, with `verify`, every file each lists hashes as
     listed where it lies (`verify._check_files`, the rig session's check).
 
@@ -129,6 +132,11 @@ def check_animal(kiosk_dir: Path, animal_dir: Path, *,
     if manifest.animal_folder is None or not same_animal(manifest.animal_folder, Path(animal_dir).name):
         return ("quarantine", "manifest_invalid",
                 {"animal_folder": manifest.animal_folder, "directory": Path(animal_dir).name}), manifest
+    if len(manifest.animal_folder) > KIOSK_COPY_ANIMAL_FOLDER_MAX_LEN:
+        return ("quarantine", "manifest_invalid",
+                {"animal_folder": manifest.animal_folder,
+                 "error": f"animal_folder is {len(manifest.animal_folder)} characters, more than the "
+                          f"{KIOSK_COPY_ANIMAL_FOLDER_MAX_LEN} a kiosk copy's record holds"}), manifest
     read = [(system, directory, *read_marker_at(directory / DONE_MARKER_FILENAME))
             for system, directory in _markers(Path(kiosk_dir), Path(animal_dir), manifest)]
     if any(state in _NOT_CLOSED for _, _, state, _ in read):

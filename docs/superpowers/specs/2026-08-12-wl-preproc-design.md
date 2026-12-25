@@ -424,7 +424,7 @@ The tier is **derived, not asserted** — underlying counts, rates, and residual
 > | Input | Source |
 > |---|---|
 > | `event_code_agreement` | The Pi's decoded word stream against the NI's, compared by **sequence position, not by time** — the strobe latches the same bus value on both systems, so the codes agree regardless of either clock's drift |
-> | `trial_count_agreement` | The trial count decoded from the event codes against the task file. `NULL` when there was no readable task file, which is *not* a pass — see tier C, which requires the cross-check to have succeeded |
+> | `trial_count_agreement` | The trial count decoded from the event codes against the task file. `NULL` when there was no readable task file, which is *not* a pass — see tier C, which requires the cross-check to have succeeded. Also `NULL` when the task file lists no trial and the codes frame none: nothing was cross-checked (amended 2026-12-19, the owner's ruling, as a kiosk day with no trial) |
 > | `camera_trigger_count` | The behaviour-camera sidecar: frames it declares, less those it declares dropped. `NULL` when the session had no camera at all |
 >
 > **Naming the site strengthens the sentence above rather than replacing it.** Each of these is stored in its own column on `TimingProvenance` beside the verdict, alongside the full-code-record and strobe-witness counts and the decode-error total, which is what makes re-derivation under different thresholds an operation someone can actually perform rather than an intention.
@@ -1370,6 +1370,12 @@ So three of five fold into existing phases at near-zero marginal cost, and two a
 > models.** It is carried here as an order of magnitude, not a fact. Re-confirm at the point of
 > ordering — a number carried across a model change rather than re-measured is the defect class
 > this document tracks.
+
+> **Task card changed 2026-12-23 to the PCIe-6353** (the lab owner's choice, for lead time: NI quotes
+> 8-9 weeks for it, against 12-13), in place of the PCIe-6343 named above. The recording card stays the
+> PXIe-6353, still at 12-13 weeks. So both cards are now a 6353, one PCIe and one PXIe, in different
+> machines, and a model number alone no longer says which is meant. No code or fixture here reads the
+> model. None has been ordered yet.
 - **The task PC is Windows x64.** Not a preference — NIMH MonkeyLogic ships its DAQ layer only as `mdqmex.mexw64`, so there is no other target.
 - **Raspberry Pi 5** per rig, plus one for bench PIO development. Not Pi 4 — `pigpio` is Pi-4-only and unmaintained (§4.3).
 - **Intan I/O expander** at the main rig; base RHS suffices at a satellite rig (barcode + strobe = 2 lines).

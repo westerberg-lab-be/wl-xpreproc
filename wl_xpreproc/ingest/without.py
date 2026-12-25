@@ -31,6 +31,21 @@ class Refused(Exception):
     message says why."""
 
 
+def landable_manifest(session_dir: Path) -> SessionManifest:
+    """The manifest of a session a command is to land, or `Refused` where the
+    watcher would quarantine it whatever a person said."""
+    try:
+        manifest = SessionManifest.from_yaml((session_dir / MANIFEST_FILENAME).read_text(encoding="utf-8"))
+    except Exception as exc:
+        raise Refused(f"its manifest cannot be read: {exc}") from exc
+    if len(manifest.subject) > landing.SUBJECT_MAX_LEN or len(str(session_dir)) > landing.INGESTION_SESSION_DIR_MAX_LEN:
+        raise Refused("its subject or its folder's path is too long to land; the watcher quarantines it")
+    if manifest.subject.startswith("_"):
+        raise Refused("its subject begins with '_', which is reserved for the archive share's own folders; "
+                      "the watcher quarantines it")
+    return manifest
+
+
 def land_without(session_dir: Path, system: str, *, actor: str, reason: str, prefix: str = DEFAULT_PREFIX,
                  now: datetime.datetime | None = None) -> Outcome:
     """Record that `actor` landed the session at `session_dir` without
@@ -41,15 +56,7 @@ def land_without(session_dir: Path, system: str, *, actor: str, reason: str, pre
     # own directory, not the shell's this was typed in (part 3a's final
     # review, I4).
     session_dir = Path(session_dir).absolute()
-    try:
-        manifest = SessionManifest.from_yaml((session_dir / MANIFEST_FILENAME).read_text(encoding="utf-8"))
-    except Exception as exc:
-        raise Refused(f"its manifest cannot be read: {exc}") from exc
-    if len(manifest.subject) > landing.SUBJECT_MAX_LEN or len(str(session_dir)) > landing.INGESTION_SESSION_DIR_MAX_LEN:
-        raise Refused("its subject or its folder's path is too long to land; the watcher quarantines it")
-    if manifest.subject.startswith("_"):
-        raise Refused("its subject begins with '_', which is reserved for the archive share's own folders; "
-                      "the watcher quarantines it")
+    manifest = landable_manifest(session_dir)
     key = landing.manifest_session_key(manifest)
     if landing.already_ingested(key, prefix=prefix):
         raise Refused("it has already landed")

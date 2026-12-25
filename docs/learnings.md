@@ -21,6 +21,11 @@ Numbers computed through `sin`, `cos`, `atan2` or `hypot` on macOS can differ in
 runners; this failed `main` three times (2026-10-20, 2026-11-06, 2026-11-07). Compare such numbers to a tolerance,
 never exactly or as text, and rebuild fixtures field by field.
 
+A neural network's output needs a wider limit than a time does: U'n'Eye computes in float32, and one score in a frozen
+file moved by 1.2e-6 on Linux, past a limit of 1e-6 (2026-12-23). The full suite had passed on macOS, and the fourth
+red `main` of this kind followed.
+- **Rule:** before merging a new frozen file or fixture with computed floats, run its test on Linux: a pull request does.
+
 ## A wl-xcon subject name may not fit the subject table
 
 element-animal's `subject` is `varchar(8)`. wl-xcon names a session's animal by its folder (`config.json` `subject`),
@@ -178,3 +183,137 @@ test and the review of the merge did not open it; the full suite failed it on bo
 - **Rule:** when two branches each add fields to a shared record, search the other branch's tests for digests or
   field lists pinned over that record before merging, and leave the new fields out by name, asserting their empty
   value on the old input.
+
+## A key-copied enum column has no comment
+
+DataJoint 2.3 keeps a core type's declared type in the column's comment, as `:enum(...):<the attribute's comment>`,
+but only on the table that declares the attribute. A child that takes the column through a foreign key gets an
+empty comment, not its parent's: on a declared schema, `core.AcquisitionSystem.system` carries `:enum(...):` and
+`core.Segment.system` carries nothing.
+
+- **Cost:** the xeyes reader's enum migration was planned to rewrite every copy's comment; the first run of its
+  copy test showed nine of the twelve columns it widens, every key-copied `system`, with empty comments (Task 1,
+  2026-12-19).
+- **Rule:** a migration rewrites `:enum(...):` only where a comment has it and leaves an empty one empty, and is
+  proven by comparing every table's `SHOW CREATE TABLE` with a freshly declared schema
+  (`tests/schema/test_systems_enum.py`).
+
+## `system` is a reserved word in MySQL 8
+
+`SYSTEM` is a reserved word in MySQL 8 (the suite's 8.0 server). A hand-written statement that names the `system`
+column bare fails with error 1064; DataJoint quotes it, so only raw SQL meets this.
+
+- **Cost:** a failed run of the enum migration's copy test, whose raw inserts named the column bare (Task 1,
+  2026-12-19).
+- **Rule:** backquote `system` in every raw SQL statement, as `schema/systems_enum.py` does.
+
+## U'n'Eye at 1000 a second: halved, by a filter padded with the line
+
+U'n'Eye's network was trained at 500 Hz. On the Andersson recordings, upsampled from 500 to 1000 Hz by linear
+interpolation, halving each piece back to 500 Hz kept what the network finds: it found 535 of one coder's 541 saccades
+and 544 of the other's 548, where the network on the recordings as recorded found 533 and 541; 1103 of the native
+run's 1112 saccades, with a median onset and offset 0 ms from them. Told 1000 Hz instead, the network ended each
+saccade a median 7 ms further from the coders. So wl-xeyes at 1000 a second is halved, and at any rate but 500 or
+1000 refused (2026-12-20; `tests/eye/detect/test_uneye_rate.py`). Real 1000 a second recordings will re-measure it:
+these are a 500 Hz video tracker's data, upsampled.
+
+- **`scipy.signal.decimate` pads with zeros.** Each piece's edges then ring by up to a quarter of where the eye
+  points, so what the network finds there depends on the eye's position: the same recordings 30 deg to the right lost
+  3 and 4 of the coders' saccades. `resample_poly` with decimate's own filter and `padtype="line"` does not
+  (`uneye.py::_halved`); halving `x + c` is halving `x`, plus `c`, and a test says so.
+- **A bound against the coders measures the detector, not the resampling.** The plan's rule bounded the median onset
+  and offset error against the coders at 2 ms. The network's own offset error at its own rate is 12 ms (the coders
+  code a glissade apart, and it does not), so read that way the rule refuses U'n'Eye at 500 Hz too. What resampling
+  changes is the halved run against the native one; compare that.
+- **Cost:** two measurement runs and a ruling to record (xeyes reader Task 12, 2026-12-20).
+
+## `dj.U` cannot be restricted by a list
+
+In DataJoint 2.3, `dj.U(...) & [query_a, query_b]` raises `Set U can only be restricted with a QueryExpression`: a
+list is an OR of conditions, which a universal set does not take. A table restricted by the same list is fine.
+
+- **Cost:** a daemon pass whose `DetectionQuality` stage errored, found by the xeyes paramset test (Task 12,
+  2026-12-20).
+- **Rule:** restrict a `dj.U` by one query; build the OR into that query (`schema/consensus.py::
+  DetectionQuality.key_source`).
+
+## Two OpenIris files of one session are not at one rate, to the last digit
+
+An OpenIris file's `fs_hz` is measured off its own `Seconds` column, so the two files of one session, one setting,
+differ in their last digits (both print as 500 Hz). A session's pieces compared for one rate by equality were refused
+"at different rates" with each named at 500 Hz.
+
+- **Cost:** a GREEN run of the multi-piece tests that refused every stage (xeyes reader Task 13, 2026-12-20).
+- **Rule:** pieces share a rate when each lies within the rig clock's 1000 ppm of the first
+  (`schema/eye.py::PIECE_RATE_TOLERANCE`), as U'n'Eye reads a stated rate. A refusal that names two equal-looking
+  rates is this.
+
+## `core.Segment.n_samples` is not an eye piece's row count
+
+An eye piece's `core.Segment.n_samples` is its extracted trace's length, `offsets[-1] + 1`: a dropped OpenIris
+frame, or a wl-xeyes absent pulse, is a sample there and no row in the file. `timebase.copy_identity`'s tuple, which
+subtracts the missing frames, reads like it and is another thing. Pieces sized by `n_samples` made
+`DetectorAgreement` refuse every session with a hole, one piece included, while a split session without one passed.
+
+- **Cost:** a review round and a fix round (xeyes reader Task 13, 2026-12-20).
+- **Rule:** an eye piece's rows come from `eye.session_pieces` (`PlacedPiece.rows`), the source every eye stage
+  concatenated from. A multi-piece fixture without dropped frames cannot see this; give one a hole.
+
+## CI installs the newest torch, and torch 2.16 refuses U'n'Eye's networks
+
+CI installs torch unpinned from the CPU index (`.github/workflows/ci.yml`), so a torch release reaches CI the
+day it ships, while the local interpreters stay on the torch they were built with (2.13 and 2.14). U'n'Eye's
+networks were saved in 2020, before torch's zipfile format. Torch 2.13 and 2.14 read them under the default
+`weights_only=True`; torch 2.16 refuses them with `UnpicklingError`. Every stage that runs U'n'Eye failed with it,
+and with them the NWB builds that wait on detection: 133 tests across 15 files on 3.11, on a docs-only commit.
+
+- **Cost:** a red main on two pointer commits and a merge (2026-12-19), found only on CI, because no local
+  interpreter had torch 2.16.
+- **Rule:** read the networks with `weights_only=False`; only the package's own files are read, and
+  `test_uneye_copy.py` holds them to upstream's sha256. A test that calls upstream's `DNN.predict` directly wraps
+  it in `tests/eye/detect/_upstream_load.py::upstream_loads`, because the copied classifier stays upstream's
+  byte for byte. When CI fails in U'n'Eye or torch alone, compare CI's torch (the install step's log) with the
+  local one before anything else, and reproduce in a scratch venv holding CI's version.
+
+## A kiosk opens with an empty roster
+
+wl-xcon opens a kiosk with an empty `roster` unless the console names animals; an empty roster means any face the
+group enrolls may work (`identity.Group.may_work`, wl-xcon b4aae09e). The synthetic kiosk wrote the roster equal to
+`enrolled`, so `archive/kiosk.py::drinker_folders`, which read the roster alone, passed every test while recognising
+no drinker at a real kiosk: each drinker's folder would have kept its kiosk folder from ever being freed.
+
+- **Cost:** wl-xcon's XC-790, found by its session reading our code (2026-12-20); no test of ours could see it.
+- **Rule:** the synthetic kiosk writes the roster empty, as wl-xcon's console does. A kiosk's group is its `opened`
+  row's `enrolled` together with its `roster`; never read the roster alone.
+
+## The words of a disk fault name the file in full
+
+`str()` of an `OSError` ends with the file's whole path. A reader that puts it in its own message ("no live.json that
+can be read: [Errno 13] Permission denied: '/...'") sends the lab host's folders wherever those words go: a refused eye
+piece's went to `GET /sessions` and the notes published beside an NWB file.
+
+- **Cost:** found by the eye waiver's whole-branch review (2026-12-23). Every test refused a piece in words with no path.
+- **Rule:** cut the session's folder out where the words are stored (`eye/waiver.py::stored_words`), not where they are
+  shown, so everything that compares or repeats them has the same words. Test with a file that cannot be read.
+
+## A command that repairs a landed session must list everything worked out from what it changes
+
+`wlxpp add-nidq` gave a landed session a system it had landed without. It timed the file and worked the tier out again,
+and its tests passed. The review found the coverage rows, which hang from the same `core.AcquisitionSystem` row, still
+`absent`; an archive running at that moment recorded as complete without the file; and a run during a daemon pass
+leaving tier D for good. The daemon never computes a row twice, so what is not remade by hand stays wrong in silence.
+
+- **Cost:** a command built, reviewed and taken out (the NI checks, 2026-12-23).
+- **Rule:** before writing such a command, list every table below what it changes (`Table.descendants()`), every lock
+  its readers take, and every copy already made (archive, tape, NWB file). Compare that list with landing the session
+  again from nothing. Test it against a daemon pass already running, not only between passes.
+
+## No probe read is not no probe recorded
+
+SpikeGLX's probes are found by their `.ap.meta`, whose name must have the NI file's stem. A folder with an `.ap.bin`
+and no `.ap.meta` gave 0 probes, the same as a session with none, and a rule that acted on 0 would have published it as
+having none.
+
+- **Cost:** found by the NI checks' whole-branch review (2026-12-23), run on a folder made by hand.
+- **Rule:** before acting on an absence, look for what the reader passed over (`ProbeCensus.Unmatched`), and test with
+  a folder that is damaged, not only one that is empty.

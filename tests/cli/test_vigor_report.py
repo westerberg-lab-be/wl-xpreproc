@@ -51,9 +51,11 @@ def _detect(schema, session, trace, *, detector="engbert_kliegl", status="comput
     `CURVE` over 1-12 deg, or with `own_fit_refused` refused for too few
     saccades. Each of `saccades`, an `(amplitude, peak)` pair, is a 20-sample
     (40 ms at 500 Hz) run every 100 samples, with `fixation` between, so the
-    runs tile the trace as a real detection's do: two detectors of one
-    session are a pair `DetectorAgreement` will score in a later daemon
-    pass, and an untiled trace makes that pass fail."""
+    runs tile the trace as a real detection's do. Two detectors of one
+    session are a pair `DetectorAgreement` would score in a later daemon
+    pass, which reads the session's folder, and these sessions have none: a
+    test that plants two deletes them after (the xeyes reader's final
+    review, I3)."""
     from wl_xpreproc.schema import detect, main_sequence
 
     row = _detection_row(session.subject, session.session_datetime, trace, schema.validity, schema.detections[detector],
@@ -164,14 +166,22 @@ def test_a_line_carries_every_detectors_figure_in_paramset_order(vigor_schema, t
     detectors on one line. BMD is registered after Engbert-Kliegl and sorts
     before it by name, so the order shown is the paramsets' and not the
     names'."""
+    from wl_xpreproc.schema import detect
+
     session = _animal_with_history(vigor_schema, 3, detectors=("engbert_kliegl", "bmd"))
-    _detect(vigor_schema, session, "left", saccades=_saccades(40, 0.9))
-    _detect(vigor_schema, session, "left", detector="bmd", saccades=_saccades(40, 1.1))
-    figures = {"engbert_kliegl": "90% (3 earlier)", "bmd": "110% (3 earlier)"}
-    in_order = sorted(figures, key=vigor_schema.detections.get)
-    assert in_order != sorted(figures)
-    assert _line(tmp_path, prefix, session, "left").endswith(
-        ": " + ", ".join(f"`{name}` (true angle) {figures[name]}" for name in in_order))
+    try:
+        _detect(vigor_schema, session, "left", saccades=_saccades(40, 0.9))
+        _detect(vigor_schema, session, "left", detector="bmd", saccades=_saccades(40, 1.1))
+        figures = {"engbert_kliegl": "90% (3 earlier)", "bmd": "110% (3 earlier)"}
+        in_order = sorted(figures, key=vigor_schema.detections.get)
+        assert in_order != sorted(figures)
+        assert _line(tmp_path, prefix, session, "left").endswith(
+            ": " + ", ".join(f"`{name}` (true angle) {figures[name]}" for name in in_order))
+    finally:
+        # Two detectors of one session are a pair `DetectorAgreement` scores, and these sessions have no folder
+        # for it to read its pieces from: a later pass in this suite would raise on them (the xeyes reader's
+        # final review, I3). The line is read; the pairs are not left behind.
+        (detect.EyeDetection & {"subject": session.subject}).delete()
 
 
 def test_vigor_is_shown_where_the_sessions_own_fit_was_refused(vigor_schema, tmp_path, prefix):

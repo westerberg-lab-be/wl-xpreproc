@@ -95,6 +95,11 @@
     "subject": {
       "title": "Subject",
       "type": "string"
+    },
+    "synthetic": {
+      "default": false,
+      "title": "Synthetic",
+      "type": "boolean"
     }
   },
   "required": [

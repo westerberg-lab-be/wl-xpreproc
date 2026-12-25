@@ -43,8 +43,10 @@ blends, so deleting one takes the score with it (amendment 6).
 **This module declares no paramset of its own, deliberately.**
 `event_f1`'s tolerance is the one tunable number here, and section 6.1 rules
 it "the metric's own parameter, not a detection paramset's". It is
+`eye/detect/durations.py::event_f1_tolerance_samples`: OpenIris's
 `eye/detect/consensus.py::DEFAULT_EVENT_F1_TOLERANCE_SAMPLES`, a module
-constant, and that is the honest shape for it: neither table's key has a
+constant, and wl-xeyes' `EVENT_F1_TOLERANCE_MS` at the recording's rate (xeyes
+reader design spec section 8), and that is the honest shape for it: neither table's key has a
 consensus-paramset column (section 7), so a paramset here would be a stored
 number that could change with nothing in the key to say which value produced
 a row -- strictly worse than a constant, which at least changes in a commit.
@@ -66,10 +68,10 @@ import math
 import datajoint as dj
 import numpy as np
 
+from wl_xpreproc.contracts.paths import EYE_SYSTEMS, OPENIRIS_SYSTEM
 from wl_xpreproc.eye.detect.consensus import (
     BLENDED_METRICS,
     CONSENSUS_METRICS,
-    DEFAULT_EVENT_F1_TOLERANCE_SAMPLES,
     PSO_AS_FIXATION,
     PSO_AS_SACCADE,
     blended_agreement,
@@ -77,8 +79,9 @@ from wl_xpreproc.eye.detect.consensus import (
     comparison_mask,
     shared_vocabulary,
 )
+from wl_xpreproc.eye.detect.durations import event_f1_tolerance_samples, paramset_eye_system
 from wl_xpreproc.eye.detect.labels import Label, Run, labels_from_runs
-from wl_xpreproc.schema import DEFAULT_PREFIX, detect, paramset, pipeline
+from wl_xpreproc.schema import DEFAULT_PREFIX, core, detect, paramset, pipeline
 
 schema = dj.Schema()
 
@@ -459,6 +462,14 @@ class DetectorAgreement(dj.Computed):
             if get_detector(names[side]).copies_saccades_from == names[other]:
                 copied |= labels[other] == Label.SACCADE
 
+        # The matching window at the recording's own rate: OpenIris's 10
+        # samples, as always, and 20 ms for wl-xeyes (xeyes reader design spec
+        # section 8). The session's eye system is its validity paramset's,
+        # which `detect.EyeValidity.key_source` paired by it.
+        tolerance = _event_tolerance(key)
+        # Each piece's events scored alone (`event_f1`), its rows those the
+        # detections were concatenated from (`_piece_rows`).
+        pieces = _piece_rows(key, len(labels["a"]))
         rows = []
         for pso_as in PSO_AS_VALUES:
             mask = comparison_mask(
@@ -471,9 +482,7 @@ class DetectorAgreement(dj.Computed):
             }
             n_samples_compared = int(mask.sum())
             for name, metric in CONSENSUS_METRICS.items():
-                value = metric.compute(
-                    scored["a"], scored["b"], mask, DEFAULT_EVENT_F1_TOLERANCE_SAMPLES
-                )
+                value = metric.compute(scored["a"], scored["b"], mask, tolerance, pieces)
                 rows.append({
                     **key,
                     "metric": name,
@@ -489,10 +498,63 @@ class DetectorAgreement(dj.Computed):
         self.insert(rows)
 
 
-def _live_detectors() -> dict[int, str]:
-    """The `eye_detection` paramsets `DetectionQuality` blends: each detector
-    the code has, by the index of its registered default paramset
-    (`detect.register_default_paramsets`'), with the detector's name. One
+def _eye_system(key: dict) -> str:
+    """The eye system of the session `key` names, as its validity paramset
+    states it (`durations.paramset_eye_system`): `detect.EyeValidity.
+    key_source` paired the session with it by that system. Read from the
+    database alone."""
+    params = (paramset.ParamSet & {"paramset_type": key["validity_paramset_type"],
+                                   "paramset_idx": key["validity_paramset_idx"]}).fetch1("params")
+    return paramset_eye_system(params)
+
+
+def _event_tolerance(key: dict) -> int:
+    """`event_f1`'s matching window for the session `key` names
+    (`durations.event_f1_tolerance_samples`): OpenIris's 10 samples, which
+    reads no rate, and wl-xeyes' 20 ms at the rate of its pieces, from
+    `core.Segment` (`schema/eye.py::_blink_pad_rows` reads it so too)."""
+    system = _eye_system(key)
+    if system == OPENIRIS_SYSTEM:
+        return event_f1_tolerance_samples(system, math.nan)
+    session_key = {name: key[name] for name in pipeline.Session.primary_key}
+    pieces = (core.Segment & session_key & {"system": system}).to_dicts(order_by="segment_id")
+    if not pieces:
+        raise ValueError(f"core.Segment has no {system} piece for a session its paramsets name")
+    return event_f1_tolerance_samples(system, pieces[0]["n_samples"] / (pieces[0]["end_s"] - pieces[0]["start_s"]))
+
+
+def _piece_rows(key: dict, n_rows: int) -> list[slice]:
+    """The session's eye pieces' rows in the detection's concatenation:
+    each `eye.PlacedPiece.rows` of `eye.session_pieces`, the one source the
+    detections were concatenated from (xeyes reader design spec section 9).
+    Not `core.Segment.n_samples`: that counts a piece's samples with the
+    holes a dropped frame or an absent pulse leaves, and its rows do not.
+
+    Read from the disk, as every eye stage's `make` reads it; a folder gone
+    since `core.Segment` was made raises there, as it does for them
+    (`session_pieces`). Raised too where the pieces do not hold the
+    detection's `n_rows`, a guard: the rows would be cut at the wrong
+    places, and nothing is written from it."""
+    from pathlib import Path
+
+    from wl_xpreproc.schema import eye as eye_schema, ingest
+
+    session_key = {name: key[name] for name in pipeline.Session.primary_key}
+    session_dir = Path((ingest.Ingestion & session_key).fetch1("session_dir"))
+    pieces = [placed.rows for placed in eye_schema.session_pieces(session_key, session_dir)]
+    held = pieces[-1].stop if pieces else 0
+    if held != n_rows:
+        raise ValueError(f"{session_dir}: the session's {len(pieces)} eye pieces hold {held} rows, the "
+                         f"detection {n_rows}: the pieces' rows cannot be told apart")
+    return pieces
+
+
+def _live_detectors(eye_system: str = OPENIRIS_SYSTEM) -> dict[int, str]:
+    """The `eye_detection` paramsets `DetectionQuality` blends for a session
+    of `eye_system`: each detector the code has, by the index of its
+    registered default paramset for that system
+    (`detect.register_default_paramsets(eye_system)`), with the detector's
+    name. One
     rater per detector (seven-way design spec amendments 4 and 5), as the
     NWB file reads the defaults. Neither waited for nor blended: a paramset
     for a detector since removed from the registry, which can only ever
@@ -510,7 +572,7 @@ def _live_detectors() -> dict[int, str]:
     # The detectors that run, not every registered one (scaling design spec
     # section 5): an opt-in detector nobody asked for is neither waited for
     # nor blended.
-    digests = {name: paramset.content_hash(detect._eye_detection_params(detector))
+    digests = {name: paramset.content_hash(detect.default_detection_params(detector, eye_system))
                for name, detector in running_detectors().items()}
     if not all(digest in by_hash for digest in digests.values()):
         return {}
@@ -577,12 +639,24 @@ class DetectionQuality(dj.Computed):
         Collapsed over `trace` with `dj.U`, as `EyeDetection.key_source`
         collapses over `eye`: `trace` is this table's own attribute, not one
         it inherits, so DataJoint keys its job queue without it and one
-        `make()` writes every complete trace."""
-        live = _live_detectors()
+        `make()` writes every complete trace.
+
+        **Each eye system's defaults blend its own sessions** (xeyes reader
+        design spec amendment 15.3): a session is paired with one system's
+        paramsets alone (`detect.EyeDetection.key_source`), so it is complete
+        once every detector computed it by that system's default, and a
+        system whose defaults are not all registered blends nothing. Every
+        system's defaults name the same detectors, so one count serves both."""
+        from wl_xpreproc.eye.detect.registry import running_detectors
+
+        live: dict[int, str] = {}
+        for system in EYE_SYSTEMS:
+            live.update(_live_detectors(system))
         computed = (detect.EyeDetection & 'status = "computed"' & {"paramset_type": "eye_detection"}
                     & [{"paramset_idx": idx} for idx in live])
         complete = dj.U("subject", "session_datetime", "trace", "validity_paramset_type",
-                        "validity_paramset_idx").aggr(computed, n_detectors="count(*)") & f"n_detectors = {len(live)}"
+                        "validity_paramset_idx").aggr(computed, n_detectors="count(*)") & (
+            f"n_detectors = {len(running_detectors())}")
         return dj.U("subject", "session_datetime", "validity_paramset_type", "validity_paramset_idx") & complete
 
     def make(self, key: dict) -> None:
@@ -590,7 +664,7 @@ class DetectionQuality(dj.Computed):
         `pso` conventions."""
         from wl_xpreproc.eye.detect.registry import get_detector
 
-        registered = _live_detectors()
+        registered = _live_detectors(_eye_system(key))
         detections = (detect.EyeDetection & key & {"paramset_type": "eye_detection"}).to_dicts()
         rows, blended = [], []
         for trace in ("left", "right", "conjunction"):

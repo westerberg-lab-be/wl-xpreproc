@@ -6,6 +6,7 @@ import pytest
 from wl_xpreproc.eye.calibration import CalibrationMap, CalibrationModel, apply_map
 from wl_xpreproc.eye.gaze import gaze_trace, purkinje_vector, tracking_loss_fraction
 from wl_xpreproc.eye.ohdpi import read_columns
+from wl_xpreproc.eye.piece import OhdpiPiece
 
 FIXTURE = Path(__file__).parent.parent / "fixtures" / "ohdpi" / "OpenIris-sample.txt"
 _AFFINE = CalibrationModel.AFFINE
@@ -50,7 +51,7 @@ def test_purkinje_vector_discriminates_eyes():
 
 
 def test_gaze_is_the_map_applied_to_the_feature():
-    trace = gaze_trace(FIXTURE, "Left", IDENTITY)
+    trace = gaze_trace(OhdpiPiece(FIXTURE), "left", IDENTITY)
 
     assert trace.shape == (200, 2)
     assert trace == pytest.approx(purkinje_vector(FIXTURE, "Left"))
@@ -63,8 +64,8 @@ def test_gaze_trace_discriminates_eyes():
     passed every other test in this file. Reuses the fixture's real,
     zero-tie Left/Right geometry (see `test_purkinje_vector_discriminates_eyes`)
     under IDENTITY, where `gaze_trace` reduces to `purkinje_vector`."""
-    left = gaze_trace(FIXTURE, "Left", IDENTITY)
-    right = gaze_trace(FIXTURE, "Right", IDENTITY)
+    left = gaze_trace(OhdpiPiece(FIXTURE), "left", IDENTITY)
+    right = gaze_trace(OhdpiPiece(FIXTURE), "right", IDENTITY)
 
     assert not np.any(left == right)
 
@@ -79,7 +80,7 @@ def test_gaze_actually_applies_the_map_not_just_the_feature():
     applied, and cannot equal the untransformed feature itself."""
     feature = purkinje_vector(FIXTURE, "Left")
 
-    trace = gaze_trace(FIXTURE, "Left", SCALE_SHEAR)
+    trace = gaze_trace(OhdpiPiece(FIXTURE), "left", SCALE_SHEAR)
 
     assert trace == pytest.approx(apply_map(SCALE_SHEAR, feature))
     assert not np.allclose(trace, feature)
@@ -90,8 +91,8 @@ def test_tracking_loss_is_zero_on_this_clean_fixture():
     directly: every row of both `LeftDataQuality` and `RightDataQuality` is
     100, and no pupil, P1 or P4 value is 0) rather than the vacuous `0.0 <= x <= 1.0`, which a broken function
     returning any constant in range would also satisfy."""
-    assert tracking_loss_fraction(FIXTURE, "Left") == 0.0
-    assert tracking_loss_fraction(FIXTURE, "Right") == 0.0
+    assert tracking_loss_fraction(OhdpiPiece(FIXTURE), "left") == 0.0
+    assert tracking_loss_fraction(OhdpiPiece(FIXTURE), "right") == 0.0
 
 
 def test_tracking_loss_counts_every_frame_the_tracker_lost_per_eye(tmp_path):
@@ -121,8 +122,8 @@ def test_tracking_loss_counts_every_frame_the_tracker_lost_per_eye(tmp_path):
     path = tmp_path / "partial_loss.txt"
     path.write_text(" ".join(header) + "\n" + "".join(" ".join(row[name] for name in header) + "\n" for row in rows))
 
-    assert tracking_loss_fraction(path, "Left") == pytest.approx(2 / 5)
-    assert tracking_loss_fraction(path, "Right") == pytest.approx(4 / 5)
+    assert tracking_loss_fraction(OhdpiPiece(path), "left") == pytest.approx(2 / 5)
+    assert tracking_loss_fraction(OhdpiPiece(path), "right") == pytest.approx(4 / 5)
 
 
 def _loss(n, blink=(), feature_lost=(), unreadable=()):
@@ -204,7 +205,7 @@ def test_a_holds_inputs_are_one_pass_over_the_file(tmp_path, monkeypatch):
     parse = ohdpi._parse_columns
     monkeypatch.setattr(ohdpi, "_parse_columns", lambda p, names: passes.append(list(names)) or parse(p, names))
 
-    trace, measured = hold_inputs(path, "Left", 2, 3)
+    trace, measured = hold_inputs(OhdpiPiece(path), "left", 2, 3)
 
     assert len(passes) == 1
     assert trace.shape == (measured.shape[0], 2)

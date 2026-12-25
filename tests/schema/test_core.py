@@ -184,7 +184,6 @@ def test_only_known_systems_are_accepted(core, a_session):
 def test_system_enum_matches_the_frozen_contract(core, enum_values):
     """SYSTEMS is a frozen interface (section 3.5, directory layout). The schema
     must not drift from it — in either direction.
-
     The enum is parsed and compared as a SET. Until 2026-08-14 this looped
     `assert system in declared` over the raw declaration string, which is a
     substring test wearing an exactness claim: `enum('spikeglxx','rhs')` would

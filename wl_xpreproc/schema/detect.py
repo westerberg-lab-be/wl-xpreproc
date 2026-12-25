@@ -17,9 +17,10 @@ real `key_source` and no `make()` raises `NotImplementedError`
 `daemon.run_once()` reaches it, for every session already landed in the
 process -- confirmed there directly against `datajoint/autopopulate.py` at
 this project's pinned 2.3.2, and preserved in this file's own git history on
-each class's former `key_source`. `EyeValidity.make()` reads a session's raw
-ohDPI file once per session (not once per eye -- `read_ohdpi`'s `fs_hz`/
-`frame_gaps` describe the FILE, not either eye's own gaze), computes each
+each class's former `key_source`. `EyeValidity.make()` reads a session's eye
+piece, of either tracker (`eye.piece.EyePiece`), once per session (not once
+per eye -- its `fs_hz`/`frame_gaps` describe the PIECE, not either eye's own
+gaze), computes each
 eye's validity mask via `wl_xpreproc.eye.detect.validity.validity_labels`, and
 writes a refused row with a stated reason rather than raising when a
 session's calibration is unusable. `EyeDetection.make()` reads that mask
@@ -101,6 +102,8 @@ from pathlib import Path
 import datajoint as dj
 import numpy as np
 
+from wl_xpreproc.contracts.paths import EYE_SYSTEMS, OPENIRIS_SYSTEM
+from wl_xpreproc.eye.detect.durations import at_rate, for_xeyes, paramset_eye_system
 from wl_xpreproc.eye.detect.geometry import DEFAULT_GEOMETRY, GEOMETRIES, PER_AXIS, TRUE_ANGLE, UNSTATED_GEOMETRY
 from wl_xpreproc.eye.detect.labels import (
     Label,
@@ -111,8 +114,7 @@ from wl_xpreproc.eye.detect.labels import (
     runs_from_labels,
     true_runs,
 )
-from wl_xpreproc.eye.pieces import Piece
-from wl_xpreproc.schema import DEFAULT_PREFIX, core, paramset, pipeline
+from wl_xpreproc.schema import DEFAULT_PREFIX, core, paramset, pipeline, with_comment
 
 schema = dj.Schema()
 
@@ -216,8 +218,8 @@ class EyeValidity(dj.Computed):
 
     @property
     def key_source(self):
-        """Landed sessions whose ohDPI recording `core.Segment` aligned, times
-        the registered `eye_validity` paramsets.
+        """Landed sessions whose eye recording `core.Segment` aligned, of
+        either tracker, times the registered `eye_validity` paramsets.
 
         The FINE-grained `core.Segment` check, like `EyeQuality`'s: with no
         aligned recording there is no sample to mask and no row this table
@@ -264,17 +266,24 @@ class EyeValidity(dj.Computed):
         into this key_source exactly as `EyeDetection.key_source`'s own
         docstring records happening one table later. A restriction keeps
         this operand's heading and asks only whether a matching row exists.
+
+        **Each session only with its own eye system's paramsets**
+        (`_of_its_eye_system`; design spec
+        `2026-12-19-xeyes-reader-design.md` amendment 15.3): OpenIris's in
+        samples, wl-xeyes' in ms.
         """
         from wl_xpreproc.schema import eye as eye_schema, ingest
 
+        # Which tracker's piece `make()` reads is `eye_schema.eye_system`'s
+        # answer (`eye_schema.session_pieces`).
         return (
             pipeline.Session
             & ingest.Ingestion
-            & (core.Segment & '`system` = "ohdpi"')
+            & (core.Segment & [{"system": system} for system in EYE_SYSTEMS])
             & eye_schema.EyeCalibration
         ) * (paramset.ParamSet & {"paramset_type": "eye_validity"}).proj(
             validity_paramset_idx="paramset_idx"
-        )
+        ) & _of_its_eye_system("eye_validity", "validity_paramset_idx")
 
     def populate(self, *args, **kwargs):
         """`AutoPopulate.populate`, refused before any job is reserved while
@@ -319,133 +328,206 @@ class EyeValidity(dj.Computed):
         box the span is the whole session and nothing changes.
 
         **Each of the session's eye maps apart** (design spec
-        `2026-12-13-eye-maps-per-rerun-design.md`): the rows one map holds
-        over are masked as a recording of their own (`eye.map_pieces`), the
-        first row after a change of map is `invalid`, so no run spans one,
+        `2026-12-13-eye-maps-per-rerun-design.md`, amendment 3): the rows one
+        map holds over are masked as a recording of their own (`mapped`), the
+        first row after a change of map is `invalid`, so no event spans one,
         and so is every row under no map, named in `reason`."""
-        from wl_xpreproc.eye.detect.validity import ValidityParams, validity_labels
-        from wl_xpreproc.eye.detect.velocity import velocity
-        from wl_xpreproc.eye.ohdpi import read_ohdpi, read_tracker_loss
+        _mask(self, key, "fine")
+
+
+def _mask(table, key: dict, signal: str) -> None:
+    """Both eyes' mask of `signal` for one session and one paramset, inserted
+    into `table`: the body of `EyeValidity.make()` (`fine`) and
+    `CoarseValidity.make()` (`coarse`), whose docstrings say what it does.
+    Each reads its own calibration table's map, and `signal`'s own loss
+    (`eye.gaze.loss_of`)."""
+    from wl_xpreproc.eye.detect.validity import ValidityMask, ValidityParams
+    from wl_xpreproc.eye.gaze import loss_of
+    from wl_xpreproc.schema import eye as eye_schema, ingest
+    from wl_xpreproc.eye.span import eye_span
+
+    session_key = {k: key[k] for k in pipeline.Session.primary_key}
+    # `ParamSet`'s own primary key is `(paramset_type, paramset_idx)`,
+    # not `paramset_idx` alone (`paramset.py`'s own `# Key:` comment) --
+    # `register()` allocates indices independently PER `paramset_type`,
+    # so an `eye_validity` paramset and an `eye_detection` paramset
+    # routinely share the same raw index (both start at 0). Restricting
+    # by `validity_paramset_idx` alone would match BOTH once an
+    # `eye_detection` paramset exists, and `.fetch1()` would raise on
+    # the ambiguity. `key["paramset_type"]` is already `'eye_validity'`,
+    # straight from this table's own `key_source`.
+    stored = (paramset.ParamSet & {
+        "paramset_type": key["paramset_type"],
+        "paramset_idx": key["validity_paramset_idx"],
+    }).fetch1("params")
+    session_dir = Path((ingest.Ingestion & session_key).fetch1("session_dir"))
+    # The session's pieces, each masked alone (design spec
+    # `2026-12-19-xeyes-reader-design.md` section 9). At two rates no duration
+    # has one count of samples, so both eyes are refused in its words.
+    try:
+        pieces = eye_pieces(session_key, session_dir)
+    except eye_schema.PiecesRefused as refused:
+        table.insert({**key, "eye": eye_value, "status": "refused",
+                      "reason": eye_schema._bounded_reason(str(refused))} for eye_value in ("left", "right"))
+        return
+    # One rate, every piece's (`session_pieces`): each duration counted in
+    # samples at it.
+    fs_hz = pieces[0].piece.fs_hz
+    params = ValidityParams(**at_piece_rate(stored, pieces[0].piece))
+    # The session's own visible field, where its config recorded one
+    # (design spec `2026-11-06-eye-lost-data-and-region-design.md` section 7).
+    setup = (core.SessionSetup & session_key).to_dicts()
+    field_deg = (setup[0]["half_field_h_deg"], setup[0]["half_field_v_deg"]) if setup else None
+    # Each piece's rows inside the covered span (amendment 58).
+    spanned = covered(pieces, eye_span(session_key, session_dir))
+
+    for eye_value in ("left", "right"):
+        row = {**key, "eye": eye_value}
+        # Each piece's rows under one map: one part per piece, but for a piece
+        # in which the map changes.
+        maps = eye_schema.session_maps(session_key, eye_value, signal)
+        parts = mapped(pieces, spanned, maps)
+        any_inside = any(part.any_inside for part in parts)
+        if (all(entry.map_ is None for entry in maps)
+                or any_inside and all(part.map_ is None for part in parts if part.any_inside)):
+            # Three of the five criteria need degrees, so without a
+            # calibration there is no mask -- refused with a reason,
+            # never a mask built from raw pixels pretending to be one.
+            table.insert1({**row, "status": "refused", "reason":
+                          "no usable calibration, so gaze is undefined"})
+            continue
+        if not any_inside:
+            table.insert1({**row, "status": "refused", "reason":
+                          "no sample of the eye tracker's recording lies inside the span its barcodes cover"})
+            continue
+        if not any(part.read for part in parts):
+            table.insert1({**row, "status": "refused", "reason": _withheld_note(parts)})
+            continue
+
+        # Each part's mask alone, over its rows inside the span, then joined:
+        # no criterion reads across from one part into the next.
+        gaze, repaired = session_gaze(pieces, parts, eye_value, fs_hz, params, signal)
+        # Where the tracker lost the eye: OpenIris's columns by
+        # `ohdpi.TrackerLoss`'s rule, wl-xeyes' judged marks (design spec
+        # `2026-12-19-xeyes-reader-design.md` section 8): the judged mark of
+        # `signal`, by the same table for `coarse` as for `fine`.
+        lost = [loss_of(one.piece, eye_value, signal) for one in pieces]
+        masks = []
+        for part in parts:
+            loss, gaps = lost[part.piece], pieces[part.piece].piece.frame_gaps()
+            if part.within != slice(0, pieces[part.piece].piece.n_rows):
+                loss, gaps = _loss_inside(loss, part.within), _gaps_inside(gaps, part.within)
+            masks.append(_piece_mask(gaze[part.rows], repaired[part.rows], loss, gaps, params, fs_hz, field_deg,
+                                     part.placed) if part.read else None)
+        like = next(mask for mask in masks if mask is not None)
+        mask = ValidityMask.concatenate([_withheld(part.rows.stop - part.rows.start, like) if part_mask is None
+                                         else part_mask for part, part_mask in zip(parts, masks, strict=True)])
+        labels, fractions = mask.labels, mask.fractions
+        span_rows = _span_rows(spanned, len(labels))
+        # `validity_labels` returns `None` for a usable sample; encoded
+        # here as `FIXATION` ONLY for storage, because the mask's own
+        # runs must still tile `[0, n_samples)` -- `runs_from_labels`
+        # cannot encode a `None`. Unambiguous on read only because
+        # `validity_labels` never emits a REAL `fixation` verdict of its
+        # own (asserted directly, not relied on silently:
+        # `tests/schema/test_detect_populate.py::
+        # test_the_validity_mask_never_emits_a_real_fixation_label`).
+        # `runs_from_labels` normalises every element through `Label(...)`
+        # on read, so this is correct regardless of whether `np.where`'s
+        # scalar fill happens to preserve the enum wrapper or not.
+        # Cut at each part's end, so no run reaches across into the next.
+        runs = _runs_by_piece(np.where(labels == None, Label.FIXATION, labels),  # noqa: E711
+                              [part.rows for part in parts])
+        table.insert1({
+            **row, "status": "computed", "n_samples": len(labels), **span_rows,
+            "frac_glitch_repaired": float(repaired.mean()),
+            # Every one of design spec section 7's "per-criterion
+            # rejected fractions" (five, six since `non_finite`
+            # joined on 2026-09-27, and seven since `feature_lost`
+            # did on 2026-10-11). Four were `None` here, under
+            # a comment claiming `validity_labels` folded them into one
+            # combined mask before returning and so made them "not
+            # separately recoverable" -- true of the RETURN SHAPE, never
+            # of the data: all five there were then were already named
+            # locals in that function. It now returns a `ValidityMask`
+            # carrying them.
+            #
+            # ONE spread, not seven hand-written lines. `ValidityMask.
+            # fractions` is keyed by criterion name and this table's
+            # columns are `frac_` + that name, so the pairing happens
+            # once, in the function that owns the criteria. Seven columns
+            # written out by hand from a single source is the shape a
+            # copy-paste error survives in: every column still looks
+            # populated. A key naming no column raises on insert here
+            # rather than disappearing.
+            #
+            # These are RAW per-criterion counts. They overlap, and they
+            # are taken at two different stages of the mask's own
+            # construction, so they do not sum to the rejected fraction
+            # from either side -- `ValidityMask`'s docstring states both,
+            # and this table's own column comment above carries the
+            # short version for a reader looking only at the schema.
+            **{f"frac_{criterion}": value
+               for criterion, value in fractions.items()},
+            "region_half_width_deg": mask.region_deg[0], "region_half_height_deg": mask.region_deg[1],
+            "region_from_setup": int(mask.region_from_setup),
+            "reason": _withheld_note(parts),
+        })
+        table.Run.insert(
+            ({**row, "run_index": index, "run_start": run.start,
+              "run_stop": run.stop, "label": run.label.value}
+             for index, run in enumerate(runs)),
+            chunk_size=INSERT_CHUNK_ROWS,
+        )
+
+
+@schema
+class CoarseValidity(dj.Computed):
+    # Which samples of wl-xeyes' `coarse` (pupil - P1) are usable, per eye,
+    # beside `EyeValidity`'s mask of `fine` (design spec
+    # `2026-12-19-xeyes-reader-design.md` section 8). The same columns and
+    # runs, declared by the same text, built by the same function (`_mask`)
+    # from `eye.CoarseCalibration`'s map and the judged coarse mark. Nothing
+    # downstream reads it: detection, the consensus and the main sequence stay
+    # on `fine`. All but its first line, the MySQL table comment, fixed when
+    # the table is first declared: fine's would not say which signal.
+    definition = with_comment(
+        EyeValidity.definition,
+        "# Which samples are usable, per eye. Design spec section 2.",
+        "# Which wl-xeyes coarse (pupil - P1) samples are usable, per eye. xeyes reader spec section 8.",
+    )
+
+    class Run(dj.Part):
+        definition = EyeValidity.Run.definition
+
+    @property
+    def key_source(self):
+        """Landed wl-xeyes sessions whose `eye.CoarseCalibration` has run, times
+        the registered `eye_validity` paramsets: `EyeValidity.key_source`,
+        keyed on the coarse map in place of `fine`'s, for its reason (a
+        refused map still reaches `make()` and gets a refused mask). Only
+        wl-xeyes sessions have a coarse map, so only they are here, each with
+        wl-xeyes' own paramsets alone, as `EyeValidity` pairs it: never
+        OpenIris's in samples (design spec `2026-12-19-xeyes-reader-design.md`
+        amendment 15.3)."""
+        from wl_xpreproc.contracts.paths import XEYES_SYSTEM
         from wl_xpreproc.schema import eye as eye_schema, ingest
-        from wl_xpreproc.eye.span import eye_span
 
-        session_key = {k: key[k] for k in pipeline.Session.primary_key}
-        # `ParamSet`'s own primary key is `(paramset_type, paramset_idx)`,
-        # not `paramset_idx` alone (`paramset.py`'s own `# Key:` comment) --
-        # `register()` allocates indices independently PER `paramset_type`,
-        # so an `eye_validity` paramset and an `eye_detection` paramset
-        # routinely share the same raw index (both start at 0). Restricting
-        # by `validity_paramset_idx` alone would match BOTH once an
-        # `eye_detection` paramset exists, and `.fetch1()` would raise on
-        # the ambiguity. `key["paramset_type"]` is already `'eye_validity'`,
-        # straight from this table's own `key_source`.
-        params = ValidityParams(**(paramset.ParamSet & {
-            "paramset_type": key["paramset_type"],
-            "paramset_idx": key["validity_paramset_idx"],
-        }).fetch1("params"))
-        session_dir = Path((ingest.Ingestion & session_key).fetch1("session_dir"))
-        segment = (core.Segment & {**session_key, "system": "ohdpi"}).fetch1()
-        path = session_dir / "ohdpi" / segment["segment_id"]
-        # `fs_hz`/`frame_gaps` describe the FILE's own sync line, not either
-        # eye's gaze -- read once per session rather than once per eye.
-        recording = read_ohdpi(path)
-        # The session's own visible field, where its config recorded one
-        # (design spec `2026-11-06-eye-lost-data-and-region-design.md` section 7).
-        setup = (core.SessionSetup & session_key).to_dicts()
-        field_deg = (setup[0]["half_field_h_deg"], setup[0]["half_field_v_deg"]) if setup else None
-        offsets = recording.frame_numbers - recording.frame_numbers[0]
-        placed = eye_schema.placed_rows(eye_span(session_key, session_dir), segment, offsets)
+        return (
+            pipeline.Session
+            & ingest.Ingestion
+            & (core.Segment & {"system": XEYES_SYSTEM})
+            & eye_schema.CoarseCalibration
+        ) * (paramset.ParamSet & {"paramset_type": "eye_validity"}).proj(
+            validity_paramset_idx="paramset_idx"
+        ) & _of_its_eye_system("eye_validity", "validity_paramset_idx")
 
-        for eye_value, file_eye in (("left", "Left"), ("right", "Right")):
-            row = {**key, "eye": eye_value}
-            maps = eye_schema.session_maps(session_key, eye_value)
-            pieces = eye_schema.map_pieces(maps, segment, offsets, placed)
-            mapped = [piece for piece in pieces if piece.map_ is not None]
-            if not mapped and (pieces or all(entry.map_ is None for entry in maps)):
-                # Three of the five criteria need degrees, so without a
-                # calibration there is no mask -- refused with a reason,
-                # never a mask built from raw pixels pretending to be one.
-                self.insert1({**row, "status": "refused", "reason":
-                              "no usable calibration, so gaze is undefined"})
-                continue
-            if not mapped:
-                self.insert1({**row, "status": "refused", "reason":
-                              "no sample of the eye tracker's recording lies inside the span its barcodes cover"})
-                continue
-
-            gaze, repaired = _repaired_gaze(path, file_eye, pieces, recording.fs_hz, params)
-            # NULL where the span holds every row (always under the sync box),
-            # so a whole span stores what no span does.
-            span_rows = ({"span_row_start": int(placed.start), "span_row_stop": int(placed.stop)}
-                         if placed is not None and (placed.start, placed.stop) != (0, len(gaze)) else {})
-            loss = read_tracker_loss(path, file_eye)
-            labels = np.full(len(gaze), Label.INVALID, dtype=object)
-            fractions: dict[str, float] = {}
-            for piece in [piece for piece in mapped if piece.readable]:
-                rows = piece.read
-                inside = gaze[rows]
-                mask = validity_labels(
-                    inside, velocity(inside, recording.fs_hz), _loss_inside(loss, rows),
-                    _gaps_inside(recording.frame_gaps, rows), params, fs_hz=recording.fs_hz,
-                    repaired=repaired[rows], field_deg=field_deg,
-                )
-                labels[rows] = mask.labels
-                share = len(inside) / len(gaze)
-                for criterion, value in mask.fractions.items():
-                    fractions[criterion] = fractions.get(criterion, 0.0) + value * share
-            # `validity_labels` returns `None` for a usable sample; encoded
-            # here as `FIXATION` ONLY for storage, because the mask's own
-            # runs must still tile `[0, n_samples)` -- `runs_from_labels`
-            # cannot encode a `None`. Unambiguous on read only because
-            # `validity_labels` never emits a REAL `fixation` verdict of its
-            # own (asserted directly, not relied on silently:
-            # `tests/schema/test_detect_populate.py::
-            # test_the_validity_mask_never_emits_a_real_fixation_label`).
-            # `runs_from_labels` normalises every element through `Label(...)`
-            # on read, so this is correct regardless of whether `np.where`'s
-            # scalar fill happens to preserve the enum wrapper or not.
-            runs = runs_from_labels(np.where(labels == None, Label.FIXATION, labels))  # noqa: E711
-            self.insert1({
-                **row, "status": "computed", "n_samples": len(labels), **span_rows,
-                "frac_glitch_repaired": float(repaired.mean()),
-                # Every one of design spec section 7's "per-criterion
-                # rejected fractions" (five, six since `non_finite`
-                # joined on 2026-09-27, and seven since `feature_lost`
-                # did on 2026-10-11). Four were `None` here, under
-                # a comment claiming `validity_labels` folded them into one
-                # combined mask before returning and so made them "not
-                # separately recoverable" -- true of the RETURN SHAPE, never
-                # of the data: all five there were then were already named
-                # locals in that function. It now returns a `ValidityMask`
-                # carrying them.
-                #
-                # ONE spread, not seven hand-written lines. `ValidityMask.
-                # fractions` is keyed by criterion name and this table's
-                # columns are `frac_` + that name, so the pairing happens
-                # once, in the function that owns the criteria. Seven columns
-                # written out by hand from a single source is the shape a
-                # copy-paste error survives in: every column still looks
-                # populated. A key naming no column raises on insert here
-                # rather than disappearing.
-                #
-                # These are RAW per-criterion counts. They overlap, and they
-                # are taken at two different stages of the mask's own
-                # construction, so they do not sum to the rejected fraction
-                # from either side -- `ValidityMask`'s docstring states both,
-                # and this table's own column comment above carries the
-                # short version for a reader looking only at the schema.
-                **{f"frac_{criterion}": value
-                   for criterion, value in fractions.items()},
-                "region_half_width_deg": mask.region_deg[0], "region_half_height_deg": mask.region_deg[1],
-                "region_from_setup": int(mask.region_from_setup),
-                "reason": _mapless_note(pieces),
-            })
-            self.Run.insert(
-                ({**row, "run_index": index, "run_start": run.start,
-                  "run_stop": run.stop, "label": run.label.value}
-                 for index, run in enumerate(runs)),
-                chunk_size=INSERT_CHUNK_ROWS,
-            )
+    def make(self, key: dict) -> None:
+        """Both eyes' coarse mask for one session and one paramset, by
+        `EyeValidity.make()`'s rules: inside the covered span only, refused
+        with a reason where the coarse map is, and the judged coarse mark
+        read by `fine`'s table (`eye.gaze.loss_of`)."""
+        _mask(self, key, "coarse")
 
 
 def _lacks_feature_lost() -> bool:
@@ -629,11 +711,16 @@ class EyeDetection(dj.Computed):
         confirmed directly (this module's own live-container check, before
         this key_source was written this way) that `.populate()` then calls
         `make()` exactly once per session, not once per eye.
+
+        **Each session only with its own eye system's `eye_detection`
+        paramsets** (`_of_its_eye_system`), as `EyeValidity` pairs its
+        validity paramsets.
         """
         return (
             dj.U("subject", "session_datetime", "validity_paramset_type", "validity_paramset_idx")
             & EyeValidity.proj(validity_paramset_type="paramset_type")
-        ) * (paramset.ParamSet & {"paramset_type": "eye_detection"} & _not_unrequested())
+        ) * (paramset.ParamSet & {"paramset_type": "eye_detection"} & _not_unrequested()) & _of_its_eye_system(
+            "eye_detection", "paramset_idx")
 
     def populate(self, *args, **kwargs):
         """`AutoPopulate.populate`, refused before any job is reserved while
@@ -680,9 +767,8 @@ class EyeDetection(dj.Computed):
         refused session wearing one eye's excuse for the other's silence.
         """
         from wl_xpreproc.eye.detect.registry import get_detector
-        from wl_xpreproc.eye.detect.validity import ValidityParams, fill_lost, frame_numbers, rows_across_gaps
+        from wl_xpreproc.eye.detect.validity import ValidityParams
         from wl_xpreproc.eye.detect.velocity import local_velocity, velocity
-        from wl_xpreproc.eye.ohdpi import read_ohdpi
         from wl_xpreproc.schema import eye as eye_schema, ingest
         from wl_xpreproc.eye.span import eye_span
 
@@ -693,17 +779,42 @@ class EyeDetection(dj.Computed):
         # this table's own `key_source` -- restricting by `paramset_idx`
         # alone would match whatever OTHER paramset_type has also claimed
         # that raw index (routinely `eye_validity`, since both start at 0).
-        params = (paramset.ParamSet & {
+        stored = (paramset.ParamSet & {
             "paramset_type": key["paramset_type"],
             "paramset_idx": key["paramset_idx"],
         }).fetch1("params")
-        detector = get_detector(params["detector"])
+        detector = get_detector(stored["detector"])
+        session_dir = Path((ingest.Ingestion & session_key).fetch1("session_dir"))
+        # The session's pieces, each detected alone (design spec
+        # `2026-12-19-xeyes-reader-design.md` section 9). At two rates no
+        # duration has one count of samples: every trace refused in its words.
+        try:
+            pieces = eye_pieces(session_key, session_dir)
+        except eye_schema.PiecesRefused as refused:
+            self.insert({**key, "trace": trace, "status": "refused",
+                         "reason": eye_schema._bounded_reason(str(refused))}
+                        for trace in ("left", "right", "conjunction"))
+            return
+        # One rate, every piece's (`eye.session_pieces`).
+        piece = pieces[0].piece
+        fs_hz = piece.fs_hz
+        # A detector that reads only some rates refuses every trace of a
+        # recording at another, with its reason, before reading a sample
+        # (U'n'Eye, whose network was trained at 500 Hz: design spec
+        # `2026-12-19-xeyes-reader-design.md` section 8).
+        refused = detector.refuses_rate(piece.system, fs_hz) if detector.refuses_rate else None
+        if refused:
+            self.insert({**key, "trace": trace, "status": "refused", "reason": refused}
+                        for trace in ("left", "right", "conjunction"))
+            return
+        # Each duration counted in samples at the piece's own rate.
+        params = at_piece_rate(stored, piece)
         # The mask was built on glitch-repaired gaze; the detector must read
         # the same gaze, so the repair runs under the mask's own params.
-        validity_params = ValidityParams(**(paramset.ParamSet & {
+        validity_params = ValidityParams(**at_piece_rate((paramset.ParamSet & {
             "paramset_type": key["validity_paramset_type"],
             "paramset_idx": key["validity_paramset_idx"],
-        }).fetch1("params"))
+        }).fetch1("params"), piece))
         # Built ONCE, above the per-eye loop rather than inside it, because
         # the conjunction's own duration floor is read off this same object
         # (`_min_duration_samples`, below): both eyes and the intersection of
@@ -715,22 +826,22 @@ class EyeDetection(dj.Computed):
         # still measured in it.
         geometry = _geometry_of(params)
 
-        session_dir = Path((ingest.Ingestion & session_key).fetch1("session_dir"))
-        segment = (core.Segment & {**session_key, "system": "ohdpi"}).fetch1()
-        path = session_dir / "ohdpi" / segment["segment_id"]
-        recording = read_ohdpi(path)
-        fs_hz = recording.fs_hz
-        # The rows inside the covered span (amendment 58), the only ones the
-        # mask offered: the repair and the velocities are made over them
-        # alone, and a detector reads them alone. `None` under the sync box, and
-        # for an eye file placed by its analog copy (amendment 81).
-        offsets = recording.frame_numbers - recording.frame_numbers[0]
-        placed = eye_schema.placed_rows(eye_span(session_key, session_dir), segment, offsets)
+        # Each piece's rows inside the covered span (amendment 58), the only
+        # ones the mask offered: the repair and the velocities are made over
+        # them alone, piece by piece, and a detector reads each piece's alone.
+        # The whole of each piece under the sync box, and for an eye file
+        # placed by its analog copy (amendment 81).
+        spanned = covered(pieces, eye_span(session_key, session_dir))
+        # And within each piece, each map's rows apart (`mapped`): the same rows
+        # for both eyes, since a change of map is the session's.
+        eye_parts = {eye_value: mapped(pieces, spanned, eye_schema.session_maps(session_key, eye_value))
+                     for eye_value in ("left", "right")}
+        bounds = [part.rows for part in eye_parts["left"]]
 
         spans: dict[str, list[Run]] = {}
         per_eye: dict[str, tuple] = {}
         refused_reason: dict[str, str] = {}
-        for eye_value, file_eye in (("left", "Left"), ("right", "Right")):
+        for eye_value in ("left", "right"):
             # `EyeValidity` rows are always `paramset_type='eye_validity'` by
             # construction (nothing else ever writes one), so omitting it
             # from this restriction -- unlike the `ParamSet` fetch above --
@@ -739,18 +850,17 @@ class EyeDetection(dj.Computed):
                 "status", "reason"
             )
             if status == "refused":
-                # THIS eye, and only this eye, stops here: `map_pieces`,
-                # `_repaired_gaze` and `detector.run` are never reached for it.
-                # `EyeCalibration` may itself be refused for this same eye
-                # (`EyeValidity.make()`'s own per-eye loop already refuses
-                # whenever none of its maps is usable), and there is no map
-                # for a refused eye to read.
+                # THIS eye, and only this eye, stops here: `session_gaze` and
+                # `detector.run` are never reached for it. `EyeCalibration` may
+                # itself be refused for this same eye (`EyeValidity.make()`'s
+                # own per-eye loop already refuses whenever none of its maps
+                # is usable), and there is no map for a refused eye to read.
                 refused_reason[eye_value] = reason or "validity refused"
                 continue
 
             # The rows each of the eye's maps holds over, as the mask took them.
-            pieces = eye_schema.map_pieces(eye_schema.session_maps(session_key, eye_value), segment, offsets, placed)
-            gaze, _repaired = _repaired_gaze(path, file_eye, pieces, fs_hz, validity_params)
+            parts = eye_parts[eye_value]
+            gaze, _repaired = session_gaze(pieces, parts, eye_value, fs_hz, validity_params)
             available = labels_from_runs(
                 [Run(r["run_start"], r["run_stop"], Label(r["label"]))
                  for r in (EyeValidity.Run & {**validity_key, "eye": eye_value}).to_dicts(
@@ -762,28 +872,37 @@ class EyeDetection(dj.Computed):
             # Over a carried loss, a position that is not a measurement is
             # filled along frame time, so every detector reads finite gaze
             # (design spec `2026-11-06-eye-lost-data-and-region-design.md`
-            # section 3); the velocities are the filled gaze's.
-            gaze = fill_lost(gaze, offered, frame_numbers(len(gaze), recording.frame_gaps),
-                             rows_across_gaps(len(gaze), recording.frame_gaps))
-            # The velocities are the estimator's over each piece's rows alone,
-            # and zero elsewhere (`_over`), so neither a row outside the
-            # covered span (amendment 58) nor the jump where the map changes
-            # shapes one.
-            v = _over(gaze, pieces, lambda values: velocity(values, fs_hz))
+            # section 3); the velocities are the filled gaze's. Each piece
+            # along its own frames.
+            gaze = _filled(gaze, offered, pieces)
+            # Inside the covered span, the velocities are the estimator's over
+            # its rows alone, and outside it zero (`_inside`), so no row the
+            # mask withholds there shapes a velocity inside it (amendment 58);
+            # each piece's over its own rows (`_by_piece`).
+            v = _by_piece(gaze, parts, lambda values: velocity(values, fs_hz))
             # Under true angle, the eye's angular velocity in the local frame at
             # each sample (true-angle spec section 5): what every run is
             # measured on, and what a detector that detects in the setting's
             # geometry is handed (`registry.Detector.detects_in_geometry`).
             # Under per-axis, the per-axis velocity, as v1.
-            measured_v = _over(gaze, pieces, lambda values: local_velocity(values, fs_hz)) \
+            measured_v = _by_piece(gaze, parts, lambda values: local_velocity(values, fs_hz)) \
                 if geometry == TRUE_ANGLE else v
             # `detector.detect`, never `detector.run`: the wrapper is what
             # holds the detector to its own declared `vocabulary`, and this
             # is the one place in production that runs a detector at all. It
-            # reads each piece's rows alone, and its runs are placed back
-            # among the recording's rows.
-            spans[eye_value] = _detected(detector, gaze, measured_v if detector.detects_in_geometry else v,
-                                         offered, pieces, fs_hz, detector_params)
+            # reads each piece's rows inside the covered span alone, and their
+            # runs are placed back among the session's rows.
+            detected_v = measured_v if detector.detects_in_geometry else v
+            spans[eye_value] = []
+            for part in parts:
+                inside = slice(None) if _whole(parts, len(gaze)) and part.placed is None else part.inside
+                if inside != slice(None) and inside.stop == inside.start:
+                    continue
+                found = detector.detect(gaze[inside], detected_v[inside], offered[inside], fs_hz, detector_params,
+                                        eye_system=piece.system)
+                spans[eye_value] += found if inside == slice(None) else [
+                    dataclasses.replace(run, start=run.start + inside.start, stop=run.stop + inside.start)
+                    for run in found]
             per_eye[eye_value] = (gaze, measured_v, offered)
 
         for eye_value in ("left", "right"):
@@ -793,7 +912,7 @@ class EyeDetection(dj.Computed):
             else:
                 gaze, v, offered = per_eye[eye_value]
                 self._insert_trace(key, eye_value, gaze, v, offered, spans[eye_value], fs_hz,
-                                   detector, detector_params, geometry=geometry)
+                                   detector, detector_params, geometry=geometry, pieces=bounds)
 
         if refused_reason:
             # The conjunction gets a REFUSED ROW here, never an absent one --
@@ -860,24 +979,35 @@ class EyeDetection(dj.Computed):
             # it is recorded here rather than resolved -- section 5.1 states
             # the same asymmetry without resolving it either.
             gaze, v, offered = per_eye["left"]
-            intervals, kept, source, fill = _conjunction_trace(spans, per_eye, detector, params, detector_params,
-                                                               fs_hz)
+            # Each piece's conjunction alone (`_conjunction_by_piece`): no
+            # two-eye span, kept run or source stretch reaches across a gap.
+            intervals, kept, source, fill = _conjunction_by_piece(spans, per_eye, detector, params,
+                                                                  detector_params, fs_hz, bounds)
             self._insert_trace(
                 key, "conjunction", gaze, v, fill, intervals,
                 fs_hz, detector, detector_params,
                 kept={(run.start, run.stop): (eye, *per_eye[eye]) for eye, run in kept},
-                eyes=per_eye, geometry=geometry,
+                eyes=per_eye, geometry=geometry, pieces=bounds,
             )
             self.Source.insert(
                 ({**key, "trace": "conjunction", "source_index": index,
                   "source_start": start, "source_stop": stop, "source": value}
-                 for index, (start, stop, value) in enumerate(_value_runs(source))),
+                 for index, (start, stop, value) in enumerate(_value_runs_by_piece(source, bounds))),
                 chunk_size=INSERT_CHUNK_ROWS,
             )
 
     def _insert_trace(self, key, trace, gaze, v, offered, intervals, fs_hz,
-                      detector, detector_params, kept=None, eyes=None, *, geometry: str) -> None:
+                      detector, detector_params, kept=None, eyes=None, *, geometry: str,
+                      pieces: list[slice] | None = None) -> None:
         """One trace's master row and its runs.
+
+        **Piece by piece** (design spec `2026-12-19-xeyes-reader-design.md`
+        section 9). `pieces` are the session's pieces' rows, end to end, and
+        `None` is one piece of every row. No interval reaches across from one
+        into the next, since each piece was detected alone; the runs are cut
+        at each piece's end, so two stretches meeting there are never one
+        run; and each run is measured on its own piece's samples alone, so no
+        measurement reads a sample across a gap.
 
         **This method assigns no labels of its own.** Each interval arrives
         already labelled -- by the detector for `left` and `right` (design
@@ -1085,7 +1215,8 @@ class EyeDetection(dj.Computed):
         for interval in intervals:
             labels[interval.start : interval.stop] = interval.label
         labels = np.where(labels == None, Label.FIXATION, labels)  # noqa: E711
-        runs = runs_from_labels(labels)
+        bounds = pieces if pieces is not None else [slice(0, len(labels))]
+        runs = _runs_by_piece(labels, bounds)
 
         row = {**key, "trace": trace}
         self.insert1({
@@ -1110,6 +1241,25 @@ class EyeDetection(dj.Computed):
                                      for mask in ([offered] if eyes is None
                                                   else [eyes["left"][2], eyes["right"][2]])])
 
+        # Each run is measured on its own piece's samples (`local`), its
+        # bounds counted from that piece's first row: one piece of every row
+        # is the arrays themselves.
+        whole = len(bounds) == 1 and (bounds[0].start, bounds[0].stop) == (0, len(labels))
+        starts = np.array([bound.start for bound in bounds])
+        local_eyes: dict[int, dict | None] = {}
+
+        def _piece_of(run: Run) -> int:
+            return int(np.searchsorted(starts, run.start, side="right")) - 1
+
+        def _cut(arrays: tuple, piece: int) -> tuple:
+            return arrays if whole else tuple(values[bounds[piece]] for values in arrays)
+
+        def _eyes_of(piece: int) -> dict | None:
+            if piece not in local_eyes:
+                local_eyes[piece] = None if eyes is None else {
+                    eye: _cut(arrays, piece) for eye, arrays in eyes.items()}
+            return local_eyes[piece]
+
         def _measured_on(run: Run):
             span = (run.start, run.stop)
             if span in kept:
@@ -1121,14 +1271,19 @@ class EyeDetection(dj.Computed):
 
         def _run_row(index: int, run: Run) -> dict:
             measurement = None
+            piece = _piece_of(run)
+            first = bounds[piece].start
+            start, stop = run.start - first, run.stop - first
             source = _measured_on(run) if run.label in (Label.SACCADE, Label.MICROSACCADE, Label.FIXATION) else None
+            if source is not None:
+                source = (source[0], *_cut(source[1:], piece))
             if source is not None and run.label is Label.FIXATION:
                 # Its positions alone, on the same eye an event there would be
                 # measured on (true-angle spec decision 5). Its samples were
                 # offered, so its gaze is finite: the mask claims every sample
                 # whose gaze or velocity is not (`validity.py`).
                 _measured_as, run_gaze, _run_v, _run_offered = source
-                measurement = measure_positions(run_gaze, run.start, run.stop, fs_hz, geometry=geometry)
+                measurement = measure_positions(run_gaze, start, stop, fs_hz, geometry=geometry)
             elif source is not None:
                 span = (run.start, run.stop)
                 measured_as, run_gaze, run_v, run_offered = source
@@ -1140,9 +1295,9 @@ class EyeDetection(dj.Computed):
                 # so the two cannot disagree (design spec
                 # `2026-11-19-two-eye-label-design.md`).
                 measurement = _two_eye_measurement(
-                    run.start, run.stop, eyes, fs_hz, geometry=geometry, min_measured_ms=min_measured_ms,
+                    start, stop, _eyes_of(piece), fs_hz, geometry=geometry, min_measured_ms=min_measured_ms,
                 ) if measured_as == "conjunction" and eyes is not None else measure_event_run(
-                    run_gaze, run_v, run_offered, run.start, run.stop, fs_hz, geometry=geometry,
+                    run_gaze, run_v, run_offered, start, stop, fs_hz, geometry=geometry,
                     runs_end_before_landing=(detector.runs_end_before_landing
                                              and measured_as != "conjunction"),
                     min_measured_ms=min_measured_ms,
@@ -1158,7 +1313,7 @@ class EyeDetection(dj.Computed):
                 "reliability": reliability_by_span.get((run.start, run.stop)),
                 **({"n_lost": None, "flagged": None} if run.label in _MASK_LABELS else
                    {"n_lost": int(lost[run.start:run.stop].sum()),
-                    "flagged": int(lost[max(run.start - 2, 0):run.stop].any())}),
+                    "flagged": int(lost[max(run.start - 2, first):run.stop].any())}),
             }
 
         self.Run.insert((_run_row(index, run) for index, run in enumerate(runs)), chunk_size=INSERT_CHUNK_ROWS)
@@ -1536,6 +1691,50 @@ def _conjunction_trace(spans: dict, per_eye: dict, detector, params: dict, detec
     return _conjunction_parts(
         conjunction_spans, spans["left"], spans["right"], per_eye["left"][2], per_eye["right"][2],
     )
+
+
+def _conjunction_by_piece(spans: dict, per_eye: dict, detector, params: dict, detector_params, fs_hz: float,
+                          bounds: list[slice]):
+    """`_conjunction_trace` of each piece alone, over that piece's rows, its
+    intervals and kept runs placed back among the session's rows and its
+    sources and fill joined end to end (design spec
+    `2026-12-19-xeyes-reader-design.md` section 9): two eyes' runs are never
+    intersected, kept or labelled across a gap, and every two-eye span is
+    labelled from the same rows `_insert_trace` measures it on. One piece
+    holding every row is `_conjunction_trace` itself."""
+    n = len(per_eye["left"][2])
+    if len(bounds) == 1 and (bounds[0].start, bounds[0].stop) == (0, n):
+        return _conjunction_trace(spans, per_eye, detector, params, detector_params, fs_hz)
+
+    def moved(run, by: int):
+        return dataclasses.replace(run, start=run.start + by, stop=run.stop + by)
+
+    intervals, kept, sources, fills = [], [], [], []
+    for bound in bounds:
+        local_spans = {eye: [moved(run, -bound.start) for run in runs if bound.start <= run.start < bound.stop]
+                       for eye, runs in spans.items()}
+        local_eyes = {eye: tuple(values[bound] for values in arrays) for eye, arrays in per_eye.items()}
+        found, found_kept, source, fill = _conjunction_trace(local_spans, local_eyes, detector, params,
+                                                             detector_params, fs_hz)
+        intervals += [moved(run, bound.start) for run in found]
+        kept += [(eye, moved(run, bound.start)) for eye, run in found_kept]
+        sources.append(source)
+        fills.append(fill)
+    return intervals, kept, np.concatenate(sources), np.concatenate(fills)
+
+
+def _filled(gaze: np.ndarray, offered: np.ndarray, pieces: list) -> np.ndarray:
+    """`validity.fill_lost` of each piece alone, along its own frames (its
+    holes, `frame_gaps`), joined end to end: no position is filled from
+    another piece's. One piece holding every row is filled as it always was."""
+    from wl_xpreproc.eye.detect.validity import fill_lost, frame_numbers, rows_across_gaps
+
+    def fill(values, labels, gaps):
+        return fill_lost(values, labels, frame_numbers(len(values), gaps), rows_across_gaps(len(values), gaps))
+
+    if len(pieces) == 1 and (pieces[0].rows.start, pieces[0].rows.stop) == (0, len(gaze)):
+        return fill(gaze, offered, pieces[0].piece.frame_gaps())
+    return np.concatenate([fill(gaze[one.rows], offered[one.rows], one.piece.frame_gaps()) for one in pieces])
 
 
 def _conjunction_parts(two_eye, left, right, left_offered, right_offered):
@@ -2014,66 +2213,290 @@ def _geometry_of(params: dict) -> str:
     return geometry
 
 
-def _repaired_gaze(path, file_eye: str, pieces: list[Piece], fs_hz: float, validity_params):
-    """One eye's gaze in degrees, with tracker glitches repaired, and which
-    samples were: the one place `EyeValidity` and `EyeDetection` both get
-    their gaze from, so the mask and every detector read the same gaze
-    (`eye/detect/glitch.py`, the requester's decision of 2026-09-28).
+def _repaired_gaze(raw: np.ndarray, map_, fs_hz: float, validity_params, placed: slice | None = None):
+    """One part's gaze in degrees, from its rows of the signal in pixels
+    (`eye.gaze.signal_of`), with tracker glitches repaired, and which samples
+    were. `session_gaze` is the one place `EyeValidity` and `EyeDetection`
+    both get their gaze from, so the mask and every detector read the same
+    gaze (`eye/detect/glitch.py`, the requester's decision of 2026-09-28).
 
-    Each piece (`eye.map_pieces`) is under its own map and repaired over its
-    own rows alone, so neither a row outside the covered span (amendment 58)
-    nor one under another map shapes a repair inside it. A row of no piece,
-    or of one with no map, is NaN, never marked repaired; the mask withholds
-    them all."""
+    With `placed`, the rows inside the covered span (`eye.placed_rows`), the
+    repair reads those rows alone, so no row outside the span shapes a repair
+    inside it (amendment 58). The rows outside are returned as read, never
+    marked repaired; the mask withholds them all."""
     from wl_xpreproc.eye.calibration import apply_map
     from wl_xpreproc.eye.detect.glitch import repair_glitches
-    from wl_xpreproc.eye.gaze import purkinje_vector
 
-    raw = purkinje_vector(path, file_eye)
-    gaze, repaired = np.full(raw.shape, np.nan), np.zeros(len(raw), dtype=bool)
-    for piece in pieces:
-        if piece.map_ is None:
-            continue
-        gaze[piece.rows] = apply_map(piece.map_, raw[piece.rows])
-        if not piece.readable:
-            continue
-        gaze[piece.read], repaired[piece.read] = repair_glitches(
-            gaze[piece.read], fs_hz, validity_params.max_speed_deg_s, validity_params.max_glitch_ms)
+    if map_ is None:
+        return np.full(raw.shape, np.nan), np.zeros(len(raw), dtype=bool)
+    gaze = apply_map(map_, raw)
+    if placed is None:
+        return repair_glitches(gaze, fs_hz, validity_params.max_speed_deg_s, validity_params.max_glitch_ms)
+    if placed.stop == placed.start:
+        # A part with no row to read: nothing to repair.
+        return gaze, np.zeros(len(gaze), dtype=bool)
+    inside, repaired_inside = repair_glitches(gaze[placed], fs_hz, validity_params.max_speed_deg_s,
+                                              validity_params.max_glitch_ms)
+    repaired = np.zeros(len(gaze), dtype=bool)
+    gaze = gaze.copy()
+    gaze[placed], repaired[placed] = inside, repaired_inside
     return gaze, repaired
 
 
-def _over(values: np.ndarray, pieces: list[Piece], compute) -> np.ndarray:
-    """`compute(values)` over each piece's rows alone, set into an array of
-    the whole recording's length that is zero elsewhere, as `velocity` states
-    its own edges: a value the estimator did not make there is quiet, not
-    wrong."""
-    out = np.zeros(values.shape)
-    for piece in pieces:
-        if piece.readable:
-            out[piece.read] = compute(values[piece.read])
+def eye_pieces(session_key: dict, session_dir: Path) -> list:
+    """`eye.session_pieces`, where `key_source` proved `core.Segment` has an
+    eye piece: the session's pieces, each with its rows in their
+    concatenation. Raised, never refused, wherever a piece cannot be opened,
+    so nothing false is kept for good; pieces at two rates raise
+    `eye.PiecesRefused` (two rates, an overlap), which each stage refuses in
+    its words."""
+    from wl_xpreproc.schema import eye as eye_schema
+
+    pieces = eye_schema.session_pieces(session_key, session_dir)
+    if not pieces:
+        raise ValueError(f"{session_dir}: core.Segment has no eye piece of this session")
+    return pieces
+
+
+def at_piece_rate(params: dict, piece) -> dict:
+    """A stored paramset dict as its params class reads it: each duration in
+    ms counted in samples at `piece`'s rate (`durations.at_rate`). Raised,
+    never refused, where the paramset is another eye system's than the
+    piece's: `key_source` pairs them by `core.Segment`, so the folder has
+    changed since (`eye.session_pieces`' rule). A session's pieces share one
+    rate (`eye.session_pieces`), so its first piece's is every piece's."""
+    if paramset_eye_system(params) != piece.system:
+        raise ValueError(f"a paramset of {paramset_eye_system(params)} is paired with a {piece.system} piece")
+    return at_rate(params, piece.fs_hz)
+
+
+@dataclasses.dataclass(frozen=True)
+class Covered:
+    """One piece's rows in the session's concatenation (`rows`), and those of
+    them inside the covered span (amendment 58): `placed`, counted from the
+    piece's first row as `eye.placed_rows` gives it, `None` where the span
+    holds every row."""
+
+    rows: slice
+    placed: slice | None
+
+    @property
+    def inside(self) -> slice:
+        """The rows inside the covered span, in the concatenation's numbering."""
+        if self.placed is None:
+            return self.rows
+        return slice(self.rows.start + self.placed.start, self.rows.start + self.placed.stop)
+
+
+def covered(pieces: list, span) -> list[Covered]:
+    """Each of a session's pieces (`eye.PlacedPiece`), with its rows inside
+    `span` (`eye.placed_rows`): what every stage reads of it."""
+    from wl_xpreproc.schema import eye as eye_schema
+
+    return [Covered(one.rows, eye_schema.placed_rows(span, one.segment, one.piece.offsets())) for one in pieces]
+
+
+@dataclasses.dataclass(frozen=True)
+class Part(Covered):
+    """The rows of one piece under one map (design spec
+    `2026-12-13-eye-maps-per-rerun-design.md`, amendment 3): a `Covered` whose
+    `rows` are the part's, and whose `placed` leaves out the first row after a
+    change of map too (`eye/pieces.py::cuts`). `piece` is which of the
+    session's pieces, `within` the part's rows counted from that piece's
+    first, `map_` None where the eye has no map there. `any_inside`: whether
+    any of its rows lies inside the covered span."""
+
+    piece: int
+    within: slice
+    map_: object | None
+    any_inside: bool
+
+    @property
+    def read(self) -> bool:
+        """Whether anything is computed over it: a map, and rows to read."""
+        return self.map_ is not None and self.inside.stop > self.inside.start
+
+
+def mapped(pieces: list, spanned: list[Covered], maps: list) -> list[Part]:
+    """Each of a session's pieces cut where one eye's map changes, end to end:
+    what every stage loops over. `spanned` is `covered`'s, `maps` one eye's
+    (`eye.session_maps`). A session with one map has one part per piece, the
+    piece's own `Covered`; a map that changes between two pieces cuts neither.
+    An eye with no map stored has the one part per piece, with none."""
+    from wl_xpreproc.eye.pieces import cuts
+    from wl_xpreproc.schema import eye as eye_schema
+
+    out = []
+    for number, (one, part) in enumerate(zip(pieces, spanned, strict=True)):
+        n = part.rows.stop - part.rows.start
+        if len(maps) <= 1:
+            out.append(Part(part.rows, part.placed, number, slice(0, n), maps[0].map_ if maps else None,
+                            part.inside.stop > part.inside.start))
+            continue
+        times = eye_schema.row_session_times(one.segment, one.piece.offsets())
+        for cut in cuts([entry.start_s for entry in maps[1:]], times, part.placed):
+            map_ = maps[cut.number].map_
+            out.append(Part(slice(part.rows.start + cut.rows.start, part.rows.start + cut.rows.stop),
+                            slice(0, 0) if map_ is None else cut.placed, number, cut.rows, map_, cut.inside))
     return out
 
 
-def _mapless_note(pieces: list[Piece]) -> str:
+def _withheld_note(parts: list[Part]) -> str:
     """The rows this eye has no map for, where it has one for others, and
     those under a map too few to read."""
     notes = []
-    for words, chosen in (("no usable calibration for rows", [piece for piece in pieces if piece.map_ is None]),
-                          ("too few rows to read at rows", [piece for piece in pieces
-                                                            if piece.map_ is not None and not piece.readable])):
+    for words, chosen in (("no usable calibration for rows", [part for part in parts if part.map_ is None]),
+                          ("too few rows to read at rows", [part for part in parts if part.map_ is not None
+                                                            and part.any_inside and not part.read])):
         if chosen:
-            notes.append(f"{words} {', '.join(f'{piece.rows.start} to {piece.rows.stop}' for piece in chosen)}")
+            notes.append(f"{words} {', '.join(f'{part.rows.start} to {part.rows.stop}' for part in chosen)}")
     return f"{'; '.join(notes)}, withheld as invalid"[:255] if notes else ""
 
 
-def _detected(detector, gaze: np.ndarray, velocity_deg_s: np.ndarray, offered: np.ndarray, pieces: list[Piece],
-              fs_hz: float, params) -> list:
-    """The detector's runs over each readable piece's rows alone, placed
-    back among the recording's rows."""
-    return [dataclasses.replace(run, start=run.start + piece.read.start, stop=run.stop + piece.read.start)
-            for piece in pieces if piece.readable
-            for run in detector.detect(gaze[piece.read], velocity_deg_s[piece.read], offered[piece.read], fs_hz,
-                                       params)]
+def session_gaze(pieces: list, parts: list[Part], eye: str, fs_hz: float, validity_params,
+                 signal="fine") -> tuple[np.ndarray, np.ndarray]:
+    """One eye's glitch-repaired gaze and which samples were repaired, over
+    the pieces' rows end to end: `_repaired_gaze` of each part alone, under
+    its own map and over its rows inside the span, so no repair reads across
+    from one part into the next. A row under no map is NaN, never marked
+    repaired. One part's are returned as they are."""
+    from wl_xpreproc.eye.gaze import signal_of
+
+    found, raw = [], {}
+    for part in parts:
+        if part.piece not in raw:
+            raw = {part.piece: signal_of(pieces[part.piece].piece, eye, signal)}
+        found.append(_repaired_gaze(raw[part.piece][part.within], part.map_, fs_hz, validity_params, part.placed))
+    if len(found) == 1:
+        return found[0]
+    return np.concatenate([gaze for gaze, _ in found]), np.concatenate([repaired for _, repaired in found])
+
+
+def _whole(parts: list[Covered], n: int) -> bool:
+    """`parts` is one piece holding all `n` rows: every per-piece step is then
+    the step on the whole array, called as it always was."""
+    return len(parts) == 1 and (parts[0].rows.start, parts[0].rows.stop) == (0, n)
+
+
+def _by_piece(values: np.ndarray, parts: list[Covered], compute) -> np.ndarray:
+    """`_inside(values, placed, compute)` per piece, each over its own rows,
+    joined end to end: no value of one piece shapes another's."""
+    if _whole(parts, len(values)):
+        return _inside(values, parts[0].placed, compute)
+    return np.concatenate([_inside(values[part.rows], part.placed, compute) for part in parts])
+
+
+def _runs_by_piece(labels: np.ndarray, bounds: list[slice]) -> list[Run]:
+    """`runs_from_labels` per piece, each piece's runs offset by its first
+    row: the runs still tile every row, and none reaches from one piece into
+    the next, whatever labels meet at a boundary."""
+    if len(bounds) == 1 and (bounds[0].start, bounds[0].stop) == (0, len(labels)):
+        return runs_from_labels(labels)
+    return [Run(run.start + bound.start, run.stop + bound.start, run.label)
+            for bound in bounds for run in runs_from_labels(labels[bound])]
+
+
+def _value_runs_by_piece(values: np.ndarray, bounds: list[slice]) -> list[tuple[int, int, object]]:
+    """`_value_runs` per piece, as `_runs_by_piece` cuts labels."""
+    if len(bounds) == 1 and (bounds[0].start, bounds[0].stop) == (0, len(values)):
+        return _value_runs(values)
+    return [(start + bound.start, stop + bound.start, value)
+            for bound in bounds for start, stop, value in _value_runs(values[bound])]
+
+
+def _span_rows(parts: list[Covered], n: int) -> dict:
+    """`EyeValidity`'s `span_row_start`/`span_row_stop`: the rows inside the
+    covered span, in the concatenation's numbering, empty where they are
+    every row (always under the sync box). The span is one stretch of
+    session time and the pieces follow one another in it, so its rows are
+    one stretch of the concatenation; raised where they are not, as
+    `span.rows_inside` raises for one recording's."""
+    inside = [part.inside for part in parts if part.inside.stop > part.inside.start]
+    start, stop = inside[0].start, inside[-1].stop
+    if sum(part.stop - part.start for part in inside) != stop - start:
+        raise ValueError("the pieces' rows inside the covered span are not one stretch: their session times do "
+                         "not follow one another")
+    return {} if (start, stop) == (0, n) else {"span_row_start": int(start), "span_row_stop": int(stop)}
+
+
+def _withheld(n: int, like):
+    """A piece's mask where none of its `n` rows lies inside the covered span:
+    every row `invalid`, under no criterion, with the region `like`, another
+    piece's mask of the same session, applied."""
+    from wl_xpreproc.eye.detect.validity import ValidityMask
+
+    return ValidityMask(labels=np.full(n, Label.INVALID, dtype=object), fractions=dict.fromkeys(like.fractions, 0.0),
+                        region_deg=like.region_deg, region_from_setup=like.region_from_setup)
+
+
+def _piece_mask(gaze: np.ndarray, repaired: np.ndarray, loss, frame_gaps, params, fs_hz: float, field_deg,
+                placed: slice | None):
+    """One piece's mask over its own rows: `validity_labels` over those
+    inside the covered span (`placed`, `None` for all), every row outside
+    `invalid`, and each fraction over all of the piece's rows, a row outside
+    counted under no criterion. `None` for a piece with no row inside, which
+    `_mask` makes all `invalid`, no criterion's (`_withheld`)."""
+    from wl_xpreproc.eye.detect.validity import ValidityMask, validity_labels
+    from wl_xpreproc.eye.detect.velocity import velocity
+
+    if placed is None:
+        return validity_labels(gaze, velocity(gaze, fs_hz), loss, frame_gaps, params, fs_hz=fs_hz,
+                               repaired=repaired, field_deg=field_deg)
+    if placed.stop == placed.start:
+        return None
+    labels = np.full(len(gaze), Label.INVALID, dtype=object)
+    inside = gaze[placed]
+    mask = validity_labels(inside, velocity(inside, fs_hz), _loss_inside(loss, placed),
+                           _gaps_inside(frame_gaps, placed), params, fs_hz=fs_hz,
+                           repaired=repaired[placed], field_deg=field_deg)
+    labels[placed] = mask.labels
+    share = len(inside) / len(gaze)
+    return ValidityMask(labels=labels,
+                        fractions={criterion: value * share for criterion, value in mask.fractions.items()},
+                        region_deg=mask.region_deg, region_from_setup=mask.region_from_setup)
+
+
+def _of_its_eye_system(paramset_type: str, idx_name: str) -> list:
+    """A restriction pairing each session with the `paramset_type` paramsets
+    of its own eye system alone (design spec
+    `2026-12-19-xeyes-reader-design.md` amendment 15.3): OpenIris's in
+    samples, wl-xeyes' in ms. The session's system is its `core.Segment`
+    eye pieces', read from the database, never the disk; a paramset's is
+    `durations.paramset_eye_system` of its params; `idx_name` is its index
+    in the query restricted. An OR of one condition per system with
+    paramsets, so nothing is paired where none is registered."""
+    by_system: dict[str, list[int]] = {}
+    for row in (paramset.ParamSet & {"paramset_type": paramset_type}).to_dicts():
+        by_system.setdefault(paramset_eye_system(row["params"]), []).append(int(row["paramset_idx"]))
+    return [dj.AndList([(core.Segment & {"system": system}).proj(),
+                        f"{idx_name} IN ({', '.join(str(idx) for idx in sorted(indices))})"])
+            for system, indices in sorted(by_system.items()) if system in EYE_SYSTEMS]
+
+
+def segment_eye_system(session_key: dict) -> str:
+    """The session's eye system as `core.Segment` records it, which is how
+    every `key_source` here pairs it with paramsets: the system of its eye
+    pieces, or OpenIris's where it has none, so that no stage has a key of
+    it. Raised where it has pieces of both, which landing refuses."""
+    key = {k: session_key[k] for k in pipeline.Session.primary_key}
+    systems = set((core.Segment & key & [{"system": system} for system in EYE_SYSTEMS]).to_arrays("system").tolist())
+    if len(systems) > 1:
+        raise ValueError(f"core.Segment has eye pieces of {sorted(systems)} for one session")
+    return systems.pop() if systems else OPENIRIS_SYSTEM
+
+
+def _inside(values: np.ndarray, placed: slice | None, compute) -> np.ndarray:
+    """`compute(values)` over the rows inside the covered span alone, set into
+    an array of the whole recording's length that is zero outside them, as
+    `velocity` states its own edges: a value the estimator did not make there
+    is quiet, not wrong. `compute(values)` itself where the span is the whole
+    session."""
+    if placed is None:
+        return compute(values)
+    inside = compute(values[placed])
+    out = np.zeros((len(values), *inside.shape[1:]), dtype=inside.dtype)
+    out[placed] = inside
+    return out
 
 
 def _gaps_inside(frame_gaps, placed: slice):
@@ -2163,9 +2586,13 @@ def _not_unrequested() -> str | dict:
     return f"paramset_idx NOT IN ({', '.join(str(int(idx)) for idx in left_out)})"
 
 
-def register_default_paramsets() -> dict[str, int]:
+def register_default_paramsets(eye_system: str = OPENIRIS_SYSTEM) -> dict[str, int]:
     """One `eye_validity` paramset and one `eye_detection` paramset per
-    registered detector, returned by detector name.
+    registered detector, returned by detector name: `eye_system`'s own
+    (`default_validity_params`, `default_detection_params`). OpenIris's are
+    exactly the dicts registered before wl-xeyes, so their hashes, and every
+    row computed from them, stand; wl-xeyes' state each duration in ms
+    (design spec `2026-12-19-xeyes-reader-design.md` amendment 15.3).
 
     One per detector that runs (`registry.running_detectors()`, which leaves
     out an opt-in detector nobody asked for: scaling design spec section 5).
@@ -2193,16 +2620,39 @@ def register_default_paramsets() -> dict[str, int]:
     prevent. The two values happen to be equal today, so the ordering is
     load-bearing without being visible in any stored row.
     """
-    from dataclasses import asdict
-
     from wl_xpreproc.eye.detect.registry import running_detectors
-    from wl_xpreproc.eye.detect.validity import DEFAULT_VALIDITY_PARAMS
 
-    paramset.register("eye_validity", asdict(DEFAULT_VALIDITY_PARAMS))
+    paramset.register("eye_validity", default_validity_params(eye_system))
     return {
-        name: paramset.register("eye_detection", _eye_detection_params(detector))
+        name: paramset.register("eye_detection", default_detection_params(detector, eye_system))
         for name, detector in running_detectors().items()
     }
+
+
+def default_validity_params(eye_system: str = OPENIRIS_SYSTEM) -> dict:
+    """`eye_system`'s default `eye_validity` paramset dict: `asdict(
+    DEFAULT_VALIDITY_PARAMS)` for OpenIris, as it always was, and the same in
+    ms for wl-xeyes (`durations.for_xeyes`)."""
+    from wl_xpreproc.eye.detect.validity import DEFAULT_VALIDITY_PARAMS
+
+    return _for_system(dataclasses.asdict(DEFAULT_VALIDITY_PARAMS), eye_system)
+
+
+def default_detection_params(detector, eye_system: str = OPENIRIS_SYSTEM) -> dict:
+    """`eye_system`'s default `eye_detection` paramset dict for `detector`:
+    `_eye_detection_params(detector)` for OpenIris, as it always was, and the
+    same in ms for wl-xeyes (`durations.for_xeyes`)."""
+    return _for_system(_eye_detection_params(detector), eye_system)
+
+
+def _for_system(params: dict, eye_system: str) -> dict:
+    from wl_xpreproc.contracts.paths import XEYES_SYSTEM
+
+    if eye_system == OPENIRIS_SYSTEM:
+        return params
+    if eye_system == XEYES_SYSTEM:
+        return for_xeyes(params)
+    raise ValueError(f"no eye system {eye_system!r}: have {EYE_SYSTEMS}")
 
 
 def register_per_axis_paramsets(names) -> dict[str, int]:

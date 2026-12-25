@@ -1,10 +1,10 @@
-"""The rows of an eye recording each of the session's eye maps holds over
-(design spec `2026-12-13-eye-maps-per-rerun-design.md`).
+"""The rows of one eye file each of the session's eye maps holds over (design
+spec `2026-12-13-eye-maps-per-rerun-design.md`, amendment 3).
 
 Where the map changes, gaze can jump, and the jump is no eye movement. So
 whatever is computed across samples (glitch repair, velocity, the validity
-mask, every detector) runs on each piece apart, and the first row of a piece
-after a cut is withheld, so no stored run spans one."""
+mask, every detector) runs on each cut apart, as it runs on each file apart,
+and the first row after a change of map is withheld, so no event spans one."""
 
 from __future__ import annotations
 
@@ -12,45 +12,49 @@ import dataclasses
 
 import numpy as np
 
-from wl_xpreproc.eye.calibration import CalibrationMap
 from wl_xpreproc.eye.detect.velocity import _HALF_WINDOW
 
-# The fewest rows a piece is read over: one velocity window. Fewer give no
+# The fewest rows a cut is read over: one velocity window. Fewer give no
 # velocity, and a detector may refuse them (Nystrom-Holmqvist's `np.gradient`
-# raises on one row), so such a piece is withheld, like the row after a cut.
+# raises on one row), so such a cut is withheld, like the row after a change.
 MIN_READ_ROWS = 2 * _HALF_WINDOW + 1
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
-class Piece:
-    """`map_` is None where the eye has no map there. `after_cut` for a piece
-    whose rows directly follow another's."""
+class Cut:
+    """`rows` of one file, under the map `number` (from 0, in time order).
+    `placed`, counted from the cut's first row, are those anything across
+    samples is computed over: the ones inside the covered span, less the
+    first after a change of map, and none where fewer than `MIN_READ_ROWS`
+    are left. `None` is every row. `inside` says whether any of its rows lies
+    inside the span."""
 
     rows: slice
-    map_: CalibrationMap | None
-    after_cut: bool
-
-    @property
-    def read(self) -> slice:
-        """The rows anything across samples is computed over."""
-        return slice(self.rows.start + self.after_cut, self.rows.stop)
-
-    @property
-    def readable(self) -> bool:
-        """Whether anything is computed over it: a map, and `MIN_READ_ROWS`."""
-        return self.map_ is not None and self.read.stop - self.read.start >= MIN_READ_ROWS
+    number: int
+    placed: slice | None
+    inside: bool
 
 
-def pieces(maps: list[tuple[float | None, CalibrationMap | None]], times: np.ndarray,
-           placed: slice | None) -> list[Piece]:
-    """One piece per map that holds over any row it can be read at, in
-    `placed` (every row when None). `maps` are `(start_s, map)` in time order, the first's start
-    None; `times` is each row's session time, ascending."""
-    lo, hi = (0, len(times)) if placed is None else (placed.start, placed.stop)
-    starts = [lo, *(min(max(int(np.searchsorted(times, start_s, side="left")), lo), hi)
-                    for start_s, _map in maps[1:])]
-    out = []
-    for (_start, map_), start, stop in zip(maps, starts, [*starts[1:], hi], strict=True):
-        if stop > start + bool(out):
-            out.append(Piece(rows=slice(start, stop), map_=map_, after_cut=bool(out)))
+def cuts(starts: list[float], times: np.ndarray, placed: slice | None) -> list[Cut]:
+    """One file's rows cut where its map changes, tiling every row. `starts`
+    are when the second map and each after it start to hold; `times` is each
+    row's session time, ascending; `placed` the file's rows inside the covered
+    span, None for all. A file under one map is one cut, its rows inside the
+    span as they are: only a change of map withholds anything."""
+    n = len(times)
+    edges = [0, *(int(np.searchsorted(times, start_s, side="left")) for start_s in starts), n]
+    found = [(number, start, stop) for number, (start, stop) in enumerate(zip(edges, edges[1:])) if stop > start]
+    if len(found) <= 1:
+        return [Cut(slice(0, n), number, placed, placed is None or placed.stop > placed.start)
+                for number, _start, _stop in found]
+    lo, hi = (0, n) if placed is None else (placed.start, placed.stop)
+    out: list[Cut] = []
+    for number, start, stop in found:
+        first, last = max(start, lo), max(min(stop, hi), max(start, lo))
+        inside = last > first
+        if inside and any(cut.inside for cut in out):
+            first += 1
+        if last - first < MIN_READ_ROWS:
+            first = last = start
+        out.append(Cut(slice(start, stop), number, slice(first - start, last - start), inside))
     return out

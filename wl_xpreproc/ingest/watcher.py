@@ -41,8 +41,10 @@ import blake3 as _blake3
 # module-level import from `wl_xpreproc.ingest` -- worth knowing before
 # adding one, not a reason to avoid this one.
 from wl_xpreproc.cli.doctor import scratch_headroom
+from wl_xpreproc.contracts.kiosk import KIOSK_ANIMALS_DIRNAME
 from wl_xpreproc.contracts.manifest import SCHEMA_VERSION, SessionManifest
-from wl_xpreproc.contracts.paths import MANIFEST_FILENAME, SessionLayout
+from wl_xpreproc.contracts.paths import MANIFEST_FILENAME, OPENIRIS_SYSTEM, XEYES_SYSTEM, SessionLayout
+from wl_xpreproc.eye.waiver import folder_waived
 from wl_xpreproc.ingest import landing
 from wl_xpreproc.ingest.discover import discover_topology
 from wl_xpreproc.ingest.kiosk import (
@@ -57,6 +59,7 @@ from wl_xpreproc.ingest.kiosk import (
 from wl_xpreproc.ingest.params import register_session_params
 from wl_xpreproc.ingest.sentinel import is_stalled, session_complete
 from wl_xpreproc.ingest.verify import verify_session
+from wl_xpreproc.ingest.xeyes import TWO_TRACKERS_WORDS, check_xeyes, has_eye_data
 from wl_xpreproc.schema import DEFAULT_PREFIX
 from wl_xpreproc.schema.paramset import ContentionExhausted
 
@@ -140,6 +143,12 @@ class ScanResult(NamedTuple):
     # weekend's recording simply never appears" arriving through the front
     # door instead of as a stalled transfer.
     root_error: str | None = None
+    # Where a landed kiosk day whose copy is no longer on scratch is held,
+    # by its `outcomes` key (`held_in`): its folder there was freed or removed
+    # by hand, so a line naming that folder alone would read as if it were
+    # there (the kiosk intake's deferred minor A1, the review's M3). None when
+    # no such day was seen.
+    held: dict[str, str] | None = None
 
 
 def _candidate_dirs(root: Path) -> tuple[list[Path], Exception | None]:
@@ -527,6 +536,46 @@ def _evaluate_session(
         # deferring a condition that might never clear.
         return Outcome.DEFERRED
 
+    # wl-xeyes' folder (design spec 2026-12-19-xeyes-reader-design.md
+    # sections 5 and 6). Which tracker a session has is read off the files by
+    # `has_eye_data`, never off `AcquisitionSystem`: an `xeyes/` holding only
+    # `recordings.json` beside OpenIris's data is an OpenIris session, though
+    # discovery gives it an `xeyes` row. A system the session was landed
+    # without is not judged, as it is not verified.
+    eye_notes = []
+    if XEYES_SYSTEM not in waived and has_eye_data(layout.dir, XEYES_SYSTEM):
+        if OPENIRIS_SYSTEM not in waived and has_eye_data(layout.dir, OPENIRIS_SYSTEM):
+            landing.quarantine(
+                str(session_dir),
+                reason="two_eye_trackers",
+                detail={"words": TWO_TRACKERS_WORDS},
+                prefix=prefix,
+                subject=manifest.subject,
+                session_dt=manifest.started_at,
+                now=now,
+            )
+            return Outcome.QUARANTINED
+        refusal, eye_notes = check_xeyes(layout.system_dir(XEYES_SYSTEM), str(manifest.session_id))
+        if refusal is not None and refusal.reason == "xeyes_unreadable" and folder_waived(
+                session_key, session_dir, refusal.words):
+            # A person published the session without this folder, in these
+            # words (`wlxpp waive-eye`; design spec
+            # `2026-12-23-eye-waiver-design.md` section 3). It lands with its
+            # files verified, as they are archived; every later stage reads
+            # the folder as no data (`eye/waiver.py::folder_refusal`).
+            refusal = None
+        if refusal is not None:
+            landing.quarantine(
+                str(session_dir),
+                reason=refusal.reason,
+                detail={"words": refusal.words},
+                prefix=prefix,
+                subject=manifest.subject,
+                session_dt=manifest.started_at,
+                now=now,
+            )
+            return Outcome.QUARANTINED
+
     landing.land_session(
         layout,
         manifest,
@@ -538,6 +587,7 @@ def _evaluate_session(
         _blake3.blake3(raw).hexdigest(),
         prefix=prefix,
         now=now,
+        eye_notes=eye_notes,
     )
     return Outcome.INGESTED
 
@@ -891,10 +941,59 @@ def scan_once(
             root_error=root_error,
         )
 
+    # Before the first read or write of the database: a database whose enums
+    # lack a value this code writes would land sessions until the first such
+    # insert failed mid-landing. After the refusal above, which touches no
+    # database. Imported here, as `held_in` imports its schema modules: this
+    # module's own imports stay free of the schema.
+    from wl_xpreproc.schema import systems_enum
+
+    systems_enum.require_widened(prefix)
+
     outcomes = {
         str(session_dir): _scan_one(session_dir, prefix, verify, at)
         for session_dir in candidates
     }
     for kiosk_dir in kiosks:
         _scan_kiosk(kiosk_dir, prefix, verify, at, outcomes)
-    return ScanResult(outcomes=outcomes, root_error=root_error)
+    held = {}
+    for key, outcome in outcomes.items():
+        if outcome is Outcome.ALREADY and KIOSK_ANIMALS_DIRNAME in Path(key).parts and not Path(key).is_dir():
+            where = held_in(key, prefix)
+            if where is not None:
+                held[key] = where
+    return ScanResult(outcomes=outcomes, root_error=root_error, held=held or None)
+
+
+def held_in(copy_dir: str, prefix: str = DEFAULT_PREFIX) -> str | None:
+    """Where the landed kiosk day copied to `copy_dir`, no longer on
+    scratch, is held: its archive's host, share and path, or that none is
+    recorded. It is called freed only when `currently_freed` says so; a copy
+    gone with no reclamation recorded was removed by hand, and its line says
+    that and names where it was (the review's M3). None when no kiosk day
+    landed from `copy_dir`, or the database cannot say: a description never
+    fails the scan."""
+    try:
+        from wl_xpreproc.archive.scratch import currently_freed
+        from wl_xpreproc.schema import archive, ingest
+
+        ingest.activate(prefix=prefix)
+        archive.activate(prefix=prefix)
+        landed = (ingest.Ingestion & {"session_dir": copy_dir}).proj().to_dicts()
+        copies = (ingest.KioskCopy & landed).to_dicts() if landed else []
+        if len(copies) != 1:
+            return None
+        copy = copies[0]
+        day = f"{copy['animal_folder']}'s lab day {copy['lab_day']} of kiosk {copy['kiosk_session']}"
+        key = {"subject": copy["subject"], "session_datetime": copy["session_datetime"]}
+        artifacts = (archive.ArchiveArtifact & key).to_dicts()
+        held = "no archive of it is recorded"
+        if artifacts:
+            artifact = artifacts[0]
+            held = f"{artifact['archive_host']}:{artifact['archive_share']}/{artifact['archive_path']}"
+        if key in currently_freed(prefix=prefix):
+            return f"{day}: freed from scratch; " + (f"held in its archive {held}" if artifacts else held)
+        return (f"{day}: gone from scratch at {copy_dir}, though no reclamation of it is recorded; "
+                + (f"its archive is {held}" if artifacts else held))
+    except Exception:  # noqa: BLE001 -- the scan's line falls back to the folder
+        return None

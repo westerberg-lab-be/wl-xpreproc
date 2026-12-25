@@ -55,34 +55,51 @@ def test_a_value_made_over_each_piece_is_zero_outside_them():
     from wl_xpreproc.eye.pieces import Piece
     from wl_xpreproc.schema.detect import _over
 
-    values = np.arange(40.0).reshape(20, 2)
-    out = _over(values, [Piece(slice(2, 8), "a", False), Piece(slice(8, 14), "b", True),
-                         Piece(slice(14, 20), None, True)], lambda inside: inside + 100.0)
-    made = [*range(2, 8), *range(9, 14)]
-    assert out[made].tolist() == (values[made] + 100.0).tolist()
-    assert not out[[0, 1, 8, *range(14, 20)]].any()
-    assert _over(values, [Piece(slice(0, 20), "a", False)], lambda whole: whole * 2).tolist() == (values * 2).tolist()
-    short = [Piece(slice(0, 6), "a", False), Piece(slice(6, 9), "b", True)]  # two rows read
-    assert _over(np.ones((9, 2)), short, lambda inside: inside)[6:].tolist() == [[0.0, 0.0]] * 3
+    values = np.arange(10.0).reshape(5, 2)
+    out = _inside(values, slice(1, 3), lambda inside: inside + 100.0)
+    assert out.tolist() == [[0.0, 0.0], [102.0, 103.0], [104.0, 105.0], [0.0, 0.0], [0.0, 0.0]]
+    assert _inside(values, None, lambda whole: whole * 2).tolist() == (values * 2).tolist()
 
 
-def test_a_detector_reads_each_readable_piece_and_never_a_short_one():
-    """`schema/detect.py::_detected`: each piece's runs are found on its rows
-    alone and placed back among the recording's; a piece too short to read is
-    not handed to a detector at all (Nystrom-Holmqvist raises on one row)."""
-    from wl_xpreproc.eye.detect.registry import DETECTORS
-    from wl_xpreproc.eye.pieces import Piece
-    from wl_xpreproc.schema.detect import _detected
+def test_each_piece_is_computed_over_its_own_rows_inside_the_span():
+    """`schema/detect.py::_by_piece` (xeyes reader design section 9): each piece's value from its own rows
+    alone, zero outside the span, and the pieces end to end."""
+    from wl_xpreproc.schema.detect import Covered, _by_piece
 
-    detector = DETECTORS["nystrom_holmqvist"]
-    rng = np.random.default_rng(0)
-    gaze = np.cumsum(rng.normal(0, 0.01, (1002, 2)), axis=0)
-    gaze[500:] += 8.0  # a saccade-sized step inside the first piece
-    velocity = np.vstack([np.zeros((1, 2)), np.diff(gaze, axis=0) * 500.0])
-    offered = np.full(len(gaze), None, dtype=object)
-    pieces = [Piece(slice(0, 1000), "a", False), Piece(slice(1000, 1002), "b", True)]
+    values = np.arange(12.0).reshape(6, 2)
+    parts = [Covered(slice(0, 3), slice(1, 3)), Covered(slice(3, 6), None)]
+    out = _by_piece(values, parts, lambda inside: inside - inside[0])
+    assert out.tolist() == [[0.0, 0.0], [0.0, 0.0], [2.0, 2.0], [0.0, 0.0], [2.0, 2.0], [4.0, 4.0]]
+    assert [part.inside for part in parts] == [slice(1, 3), slice(3, 6)]
 
-    runs = _detected(detector, gaze, velocity, offered, pieces, 500.0, detector.defaults)
-    assert runs and all(run.stop <= 1000 for run in runs)
-    alone = detector.detect(gaze[:1000], velocity[:1000], offered[:1000], 500.0, detector.defaults)
-    assert [(run.start, run.stop, run.label) for run in runs] == [(run.start, run.stop, run.label) for run in alone]
+
+def test_runs_are_cut_at_each_pieces_end():
+    """`schema/detect.py::_runs_by_piece`: the same label either side of a piece boundary is two runs, each
+    piece's counted in the session's rows; one piece is `runs_from_labels` itself."""
+    from wl_xpreproc.eye.detect.labels import Label, Run, runs_from_labels
+    from wl_xpreproc.schema.detect import _runs_by_piece, _value_runs_by_piece
+
+    labels = np.array([Label.FIXATION] * 2 + [Label.INVALID] * 4, dtype=object)
+    assert _runs_by_piece(labels, [slice(0, 6)]) == runs_from_labels(labels)
+    assert _runs_by_piece(labels, [slice(0, 4), slice(4, 6)]) == [
+        Run(0, 2, Label.FIXATION), Run(2, 4, Label.INVALID), Run(4, 6, Label.INVALID)]
+    sources = np.array(["both"] * 5 + ["left"], dtype=object)
+    assert _value_runs_by_piece(sources, [slice(0, 3), slice(3, 6)]) == [
+        (0, 3, "both"), (3, 5, "both"), (5, 6, "left")]
+
+
+def test_a_run_ending_a_piece_stops_one_of_its_own_samples_past_its_last_row():
+    """`nwb/gather.py::_edges`: a run stopping at a piece's end ends one sample of that piece past its last row,
+    never at the next piece's first; one piece's stops are its times and one sample past the last."""
+    import types
+
+    from wl_xpreproc.nwb.gather import _edges
+
+    times = np.array([0.0, 0.5, 1.0, 10.0, 10.25])
+    pieces = [types.SimpleNamespace(rows=slice(0, 3), segment={"start_s": 0.0, "end_s": 1.5, "n_samples": 3}),
+              types.SimpleNamespace(rows=slice(3, 5), segment={"start_s": 10.0, "end_s": 10.5, "n_samples": 2})]
+    edges = _edges(times, pieces)
+    assert edges.start.tolist() == times.tolist()
+    assert edges.stop[1:].tolist() == [0.5, 1.0, 1.5, 10.25, 10.5]
+    one = _edges(times[:3], pieces[:1])
+    assert one.stop.tolist() == [0.0, 0.5, 1.0, 1.5]

@@ -1824,22 +1824,43 @@ def test_a_session_at_timing_tier_d_is_refused(activation, tmp_path_factory):
         timebase.TimingProvenance.insert1(saved, allow_direct_insert=True)
 
 
-def test_a_session_with_two_ohdpi_segments_is_refused(activation, tmp_path_factory):
-    """Section 10: the eye tables assume one ohDPI segment, so the builder
-    refuses rather than guess which file the eye rows index."""
+@pytest.fixture(scope="module")
+def two_pieces(daemon_module, prefix, tmp_path_factory):
+    """An OpenIris session written as two files (`tests/schema/test_multi_piece.py::_recipe`), through the daemon,
+    wl.works' request for its file, and the file: `(session_key, result)`."""
+    from tests.identities import new_animal
+    from tests.schema.test_multi_piece import SPLIT_S, _land_generated, _recipe
     from wl_xpreproc.nwb.build import build
+    from wl_xpreproc.responder.jobs import accept
     from wl_xpreproc.schema import core
 
-    session_key, key, _runs = activation
-    segment = (core.Segment & {**session_key, "system": "ohdpi"}).fetch1()
-    extra = {**segment, "segment_id": segment["segment_id"] + "-extra"}
-    core.Segment.insert1(extra, allow_direct_insert=True)
-    try:
-        result = build(key, tmp_path_factory.mktemp("nwb-two"))
-        assert result.status == "refused"
-        assert "2 ohDPI segments" in result.reason
-    finally:
-        (core.Segment & {k: extra[k] for k in core.Segment.primary_key}).delete(prompt=False)
+    animal = new_animal()
+    recipe, code_words = _recipe(eye_split_at_s=SPLIT_S)
+    session_key = _land_generated(tmp_path_factory, "nwb-two-pieces", recipe, code_words, animal.session())
+    daemon_module.run_once(prefix=prefix)
+    runs = [{"run_number": row["run_number"], "start_s": row["run_start_time"], "end_s": row["run_stop_time"],
+             "works_run_id": f"wr-{row['run_number']}"}
+            for row in (core.Run & session_key).to_dicts(order_by="run_number")]
+    key = accept(_request(session_key, animal.key("canonical"), _montage(runs), runs), prefix=prefix)
+    daemon_module.run_once(prefix=prefix)
+    return session_key, build(key, tmp_path_factory.mktemp("nwb-two"))
+
+
+def test_a_session_with_two_eye_pieces_is_one_file(two_pieces):
+    """Section 9 (xeyes reader design): a session's eye pieces go into one file, on one timestamps array of
+    session seconds, both pieces' samples end to end with the gap between them empty."""
+    from wl_xpreproc.schema import eye, ingest
+
+    session_key, result = two_pieces
+    assert result.status == "written", (result.reason, result.findings)
+    session_dir = Path((ingest.Ingestion & session_key).fetch1("session_dir"))
+    first, second = eye.session_pieces(session_key, session_dir)
+    with h5py.File(result.path, "r") as handle:
+        stamps = handle["processing/behavior/EyeTracking/gaze_left/timestamps"][:]
+        assert len(handle["processing/behavior/EyeTracking/gaze_right/data"]) == len(stamps)
+    ends = [eye.row_session_times(piece.segment, piece.piece.offsets()) for piece in (first, second)]
+    assert (stamps <= ends[0][-1]).any() and (stamps >= ends[1][0]).any()
+    assert not ((stamps > ends[0][-1]) & (stamps < ends[1][0])).any()
 
 
 def test_a_trial_in_no_run_is_named_in_the_canonicals_description(activation, tmp_path_factory):

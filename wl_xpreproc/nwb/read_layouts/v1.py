@@ -40,6 +40,8 @@ PUPIL_UNITS = ("pixels",) * 4 + ("degrees",)
 PUPIL_DTYPE = "float32"
 #: The series' own unit attribute, which says pixels for all five columns.
 PUPIL_UNIT = "pixels"
+#: Each form a pupil series may take, `(dtype, columns, unit)`: layout 1's one.
+PUPIL_FORMS = ((PUPIL_DTYPE, len(PUPIL_COLUMNS), PUPIL_UNIT),)
 
 #: Each covered table, by its declaration's key: its required and optional
 #: columns, each with its kind.
@@ -289,6 +291,14 @@ class Branch:
         data, times = group.get("data"), group.get("timestamps")
         if not isinstance(data, h5py.Dataset) or not isinstance(times, h5py.Dataset):
             raise PartMissing(f"{named}: {where} lacks its data or its timestamps")
+        self._pupil_form(named, where, data, times)
+        return group
+
+    def _pupil_form(self, named: str, where: str, data: h5py.Dataset,
+                    times: h5py.Dataset) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """The pupil series' columns and their units, its data held to the
+        layout's one form: OpenIris's five columns, in pixels. A later layout
+        with another form overrides this (`v3.py`)."""
         unit = data.attrs.get("unit")
         unit = unit.decode() if isinstance(unit, bytes) else unit
         if (data.dtype.name != PUPIL_DTYPE or data.ndim != 2 or data.shape[1] != len(PUPIL_COLUMNS)
@@ -296,7 +306,11 @@ class Branch:
             raise KindWrong(f"{named}: {where} is {data.dtype.name} {list(data.shape)} in {unit!r} with "
                             f"{list(times.shape)} times; layout {self.layout} has it {PUPIL_DTYPE} [n, {len(PUPIL_COLUMNS)}] in "
                             f"{PUPIL_UNIT!r} with n times")
-        return group
+        return PUPIL_COLUMNS, PUPIL_UNITS
+
+    def _pupil_of(self, named: str, group: h5py.Group) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """`_pupil_form` of a group `_series_group` returned."""
+        return self._pupil_form(named, group.name, group["data"], group["timestamps"])
 
     def _eye_events(self, handle: h5py.File, named: str):
         """Detections by (detector, trace), sources by detector, and the agreement."""
@@ -333,7 +347,8 @@ class Branch:
             name = f"pupil_{eye}"
             group = self._series_group(handle, named, name)
             if group is not None:
-                series[name] = SeriesInfo(name=name, columns=PUPIL_COLUMNS, units=PUPIL_UNITS,
+                columns, units = self._pupil_of(named, group)
+                series[name] = SeriesInfo(name=name, columns=columns, units=units,
                                           n_samples=int(group["data"].shape[0]))
         rig = {name: self._table(handle, named, f"/processing/rig_record/{name}")
                for name in ("controls", "parameter_changes", "stimuli", "stimulus_objects")}
@@ -354,8 +369,9 @@ class Branch:
         first = 0 if start_s is None else _first_at_or_after(stamps, n, start_s)
         last = n if stop_s is None else _first_at_or_after(stamps, n, stop_s)
         last = max(first, last)
-        return Series(name=name, times=stamps[first:last], values=group["data"][first:last], columns=PUPIL_COLUMNS,
-                      units=PUPIL_UNITS, layout=self.layout)
+        columns, units = self._pupil_of(named, group)
+        return Series(name=name, times=stamps[first:last], values=group["data"][first:last], columns=columns,
+                      units=units, layout=self.layout)
 
 
 BRANCH = Branch(LAYOUT, TABLES)

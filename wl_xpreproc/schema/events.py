@@ -70,6 +70,7 @@ from wl_xpreproc.events.kiosk import (
     join_places,
     read_numbered,
     word_log,
+    word_log_problem,
 )
 from wl_xpreproc.events.rigrecords import read_rig_records
 from wl_xpreproc.events.rigruns import read_rig_runs, task_code_notes
@@ -574,7 +575,8 @@ def populate_session(key: dict, session_dir: Path) -> None:
     # day's code reaches its `Event`, trials, runs or blocks (design spec
     # `2026-12-13-kiosk-intake-design.md` section 6.5). A rig session is
     # read as it always was. `session_stream`'s cut, its counts kept too.
-    decoded, kiosk_cut = _cut_to_kiosk_day(session_key, session_dir, clock_for(session_key, session_dir))
+    clock = clock_for(session_key, session_dir)
+    decoded, kiosk_cut = _cut_to_kiosk_day(session_key, session_dir, clock)
     assembly = assemble(decoded)
 
     stream_end_s = max(
@@ -902,6 +904,11 @@ def populate_session(key: dict, session_dir: Path) -> None:
             problems = [*(f"xcon/words.jsonl: {loss}" for loss in timeline.losses),
                         *(f"xcon lab time: {problem}" for problem in timeline.problems), *problems]
     problems += unfitting
+    # A kiosk day under a card's clock whose word log holds no word: its ends
+    # all go to no one, which is said rather than left to the count. First,
+    # so the cap keeps it.
+    if kiosk_cut is not None and clock.source != "lab" and (missing := word_log_problem(session_dir)):
+        problems = [missing, *problems]
     if len(problems) > _RIG_PROBLEMS_KEPT:
         problems = [*problems[:_RIG_PROBLEMS_KEPT - 1], f"and {len(problems) - _RIG_PROBLEMS_KEPT + 1} more"]
     if problems:

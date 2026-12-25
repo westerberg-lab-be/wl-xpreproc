@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic_core import PydanticCustomError
 from wl_sync.log import LOSS_SHAPES, Loss
 
-from wl_xpreproc.contracts.paths import SYSTEMS
+from wl_xpreproc.contracts.paths import OPENIRIS_SYSTEM, SYSTEMS, XEYES_SYSTEM
 from wl_xpreproc.ephys.geometry import UnknownProbeType, electrode_rows
 from wl_xpreproc.synth.stim import STIM_GUARD_S, STIM_PULSE_DURATION_S
 
@@ -536,9 +536,26 @@ class SessionRecipe(BaseModel):
     # drop cannot express either case on purpose.
     ohdpi_dropped_frames: tuple[int, ...] = ()
 
+    # Where OpenIris's recording is split in two files, in session seconds: the
+    # first ends at the split, and the second starts one second after it, as a
+    # recording stopped and started again does (`synth/ohdpi.py::write_ohdpi`;
+    # xeyes reader design spec section 9, a session's eye data in several
+    # pieces). None writes one file, so every existing profile is
+    # byte-identical.
+    eye_split_at_s: float | None = None
+
     # The eye tracker's analog copy on the NI (`EyeCopy`). None writes the NI
     # file as before, byte for byte.
     eye_copy: EyeCopy | None = None
+
+    # wl-xeyes' rate, the images a second its folder is written at
+    # (`synth/xeyes.py`). Read only where `systems` names xeyes.
+    xeyes_rate_hz: Literal[500, 1000] = 500
+    # Each `(column, start_row, stop_row, value)` is written into the xeyes
+    # `live.bin`'s rows `[start_row, stop_row)` by its writer, after the rows
+    # and before the sums in `live.json`'s `closed` and in `DONE` are taken,
+    # so a session stays whole with a row a test has marked. Empty by default.
+    xeyes_edits: tuple[tuple[str, int, int, float], ...] = ()
     ap_sample_rate_hz: float
     seed: int
     # The zone the synthetic NI machine's clock is set to: SpikeGLX writes
@@ -618,8 +635,18 @@ class SessionRecipe(BaseModel):
                 "timeline (spec section 4.5), so its drift against itself is "
                 "zero by construction rather than by choice"
             )
-        if self.eye_copy is not None and not {"spikeglx", "ohdpi"} <= set(self.systems):
+        if self.eye_copy is not None and not {"spikeglx", OPENIRIS_SYSTEM} <= set(self.systems):
             raise ValueError("eye_copy needs spikeglx (the NI it is written on) and ohdpi (the eye it copies)")
+        if self.eye_split_at_s is not None:
+            if OPENIRIS_SYSTEM not in self.systems:
+                raise ValueError("eye_split_at_s splits OpenIris's recording, and this session records none")
+            # Both files hold samples: the first from the pre-roll to the split,
+            # the second from a second after it to the session's end.
+            if not 0.0 < self.eye_split_at_s < self.duration_s - 1.0:
+                raise ValueError(f"eye_split_at_s must leave both files inside the session: {self.eye_split_at_s} s "
+                                 f"is not between 0 s and {self.duration_s - 1.0} s")
+        if self.xeyes_edits and XEYES_SYSTEM not in self.systems:
+            raise ValueError("xeyes_edits edit wl-xeyes' rows, and this session records no xeyes")
         if self.rig_record is not None and not self.runs:
             raise ValueError("rig_record needs runs: it is written with the run record")
         if self.rig_record is not None:
@@ -820,7 +847,7 @@ EYE_RECIPE = SessionRecipe(
     # present because the interesting case is a 500 Hz system aligned beside a
     # 30 kHz one — design spec section 3.1's 2 ms edge quantisation is only
     # visible against a system that does not have it.
-    systems=("syncbox", "spikeglx", "ohdpi"),
+    systems=("syncbox", "spikeglx", OPENIRIS_SYSTEM),
     blocks=(
         BlockSpec(task_type=SyntheticTask.RF_MAP, n_trials=4, trial_duration_s=3.0),
     ),
@@ -837,7 +864,7 @@ DRIFT_RECIPE = SessionRecipe(
     # Every system at once, which no other profile does — the alignment stage
     # is the first thing in this pipeline whose job is to relate them, so it is
     # the first thing that needs them all in one session.
-    systems=("syncbox", "spikeglx", "rhs", "ohdpi", "bcam"),
+    systems=("syncbox", "spikeglx", "rhs", OPENIRIS_SYSTEM, "bcam"),
     blocks=(
         BlockSpec(task_type=SyntheticTask.RF_MAP, n_trials=5, trial_duration_s=3.0),
     ),
@@ -867,7 +894,7 @@ DRIFT_RECIPE = SessionRecipe(
     system_drift_ppm=(
         ("spikeglx", 18.0),
         ("rhs", -31.0),
-        ("ohdpi", 900.0),
+        (OPENIRIS_SYSTEM, 900.0),
         ("bcam", -750.0),
     ),
 )
@@ -939,6 +966,19 @@ LAB_TIME_RECIPE = SessionRecipe(
     }
 )
 
+# wl-xeyes in OpenIris's place (`synth/xeyes.py`): the eye topology with the
+# lab's own tracker, at 500 and at 1000 images a second.
+XEYES_RECIPE = SessionRecipe(
+    **{
+        **EYE_RECIPE.model_dump(),
+        "systems": tuple(XEYES_SYSTEM if system == OPENIRIS_SYSTEM else system for system in EYE_RECIPE.systems),
+        "session_id": "2027-03-14_22",
+    }
+)
+XEYES_1000_RECIPE = SessionRecipe(
+    **{**XEYES_RECIPE.model_dump(), "xeyes_rate_hz": 1000, "session_id": "2027-03-14_23"}
+)
+
 # Recipes keyed by the CLI's own --profile name (wl_xpreproc/cli/main.py), so
 # a caller that wants "the ci recipe" or "the stim recipe" has one place to
 # look it up by name rather than importing three constants and building the
@@ -953,4 +993,6 @@ RECIPES: dict[str, SessionRecipe] = {
     "ni-clock": NI_CLOCK_RECIPE,
     "ni-intan": NI_INTAN_RECIPE,
     "lab-time": LAB_TIME_RECIPE,
+    "xeyes": XEYES_RECIPE,
+    "xeyes-1000": XEYES_1000_RECIPE,
 }

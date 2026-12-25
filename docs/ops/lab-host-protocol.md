@@ -369,7 +369,7 @@ than something one side can do quietly.
   design spec `2026-11-28-reopen-positions-design.md` §4.5): the `positions_seq` of the `GET /sessions` entry it
   was built from. This key exists in this prose only: `selection` is an untyped object in
   [`docs/schemas/job_request.json`](../schemas/job_request.json), which did not change.
-  - **A session with stored positions** sends its listed `positions_seq`; **a session with none** (no ephys)
+  - **A session with stored positions** sends its listed `positions_seq`; **a session with none** (no ephys or no probe)
     sends it absent or null. An absent key is null.
   - A value that is not null or one integer from 0 to 4294967295 (`true`, `"1"`, `-1` and `2**32` among them)
     is a `422` that names `selection['positions_seq']`, with no `code`.
@@ -1053,6 +1053,12 @@ Authorization: Bearer <token>
     the eye, `mouse`), `noise_deg` (the noise added to each of its samples, in degrees) and
     `stand_in_housings` (whether the light sensors' housings were stand-ins). Each part is null where
     wl-xcon's `config.json` could not be read for it, and that is flagged as a `rig_record_problem`;
+  - `eye_system`, **since 2026-12-20** (design spec `2026-12-19-xeyes-reader-design.md`): `"ohdpi"` (OpenIris)
+    or `"xeyes"` (wl-xeyes), the session's eye tracker: the one tracker named by the stored rows of its eye
+    stream, its placed pieces and its refused ones together, and never from the disk, so reclaiming a session's
+    files never changes it. **Absent**, not null, for a session with no eye stream placed or refused yet. A
+    session whose stored rows name two different trackers (which landing refuses), whether among its placed
+    pieces, its refused ones or one in each, has no `eye_system` and an `eye_system_unknown` flag naming the two.
   - `kiosk`, **since 2026-12-13** (design spec `2026-12-13-kiosk-intake-design.md`): present only on one
     animal's lab day of a group-cage kiosk session, and **absent**, not null, from a rig session's entry.
     `session_id` is the kiosk session as wl-xcon named it, `lab_day` the lab day (`YYYY-MM-DD`, Brussels) this
@@ -1093,7 +1099,8 @@ Authorization: Bearer <token>
     from it;
   - **The montages** (since 2026-11-24, `2026-11-24-montages-design.md` §4.5): what this host derived from
     the positions sent to `PUT /positions` and the recording, stored by the daemon and listed as stored:
-    - `positions_status`: `not_needed` (no ephys was recorded: one montage over every run, no probes, and no
+    - `positions_status`: `not_needed` (no ephys was recorded, or, since 2026-12-23, SpikeGLX recorded the NI
+      alone, with no probe and no probe file, and there is no Intan: one montage over every run, no probes, and no
       positions to wait for), `waiting` (positions not sent yet, or `t0_datetime`, the probe census or the
       runs not stored yet), `placed` (every position's edges are in a gap between runs) or `ambiguous` (an edge
       could not be placed, or two placements contradict; the flags say which, and no montage is listed). It is
@@ -1155,6 +1162,29 @@ Authorization: Bearer <token>
     names: its runs are sortable in no montage, and its area is unknown). A session in `ambiguous` lists all
     three kinds it has at once, so everything to correct is in one listing. **None of them blocks anything
     here**; a montage that is not listed is what stops a request, with its own `422`.
+    Three more, **since 2026-12-20**, about the eye tracker, none blocking anything: `eye_recording_warning`, one
+    for each thing the eye tracker's recording noted without refusing it (for example a recording not closed, rows
+    lost while recording, or a recording the session's `recordings.json` calls missing or empty; the full set is
+    wl-xpreproc's `NOTE_CODES`), carrying `segment_id` (`"1/0"`, recording then piece) when the note is about one
+    piece and null when it is about the recording; `eye_cross_check_outside`, one for each wl-xeyes piece whose
+    rows, placed by the barcodes, lie farther from the piece's own promised times than the larger of one image
+    period and the piece's own timestamp error, carrying that piece's `segment_id`; and `eye_system_unknown`, once,
+    for a session whose stored rows name both trackers.
+    One more, **with the eye waiver (2026-12-23)**, and it blocks nothing: `eye_recording_waived`, one for each piece
+    of the eye recording, or whole eye recording, that was refused and that a person chose to publish the session
+    without. Its message gives the piece, why it was refused and the date, and never who waived it or their reason. It
+    carries `segment_id` (`"1/0"`) for a wl-xeyes piece, and null otherwise. The piece stays in `rejected_segments`.
+    Until it is waived the session is at tier D and has no NWB file.
+    Five more, **with the NI checks (2026-12-23)**, none blocking anything or moving the tier:
+    `ni_termination_not_nrse` (the NI card's analog inputs were not recorded on NRSE, so its analog channels are
+    suspect), `ni_termination_not_stated` (the file does not say) and `ni_rate_unexpected` (its rate is more than
+    0.1 % from 50 000 Hz), each naming its NI file in `segment_id`; and `nidq_missing`, once, with `segment_id` null,
+    for a session that was timed and has no nidq file. A nidq file that arrives before the session lands is taken in with
+    it; **one that arrives after landing is not picked up yet**: keep it with the session, and adding it is a later
+    piece. A demo, and a session this package generated, get none of these four; a kiosk day never gets
+    `nidq_missing`. The fifth is `probe_files_unread`, once, with `segment_id` null: the session's SpikeGLX folder
+    holds probe files that no probe was read from (a lost `.ap.meta`, say), so its `probes` may be short of one. Such
+    a session is never `not_needed`; the message names up to three of the files.
     **The three new fields, by flag** (since 2026-11-28), so a person can be asked to say which gap of which edge
     without anyone reading the message: an edge flag (an edge that touches more than one gap, names a gap its time
     does not touch, names a run that is not measured, or falls inside a run) carries the position's `serial` and
@@ -1163,6 +1193,31 @@ Authorization: Bearer <token>
     `edge` null, and its message names both; `probe_without_position` carries the serial only.
     **The split rule is fixed** (since 2026-11-28): a position that covers no measured run splits nothing and is
     no serial's first, so a failed insertion in the middle of a session no longer cuts every probe's montage.
+
+### Publishing a session without its eye recording: `wlxpp waive-eye` (since 2026-12-23)
+
+A refused eye recording holds its session, quarantined or at tier D with no NWB file. A person at the lab host can
+let it go without that recording:
+
+```
+wlxpp waive-eye --session <session folder> --actor <name> --reason "<why>"
+```
+
+The daily report names each session held this way, with this command. The command prints each eye fault it waived.
+It lands a quarantined session, and works out a landed one's timing tier again; the daemon's next pass builds the
+file. It covers eye faults only, each in the words it was refused in: a session something else holds stays held, and
+the command names what.
+
+- **Exit 0:** the waiver is stored, and the session landed or its tier was worked out again. A tier still `D` is said,
+  with each `still held:` reason.
+- **Exit 1, `refusing:`** nothing was stored: no eye fault holds the session, its timing is not worked out yet, or its
+  files are not on scratch (`wlxpp rehydrate` first).
+- **Exit 1, `not landed:`** the waiver is stored, and something else stopped the landing. Put that right, and the
+  watcher lands it on a later pass.
+- **Exit 1, the NWB lock is held:** the waiver is stored, and a daemon pass is building files. Run the same command
+  again when it finishes.
+
+Who gave a waiver and why are in the daily report and the database, and never in the listing or an NWB file.
 
 ### `t0_datetime` is fixed when it is stored: re-timing a session
 

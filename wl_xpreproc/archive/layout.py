@@ -8,8 +8,10 @@ its own file so that the one thing which must be exactly right can be read in a
 sitting.
 
 Only BULK streams are arrays. Everything else in a session -- .meta, info.rhs,
-time.dat, stim.dat, the ohDPI rows, camera sidecars, the sync box log, the task
-file, manifests and DONE markers -- is stored verbatim by `store.py`. They are a
+time.dat, stim.dat, the ohDPI rows, wl-xeyes' files (its `live.bin` and
+`exchanges.bin` too: a `.bin` is a stream only under `spikeglx/`), camera
+sidecars, the sync box log, the task file, manifests and DONE markers -- is
+stored verbatim by `store.py`. They are a
 rounding error against ~100 GB, and a byte kept untransformed is a byte that
 cannot be reconstructed wrongly.
 
@@ -164,8 +166,11 @@ def bulk_streams(session_dir: Path, exclude: frozenset[str] = frozenset()) -> li
     found: list[StreamLayout] = []
 
     # SpikeGLX: nSavedChans is authoritative and includes the SY channel, so it
-    # is read rather than derived from the recipe's n_ap_channels.
-    for binary in sorted(session_dir.rglob("*.bin")):
+    # is read rather than derived from the recipe's n_ap_channels. Only under
+    # `spikeglx/`: another system's `.bin` (wl-xeyes' `live.bin` and
+    # `exchanges.bin`) is no SpikeGLX stream and is stored verbatim like any
+    # other file (design spec 2026-12-19-xeyes-reader-design.md section 6).
+    for binary in sorted(session_dir.glob("spikeglx/**/*.bin")):
         if binary.relative_to(session_dir).parts[0] in exclude:
             continue
         meta = binary.with_suffix(".meta")

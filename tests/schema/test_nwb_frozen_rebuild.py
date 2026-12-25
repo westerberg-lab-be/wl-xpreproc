@@ -66,3 +66,246 @@ def test_the_writer_still_means_what_it_meant(rebuilt, case):
     assert not moved, [f"the writer changed what layout {LAYOUT} means for {line}: a new layout is needed (spec §6)"
                        for line in moved]
     assert findings(result.path, load(LAYOUT)) == []
+
+
+#: The record's eye tables, as `read_layouts.expected` names them: each detector's events, the both-eyes sources,
+#: the mask, and the detectors' agreement.
+EYE_TABLES = {"detections", "sources", "validity", "agreement"}
+#: Where a file publishes the eye's own data: the gaze and pupil series and their timestamps, the calibration, the
+#: glitch repairs and the mask, and every detector's events.
+EYE_GROUPS = ("processing/behavior/EyeTracking", "processing/behavior/PupilTracking",
+              "processing/behavior/eye_calibration", "processing/behavior/eye_glitch_repairs_left",
+              "processing/behavior/eye_glitch_repairs_right", "processing/behavior/eye_validity_left",
+              "processing/behavior/eye_validity_right", "processing/eye_events",
+              # A wl-xeyes session's own (design spec `2026-12-19-xeyes-reader-design.md` section 9): coarse's
+              # series are in EyeTracking above.
+              "processing/behavior/eye_marks_left", "processing/behavior/eye_marks_right",
+              "processing/behavior/validity_coarse_left", "processing/behavior/validity_coarse_right",
+              "processing/behavior/calibration_coarse", "processing/behavior/eye_pieces")
+#: A float32 gaze or pupil sample keeps about 7 digits; a rig-clock time moves a fraction of a microsecond under
+#: another BLAS (`read_layouts.expected.FLOAT_TOLERANCE`).
+EYE_RTOL, EYE_ATOL = 1e-6, 1e-6
+
+
+def _eye_datasets(path: Path) -> dict:
+    """Every dataset under `EYE_GROUPS`, by its path in the file; an object reference is left out, since what
+    it points to is compared where it lies."""
+    import h5py
+
+    out = {}
+    with h5py.File(path, "r") as handle:
+        def keep(name, item):
+            if isinstance(item, h5py.Dataset) and h5py.check_dtype(ref=item.dtype) is None:
+                out[f"{group}/{name}"] = item[()]
+
+        for group in EYE_GROUPS:
+            if group in handle:
+                handle[group].visititems(keep)
+    return out
+
+
+def test_the_agreement_rows_are_read_in_the_keys_order(rebuilt, monkeypatch):
+    """The table's second reference to `EyeDetection` gives MySQL another index to read by, and it chose that one in
+    one run of several (2026-12-23), so the file's rows came in another order. The file's order is the key's."""
+    import datajoint as dj
+
+    from wl_xpreproc.nwb.gather import gather
+
+    _result, activation = rebuilt["eye"]
+    asked = []
+    connection = dj.conn()
+    real = connection.query
+    # On the connection itself, as the other tests that count its queries do: once one has, an attribute of its own
+    # hides anything set on its class.
+    monkeypatch.setattr(connection, "query", lambda query, *a, **k: asked.append(query) or real(query, *a, **k))
+    gather(activation)
+    reads = [query for query in asked if "`value`" in query and "detector_agreement`" in query]
+    assert reads and all("ORDER BY" in query for query in reads), reads
+
+
+@pytest.mark.parametrize("case", CASES)
+def test_the_published_eye_data_is_what_was_frozen(rebuilt, case):
+    """Guard test 4 for the eye: each frozen file's eye data, rebuilt today, is what it was. `expected.json`'s
+    eye digests are the frozen file's own, read back exactly, and the rebuild holds the same rows as the frozen
+    file with its floats to a tolerance (Linux rounds them otherwise in their last digits), so a change that
+    moves what a one-piece session publishes fails here. A detector change that moves its rows needs a new
+    layout, as any meaning does."""
+    import numpy as np
+
+    from wl_xpreproc.nwb.read import read_session
+    from wl_xpreproc.nwb.read_layouts.expected import differences, summary
+
+    result, _activation = rebuilt[case]
+    assert result.status == "written", (result.reason, result.findings)
+    expected = json.loads((FOLDERS[case] / "expected.json").read_text())
+    (frozen,) = FOLDERS[case].glob("*.nwb")
+    was = read_session(frozen)
+
+    held = summary(was)
+    eye = sorted(name for name in expected["digests"] if name.split("/", 1)[0] in EYE_TABLES)
+    assert {name: (held["rows"][name], held["digests"][name]) for name in eye} == {
+        name: (expected["rows"][name], expected["digests"][name]) for name in eye}
+    assert differences(was, read_session(result.path), EYE_TABLES) == []
+
+    old, new = _eye_datasets(frozen), _eye_datasets(result.path)
+    assert sorted(old) == sorted(new)
+    for name, value in old.items():
+        now = new[name]
+        if isinstance(value, np.ndarray) and value.dtype.kind == "f":
+            assert value.shape == now.shape, name
+            assert np.allclose(value, now, rtol=EYE_RTOL, atol=EYE_ATOL, equal_nan=True), name
+        else:
+            assert np.array_equal(value, now) if isinstance(value, np.ndarray) else value == now, name
+    if case == "eye":
+        assert "processing/behavior/EyeTracking/gaze_left/data" in old
+        assert any(name.startswith("detections/") for name in eye)
+
+
+#: Attributes that change from one build to the next of the same inputs: each object's own id, and where the
+#: namespace cache is.
+_UNSTABLE_ATTRIBUTES = frozenset({"object_id", ".specloc"})
+#: What the installed pynwb stamps the file with, not this layout: the root's `nwb_version` (`_every_value`).
+_PYNWB_ATTRIBUTES = frozenset({"@nwb_version"})
+
+
+def _every_value(path: Path) -> dict:
+    """Every dataset in the file by its path, and every attribute of every object as `path@name` (the root's as
+    `@name`), but what changes from one build to the next of the same inputs: the moment it was written, each
+    object's own id, references (they name places in one file, not meanings), and what pynwb writes from what
+    it has installed: the namespace cache under specifications/ and the root's nwb_version. The frozen files,
+    and 3.11's pynwb 4.1, write core 2.10.0 and hdmf-common 1.9.0; 3.13's pynwb 4.2 writes core 2.11.0 and
+    hdmf-common 1.10.0, and stamps nwb_version 2.11.0."""
+    import h5py
+    import numpy as np
+
+    def reference(value) -> bool:
+        if isinstance(value, (h5py.Reference, h5py.RegionReference)):
+            return True
+        return isinstance(value, np.ndarray) and (h5py.check_dtype(ref=value.dtype) is not None
+                                                  or any(isinstance(each, h5py.Reference) for each in value.flat))
+
+    out = {}
+
+    def keep(name, item):
+        if name == "specifications" or name.startswith("specifications/"):
+            return
+        if isinstance(item, h5py.Dataset) and h5py.check_dtype(ref=item.dtype) is None and name != "file_create_date":
+            out[name] = item[()]
+        for key, value in item.attrs.items():
+            if key not in _UNSTABLE_ATTRIBUTES and f"{name}@{key}" not in _PYNWB_ATTRIBUTES and not reference(value):
+                out[f"{name}@{key}"] = value
+
+    with h5py.File(path, "r") as handle:
+        keep("", handle)
+        handle.visititems(keep)
+    return out
+
+
+#: The descriptions layout 2 reworded in every file (`intervals/trials/rig_outcome` for a kiosk's left and
+#: animal_changed, `conditions/n_trials` for a kiosk trial of no condition).
+LAYOUT_2_REWORDED = frozenset({"intervals/trials/rig_outcome@description",
+                               "processing/behavior/conditions/n_trials@description"})
+
+
+def _same(value, now) -> bool:
+    import numpy as np
+
+    value, now = np.asarray(value), np.asarray(now)
+    if value.dtype.kind == "f" and now.dtype.kind == "f":
+        return value.shape == now.shape and np.allclose(value, now, rtol=EYE_RTOL, atol=EYE_ATOL, equal_nan=True)
+    return value.shape == now.shape and np.array_equal(value, now)
+
+
+def _moved(old: dict, new: dict, skip: frozenset = frozenset()) -> list:
+    """The names both hold whose values differ, floats to a tolerance (Linux rounds a fit otherwise in its last
+    digits)."""
+    return sorted(name for name in set(old) & set(new) if name not in skip and not _same(old[name], new[name]))
+
+
+def _as_frozen_serials(old: dict, new: dict) -> dict:
+    """`new` with each probe serial of the test series (`tests/identities.py::new_serial`) read as the frozen
+    file's. A case that draws its probe's serial from that counter (`frozen_cases._montages`) gets the
+    series' first when frozen in a process of its own, and a later one in a suite run that drew serials before
+    it: the same probe under another number, the counter's and not the writer's. Its device's name, its
+    `serial_number` and its description carry it, and only those."""
+    import re
+
+    from tests.identities import SERIAL_PREFIX
+
+    def serials(values: dict) -> list[str]:
+        found = {match.group(1) for name in values
+                 for match in [re.match(rf"general/devices/probe-({SERIAL_PREFIX}\d{{6}})(?:@|$)", name)] if match}
+        return sorted(found)
+
+    was, now = serials(old), serials(new)
+    assert len(was) == len(now), (was, now)
+    swap = dict(zip(now, was))
+    if not swap or all(a == b for a, b in swap.items()):
+        return new
+
+    def read(text: str) -> str:
+        for a, b in swap.items():
+            text = text.replace(a, b)
+        return text
+
+    return {read(name): read(value) if isinstance(value, str) else value for name, value in new.items()}
+
+
+def test_the_stable_comparison_sees_a_changed_description(tmp_path):
+    """The review of task 14 (I1): a description, a unit, colnames and neurodata_type are attributes, so a
+    comparison of datasets alone would let an OpenIris file's meaning move unseen."""
+    import shutil
+
+    import h5py
+
+    (frozen,) = FOLDERS["eye"].glob("*.nwb")
+    copy = tmp_path / frozen.name
+    shutil.copyfile(frozen, copy)
+    pupil = "processing/behavior/PupilTracking/pupil_left"
+    with h5py.File(copy, "r+") as handle:
+        handle[pupil].attrs["description"] = "changed"
+        handle[f"{pupil}/data"].attrs["unit"] = "mm"
+
+    assert _moved(_every_value(frozen), _every_value(copy)) == [f"{pupil}/data@unit", f"{pupil}@description"]
+
+
+@pytest.mark.parametrize("case", [case for case in CASES if FOLDERS[case].parent.name != "v3"])
+def test_an_openiris_file_is_byte_stable_but_for_layout(rebuilt, case):
+    """Design spec `2026-12-19-xeyes-reader-design.md` section 9: a file of a session with no wl-xeyes recording
+    -- OpenIris's, or none -- changes in nothing but its layout number. Every dataset and every attribute of
+    the rebuild is the frozen file's, floats to a tolerance (Linux rounds a fit otherwise in its last digits),
+    and only the identity's layout has moved. A layout 1 file gains only what layout 2 added to every file: the
+    identity's two kiosk columns ('' for a rig's session), their attributes, and their two names at the end of
+    the identity's colnames."""
+    from wl_xpreproc.nwb.layout import IDENTITY_PATH, LAYOUT
+
+    result, _activation = rebuilt[case]
+    assert result.status == "written", (result.reason, result.findings)
+    (frozen,) = FOLDERS[case].glob("*.nwb")
+    old = _every_value(frozen)
+    new = _as_frozen_serials(old, _every_value(result.path))
+    identity = IDENTITY_PATH.lstrip("/")
+    layout = f"{identity}/layout"
+    kiosk = ("kiosk_session", "lab_day")
+    from_layout_1 = FOLDERS[case].parent.name == "v1"
+
+    assert set(old) - set(new) == set()
+    gained = set(new) - set(old)
+    if from_layout_1:
+        assert {f"{identity}/{column}" for column in kiosk} <= gained
+        assert all(name.split("@", 1)[0] in {f"{identity}/{column}" for column in kiosk} for name in gained), gained
+        assert new[f"{identity}@colnames"].tolist() == [*old[f"{identity}@colnames"].tolist(), *kiosk]
+    else:
+        assert gained == set()
+    assert new[layout].tolist() == [LAYOUT] and old[layout].tolist() != [LAYOUT]
+    skip = {layout, f"{identity}@colnames"} if from_layout_1 else {layout}
+    if from_layout_1:
+        # Layout 2 reworded these two in every file, for the kiosk's two outcomes and its trials of no
+        # condition: each must now read as the layout 2 frozen file does, so nothing since has moved them.
+        (layout_2,) = FOLDERS["kiosk-day"].glob("*.nwb")
+        reworded = _every_value(layout_2)
+        for name in LAYOUT_2_REWORDED:
+            assert new[name] == reworded[name], name
+        skip |= LAYOUT_2_REWORDED
+    assert _moved(old, new, skip=frozenset(skip)) == []
+    assert sum("@" in name for name in old) > 100, "the attributes are compared"

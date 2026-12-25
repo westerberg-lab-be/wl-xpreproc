@@ -470,7 +470,9 @@ class _Kiosk:
         spec = self.spec
         self.row("opened", by=STAFF, cage="cage-1", group="group-1",
                  enrolled=sorted([*spec.animals, *([spec.drinker] if spec.drinker else [])]),
-                 roster=sorted([*spec.animals, *([spec.drinker] if spec.drinker else [])]),
+                 # wl-xcon opens a kiosk with an empty roster unless the console names animals: any
+                 # enrolled face may work (its `identity.Group.may_work`, b4aae09e).
+                 roster=[],
                  session_kind="training")
         self.open_process()
         self.lanes = {animal: _Lane(animal) for animal in spec.animals}
@@ -598,7 +600,7 @@ def write_kiosk_session(root: Path, spec: KioskSpec) -> Path:
             schema_version=SCHEMA_VERSION, session_id=spec.session_id, subject=animal_id(animal), rig="kiosk-1",
             started_at=spec.started_at, started_at_source=StartedAtSource.BEHAVIORAL_CONTROL,
             expected_systems=["syncbox"], expects_rig_record=True, notes="synthetic kiosk session",
-            animal_folder=animal)
+            animal_folder=animal, synthetic=True)
         (folder / animal / MANIFEST_FILENAME).write_text(manifest.to_yaml(), encoding="utf-8")
 
     if spec.drinker is not None:

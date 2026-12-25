@@ -68,6 +68,24 @@ QUARANTINE_REASONS: frozenset[str] = frozenset(
         # unanticipated failure into a reason that implies a specific, known
         # cause would misdiagnose it the next time someone reads this table.
         "unexpected_failure",
+        # Data from both eye trackers, OpenIris's and wl-xeyes', in one
+        # session. wl-xeyes replaces OpenIris on the rig (the
+        # requester's ruling), so a session with both is a mistake, and the
+        # pipeline cannot choose between two eye records (design spec
+        # 2026-12-19-xeyes-reader-design.md section 5).
+        "two_eye_trackers",
+        # wl-xeyes' folder cannot be read as the format it names: no
+        # `recordings.json`, a format or version this code does not read, a
+        # recording state that is none of `whole`, `missing` and `empty`, a
+        # `whole` recording without its `live.json`, or a `live.json` that
+        # cannot be read. Its own name, not `manifest_invalid`: the manifest
+        # is sound, and the words say which file failed (spec section 6).
+        "xeyes_unreadable",
+        # A `live.json` or `recordings.json` that names another session than
+        # the manifest's (a null, a recording started by hand, is taken with
+        # a warning). Landing it would file another session's gaze under this
+        # one (spec section 6).
+        "xeyes_session_mismatch",
     }
 )
 
@@ -85,6 +103,7 @@ class Ingestion(dj.Manual):
     integrity     : enum('verified','declared_only','skipped')
     topology      : <blob>        # the full per-system state map, read as a unit
     manifest_hash : varchar(64)   # blake3 of the manifest FILE'S BYTES
+    synthetic = 0 : tinyint       # 1 for a session this package's generator made, as its manifest says
     """
 
 
@@ -158,6 +177,34 @@ class LandedWithout(dj.Manual):
     reason      : varchar(512)
     recorded_at : datetime
     session_dir : varchar(255)        # the folder it was landed from
+    """
+
+
+_SYSTEM_ENUM = "enum(" + ",".join(f"'{name}'" for name in SYSTEMS) + ")"
+
+
+@schema
+class EyeWaiver(dj.Manual):
+    definition = f"""
+    # An eye fault a person published the session without, by `wlxpp waive-eye`
+    # (design spec 2026-12-23-eye-waiver-design.md): a piece that was refused or
+    # rejected for its timing, or a tracker that recorded nothing or whose
+    # folder cannot be read. It covers that fault only in the words it has here,
+    # and never another system's. Not LandedWithout, whose files never arrived:
+    # these did, and are archived and verified as any are. Can be written before
+    # the session lands, so it names no parent.
+    # Key: (subject, session_datetime, system, piece, recorded_at).
+    subject          : varchar(8)     # element-animal's width, as LandedWithout's
+    session_datetime : datetime
+    system           : {_SYSTEM_ENUM}  # an eye tracker
+    piece            : varchar(255)   # as core.RejectedSegment.file_path; empty for the whole tracker
+    recorded_at      : datetime
+    ---
+    fault       : varchar(32)         # eye.waiver.FAULTS
+    words       : varchar(1024)       # why it was refused, as the pipeline said it then
+    actor       : varchar(64)
+    reason      : varchar(512)
+    session_dir : varchar(255)        # the folder it was waived from
     """
 
 

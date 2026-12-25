@@ -52,6 +52,7 @@ def write_manifest(path: Path, recipe: SessionRecipe) -> None:
         acquisition_build_id=f"blake3:synth{recipe.seed:08x}",
         stimulus_calibration_id="SYNTH-MONITOR@2027-01-01",
         notes="synthetic session",
+        synthetic=True,
     )
     path.write_text(manifest.to_yaml(), encoding="utf-8")
 

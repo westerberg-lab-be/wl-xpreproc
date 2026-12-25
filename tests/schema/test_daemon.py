@@ -887,8 +887,9 @@ def test_a_real_wlxpp_daemon_invocation_registers_the_detection_paramsets(dj_con
     # One shared validity mask paramset, and one detection paramset per
     # registered detector -- `detect.register_default_paramsets`'s own
     # completeness claim, here observed through `wlxpp daemon` instead of
-    # through a direct call.
-    assert first_pass == {"eye_validity": 1, "eye_detection": n_default}, (
+    # through a direct call -- for each eye system: OpenIris's in samples and
+    # wl-xeyes' in ms (xeyes reader design spec amendment 15.3).
+    assert first_pass == {"eye_validity": 2, "eye_detection": 2 * n_default}, (
         "wlxpp daemon left the detection paramsets unregistered, so "
         "EyeValidity.key_source and EyeDetection.key_source name zero "
         "candidates and the whole subsystem is inert in production"

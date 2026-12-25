@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from tests.eye.detect._uneye_traces import FS_HZ, all_usable, planted
+from tests.eye.detect._upstream_load import upstream_loads
 from tests.eye.detect.test_nslr_validation import recording  # noqa: F401 -- the reference fixture
 from tests.scaling import _oracles
 from wl_xpreproc.eye.detect.uneye import DEFAULT_UNEYE_PARAMS, _network
@@ -35,7 +36,8 @@ def _equal_to_the_single_call(network, x, y):
     from wl_xpreproc.eye.detect.uneye import _predict_windowed
 
     labels, probability = _predict_windowed(network, x, y)
-    whole_labels, whole_probability = network.predict(x, y)
+    with upstream_loads():
+        whole_labels, whole_probability = network.predict(x, y)
     np.testing.assert_array_equal(labels, whole_labels)
     np.testing.assert_allclose(probability, whole_probability, rtol=0, atol=RELIABILITY_TOLERANCE)
 
