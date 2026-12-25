@@ -104,20 +104,24 @@ def _copy(drive: Drive, source: Path, target: Path, entry: FileEntry) -> None:
         raise SourceNotProven(f"{entry.relative_path} changed while it was copied")
 
 
-def write_set(drive: Drive, source: Source, entries: tuple[FileEntry, ...], folder: str) -> None:
+def write_set(drive: Drive, source: Source, entries: tuple[FileEntry, ...], begin: Callable[[], str]) -> str:
     """Prove `source` and write it to `sets/<folder>` on the mounted
-    cartridge. Whatever fails, that name does not exist afterwards."""
+    cartridge. `begin` names the folder: it is called once the source is
+    proven and before the first byte, and records the attempt. Whatever
+    fails, the folder's name does not exist afterwards. Returns it."""
+    reason = prove_source(source, entries)
+    if reason is not None:
+        raise SourceNotProven(reason)
+    folder = begin()
     sets = drive.mount() / SETS_DIR
     final, partial = sets / folder, sets / f".writing-{folder}"
     if final.exists() or partial.exists():
         raise FileExistsError(f"{folder} is on this cartridge already: an attempt gets a folder of its own")
-    reason = prove_source(source, entries)
-    if reason is not None:
-        raise SourceNotProven(reason)
     partial.mkdir(parents=True)
     for entry in entries:
         _copy(drive, source.root / entry.relative_path, partial / entry.relative_path, entry)
     partial.rename(final)
+    return folder
 
 
 def check_set(drive: Drive, folder: str, entries: tuple[FileEntry, ...]) -> str | None:

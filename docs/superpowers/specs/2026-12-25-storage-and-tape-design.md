@@ -153,8 +153,8 @@ declined. Waiting, and no outcome at all, both keep the originals. A session ope
 - **A copy is of one exact version.** It holds the archive's digest. When a session is archived again (a correction, a
   late file), the new version is written too, and until then the session counts as not on tape. The tape record does not
   hang on the archive's row, which a new archive replaces.
-- **Each cartridge carries its own index**: its label, its partner, every session and file on it with checksum, the same
-  for all earlier cartridges, and everything recorded so far that decides a deletion: deletions, video settings and
+- **Each cartridge carries its own index**: its label, its partner, every session and file on it with checksum, every
+  session on every other cartridge with the digest of its files (their full lists would make each index gigabytes), and everything recorded so far that decides a deletion: deletions, video settings and
   raises, suggestions' outcomes, holds and releases.
 - **Labels**: `WL0001A` and `WL0001B`, printed and checked against the one stored on the tape when loaded. An unknown
   or foreign tape is refused, never written. Tapes made elsewhere can be entered by hand, marked "not written by us".

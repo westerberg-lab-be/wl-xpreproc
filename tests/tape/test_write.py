@@ -61,7 +61,7 @@ def test_named_files_only_are_taken_where_named(store):
 def test_a_set_goes_there_and_reads_back(drive, store):
     source = _source(store)
     entries = entries_of(source)
-    write_set(drive, source, entries, "1-1")
+    write_set(drive, source, entries, lambda: "1-1")
     assert check_set(drive, "1-1", entries) is None
     folder = drive.mount() / "sets" / "1-1"
     assert {name: (folder / name).read_bytes() for name in FILES} == FILES
@@ -72,15 +72,16 @@ def test_a_damaged_source_is_refused_before_anything_is_written(drive, store):
     source = _source(store)
     (store / "a.bin").write_bytes(b"alphb" + b"alpha" * 99)
     free = drive.free_bytes()
+    begun = []
     with pytest.raises(SourceNotProven, match="digest"):
-        write_set(drive, source, entries_of(source), "1-1")
-    assert _on_tape(drive) == [] and drive.free_bytes() == free
+        write_set(drive, source, entries_of(source), lambda: begun.append(1) or "1-1")
+    assert begun == [] and _on_tape(drive) == [] and drive.free_bytes() == free
 
 
 def test_an_archive_without_its_sentinel_is_refused(drive, store):
     source = _source(store, proof=lambda: "no completion sentinel")
     with pytest.raises(SourceNotProven, match="sentinel"):
-        write_set(drive, source, entries_of(source), "1-1")
+        write_set(drive, source, entries_of(source), lambda: "1-1")
     assert _on_tape(drive) == []
 
 
@@ -101,7 +102,7 @@ def test_a_file_that_changes_under_the_copy_is_no_finished_set(drive, store, cha
 
     # The proof is the last thing before the copy: it changes the file here.
     with pytest.raises(SourceNotProven, match="a.bin"):
-        write_set(drive, _source(store, digest=source.digest, proof=change), entries, "1-1")
+        write_set(drive, _source(store, digest=source.digest, proof=change), entries, lambda: "1-1")
     assert _on_tape(drive) == [".writing-1-1"]
 
 
@@ -127,7 +128,7 @@ def _spoil_short(folder):
 def test_a_check_names_the_file_and_what_is_wrong(drive, store, spoil, says):
     source = _source(store)
     entries = entries_of(source)
-    write_set(drive, source, entries, "1-1")
+    write_set(drive, source, entries, lambda: "1-1")
     spoil(drive.mount() / "sets" / "1-1")
     assert says in check_set(drive, "1-1", entries)
 
@@ -139,7 +140,7 @@ def test_a_check_of_a_set_that_is_not_there_says_so(drive, store):
 def test_a_file_that_cannot_be_read_is_a_failed_check_and_no_crash(drive, store, tmp_path):
     source = _source(store)
     entries = entries_of(source)
-    write_set(drive, source, entries, "1-1")
+    write_set(drive, source, entries, lambda: "1-1")
     # By the shelf: a path through the mount does not outlive the check.
     path = tmp_path / "shelf" / "one" / "sets" / "1-1" / "a.bin"
     path.chmod(0)
@@ -165,7 +166,7 @@ def test_a_check_reads_what_an_unmount_left(tmp_path, store):
     drive.mount()
     source = _source(store)
     entries = entries_of(source)
-    write_set(drive, source, entries, "1-1")
+    write_set(drive, source, entries, lambda: "1-1")
     assert (drive.mount() / "sets" / "1-1" / "inner" / "deep" / "c.bin").exists()
     assert "c.bin is missing" in check_set(drive, "1-1", entries)
 
@@ -176,7 +177,7 @@ def test_a_cartridge_that_fills_leaves_no_finished_set(tmp_path, store):
     drive.mount()
     source = _source(store)
     with pytest.raises(OSError) as caught:
-        write_set(drive, source, entries_of(source), "1-1")
+        write_set(drive, source, entries_of(source), lambda: "1-1")
     assert caught.value.errno == errno.ENOSPC
     assert _on_tape(drive) == [".writing-1-1"]
 
@@ -184,6 +185,6 @@ def test_a_cartridge_that_fills_leaves_no_finished_set(tmp_path, store):
 def test_a_folder_is_never_used_twice(drive, store):
     source = _source(store)
     entries = entries_of(source)
-    write_set(drive, source, entries, "1-1")
+    write_set(drive, source, entries, lambda: "1-1")
     with pytest.raises(FileExistsError):
-        write_set(drive, source, entries, "1-1")
+        write_set(drive, source, entries, lambda: "1-1")

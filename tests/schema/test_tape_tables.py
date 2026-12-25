@@ -50,7 +50,7 @@ def test_a_copy_can_be_tried_and_checked_more_than_once(tape):
     set_id = _set(tape)
     for attempt in (1, 2):
         copy = {"set_id": set_id, "label": "WL0001A", "attempt": attempt}
-        tape.TapeCopy.insert1({**copy, "written_at": NOW, "folder": f"{set_id}-{attempt}"})
+        tape.TapeCopy.insert1({**copy, "begun_at": NOW, "folder": f"{set_id}-{attempt}"})
         tape.TapeCheck.insert1({**copy, "checked_at": NOW, "good": attempt - 1, "reason": ""})
     assert len(tape.TapeCheck & {"set_id": set_id}) == 2
 

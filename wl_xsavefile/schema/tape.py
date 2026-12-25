@@ -59,8 +59,9 @@ class CartridgeChange(dj.Manual):
 @schema
 class TapeSet(dj.Manual):
     definition = """
-    # One version of what goes on tape together, and the pair it goes on,
-    # chosen once. A new version is a new set.
+    # One version of what goes on tape together, and the pair it goes on. A
+    # new version is a new set. The pair changes only when a side of it has
+    # no room left for the set.
     # Key: (set_id).
     set_id : int unsigned auto_increment
     ---
@@ -68,7 +69,9 @@ class TapeSet(dj.Manual):
     # An archive: subject @ session_datetime. Leftovers: the kiosk session's
     # id. An NWB file: its activation's key, joined by slashes.
     owner : varchar(255)
-    # Which version: an archive's manifest digest; an NWB file's change_seq.
+    # Which version: an archive's manifest digest; an NWB file's latest
+    # published or corrected change_seq and its size, as annotations are
+    # appended to a published file without a record.
     version : varchar(64)
     # blake3 over sorted (relative path, blake3) pairs, as
     # `archive/store.py::manifest_digest` works it out.
@@ -94,13 +97,15 @@ class TapeSet(dj.Manual):
 @schema
 class TapeCopy(dj.Manual):
     definition = """
-    # A set written whole to a cartridge. It counts only by a good check.
+    # An attempt to write a set to a cartridge, recorded before its first
+    # byte, so that a run cut short leaves its number taken and its room
+    # counted. It is a copy only by a good check.
     # Key: (set_id, label, attempt).
     -> TapeSet
     -> Cartridge
     attempt : tinyint unsigned
     ---
-    written_at : datetime
+    begun_at : datetime
     folder : varchar(64)         # under sets/ on the cartridge
     """
 
