@@ -12,6 +12,8 @@ against `main` on 2026-11-14.
    (its PI, 2026-09-19, `docs/next-session.md`; the rig's own task bounds use 8 hours,
    `tasks/eight_hour_bounds.py`). Cage-side sessions have no duration bound on wl-xcon's side and are not
    recordings this pipeline times.
+   > **Corrected 2026-12-25:** the PI set the longest rig session at 8 hours, out of the cage to back in it (2026-10-01,
+   > wl-xcon's session management design, item 4). 12 hours stays here as the margin this design was tested at.
 2. **Memory.** The preprocessing server (`serv`) has 128 GB. Two sessions must run side by side, with room for
    lighter services on the same machine. **48 GB per session is a target, not a cap**: "dont make 48gb a hard
    cap, i dont want to sacrifice preprocessing fidelity to keep the analysis small. if we encounter a situation
