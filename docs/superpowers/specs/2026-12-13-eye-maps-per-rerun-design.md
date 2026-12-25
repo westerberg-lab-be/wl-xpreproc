@@ -148,3 +148,30 @@ stretch beside the sync box's covered span, which already limits them to a slice
 Point 3 said a borrowed map must come within 1° "as today". Today's limit is 3°, RMS over the fixations
 (`eye/calibration.py::MAX_VALIDATION_ERROR_DEG`). The limit stays at 3°; only this text was wrong. The requester
 approved the design with the wrong number in it, so it is said at the merge.
+
+## Amendment 3 (2026-12-24, before bringing this onto main)
+
+Main has since learned to read an eye recording in several files, wl-xeyes' files, and wl-xeyes' second signal,
+`coarse` (`2026-12-19-xeyes-reader-design.md`). What this design decided holds; this says how the two combine.
+
+1. **One list of parts.** Main computes everything across samples file by file and cuts every run at a file's end.
+   A change of map is one more cut: a part is the rows of one file under one map. The stages loop over parts where
+   they loop over files today, and there is no second mechanism.
+   - The first row after a change of map inside a file is withheld, as point 1 of "What happens" has it. The first
+     row of a file is not, as on main.
+   - A map that changes in the gap between two files cuts nothing: the next file starts under the new map.
+   - A part under no map, or too short to read, is withheld. The mask still tiles every row.
+2. **The stretches are the session's**, found once from the rig's record. They apply to every file, to both eyes,
+   and to `fine` and `coarse` alike.
+3. **`coarse` has later maps too**, in a part table of `CoarseCalibration` declared by the same text, fitted from the
+   same dots by the same steps. The file's `calibration_coarse` gets the columns `eye_calibration` gets.
+4. **The rig's own map is borrowed only where main tries one at all**: `fine`, in an OpenIris session. wl-xcon has not
+   said that its map is of wl-xeyes' `fine` in camera pixels. A later stretch of any other goes from its own fit to
+   the nearest other stretch's map, then to another session's, each of the same signal.
+5. **The published file is layout 6**, layout 5 with this design's additions. The case frozen here as layout 3 was
+   never published, and is frozen again as layout 6. Main's layout 3 is another thing (wl-xeyes' files).
+6. **A session calibrated once**, in one file or several, stores the rows it stores today.
+
+Proved, beside the list above, by: a map that changes inside the second of two files; one that changes in the gap
+between them; a wl-xeyes session whose `fine` and `coarse` both change, with no rig map borrowed for either; and
+wl-xcon's sample from its main (67fae89a), fitted maps against its simulated eye's true ones.
