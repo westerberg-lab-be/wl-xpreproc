@@ -572,3 +572,13 @@ def test_a_name_that_is_also_a_sizes_or_conditions_word_changes_no_reward(tmp_pa
     (trial,) = read_rig_trials(session, "pico").trials
     assert (trial.rewards[0].size, trial.rewards[0].why, trial.tokens.changes[0].reason) == (
         "easy", "condition easy", "condition:easy")
+
+
+def test_a_rerun_of_the_dots_names_no_block_and_no_condition(tmp_path):
+    """wl-xcon writes both null on such a line."""
+    from wl_xsavefile.events.rigtrials import read_rig_trials
+
+    dot = json.dumps({**json.loads(_line155(2, 0, -1)), "interlude": "eye_calibration", "block": None,
+                      "condition": None})
+    (trial,) = read_rig_trials(_record(tmp_path, [dot]), "pico").trials
+    assert (trial.block, trial.condition) == ("", "")

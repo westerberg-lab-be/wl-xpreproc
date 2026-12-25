@@ -188,16 +188,18 @@ TABLES: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
         "Each new eye map, each shift of one and each decision about one the rig made, from its record "
         "(xcon/eye_maps.jsonl), in order. The rig's own maps, which the animal was held to; the gaze in this file is "
         "under eye_calibration's, fitted to the recording.",
-        (("kind", "map (both eyes' new maps), shift (a drift correction, which moves the map before it), or a "
-              "row that changes no map, as written: choice, switch or setting."),
+        (("kind", "map (both eyes' new maps), shift (a drift correction, which moves the map before it), unused (the "
+              "map in force was left out and an earlier one put back, as a new version: a calibration stopped before "
+              "its result was chosen), or a row that changes no map, as written: choice, switch or setting."),
          ("version", "The map version in force after the row; a trial's mapping_version names one."),
-         ("was", "The version in force before it."),
+         ("was", "The version in force before it (version itself for a row that changes no map)."),
          ("trial_id", "The trial it came in or after (-1 if not recorded)."),
          ("by_kind", "Who did it, by kind only: box, member or system (the rig itself) ('' if not recorded)."),
          ("choice", "What a choice row chose, in the rig's word ('' for any other row)."),
          ("why", "Why, in the rig's words ('' if not recorded)."),
          ("details", "The whole row as wl-xcon wrote it, as JSON text: each eye's map, its scores and the "
-                 "fixations it rests on, or its shift, net being the sum since the map was put in force. No "
+                 "fixations it rests on, or its shift, net being the sum since the map was put in force, or a "
+                 "setting's name, was and now. No "
                  "person is named in it: an actor, or a name in a sentence, is the kind alone."),
          ("rig_clock_s", "The rig's own instant, POSIX seconds on its clock: its bookkeeping, not a time on the "
                      "session's clock (NaN if none).")),

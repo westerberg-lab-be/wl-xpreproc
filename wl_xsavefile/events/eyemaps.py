@@ -1,14 +1,19 @@
 """wl-xcon's record of a session's eye maps, `xcon/eye_maps.jsonl` (its
 calibration block's design `2026-12-12-eye-calibration-block-design.md`
-section 12; its writer `wl_xcon/eyemaps.py`, read at 8f597d80): one row per
-new map, per shift of one, and per decision about one.
+section 12; its writer `wl_xcon/eyemaps.py`, read at 67fae89a): one row per
+new map, per shift of one, per map put back, and per decision about one.
 
 - A `map` row puts both eyes' maps in force as a new version. An eye it could
   not map has a null `kind`.
 - A `shift` row moves the map of the version before it (`was`): `net`, in
   degrees added to the map's output, is the sum of every shift since that map
   was put in force; `offset` is this one alone.
-- Any other row (`choice`, `switch`, `setting`) changes no map.
+- An `unused` row leaves out the map in force (`left_out`) and puts an earlier
+  one back as a new version: a calibration block stopped on a result nobody
+  chose. It holds that map whole, and `offset` is the whole shift it has.
+- Any other row (`choice`, `switch`, `setting`) changes no map, and is about
+  the one in force, `version`. A `switch` or `setting` row's `name`, `was` and
+  `now` are the setting's own.
 
 **Read, never repaired.** A row that is not whole is reported by its line and
 left out, so a map is never read from half a row. Who acted is kept by kind
@@ -31,13 +36,18 @@ EYES = ("left", "right")
 # The keys that hold the rig's own word for what a row is, never a sentence: a
 # person named as one of them changes none.
 _ROW_SAYS = frozenset({"row", "choice", "source", "view", "by"})
+# The rows that put a version in force, and those about a setting, whose own
+# name and values are the rig's words too.
+CHANGES = ("map", "shift", "unused")
+_SETTINGS = ("switch", "setting")
+_SETTING_SAYS = frozenset({"name", "was", "now"})
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class EyeOfRow:
-    """What a `map` or `shift` row says of one eye. `map` is the map without
-    any shift, None on a shift and for an eye the rig could not map;
-    `miss_deg` is the map's own kind's."""
+    """What a `map`, `shift` or `unused` row says of one eye. `map` is the map
+    without any shift, None on a shift and for an eye the rig could not map;
+    `net` is its whole shift; `miss_deg` is the map's own kind's."""
 
     map: CalibrationMap | None
     net: tuple[float, float] = (0.0, 0.0)
@@ -113,6 +123,7 @@ def _eye(kind: str, entry: object, eye: str) -> EyeOfRow | None:
     points, conditioning = entry.get("n_points"), _optional(entry.get("conditioning"))
     misses = entry.get("miss_deg")
     return EyeOfRow(
+        net=_numbers(entry, "offset", 2, eye) if kind == "unused" else (0.0, 0.0),
         map=CalibrationMap(model=model, x=_numbers(entry, "x", n_terms(model), eye),
                            y=_numbers(entry, "y", n_terms(model), eye),
                            n_points=points if isinstance(points, int) and not isinstance(points, bool) else 0,
@@ -150,19 +161,25 @@ def _kind(by: object) -> str | None:
 
 def _published(row: dict, people: dict[str, str]) -> dict:
     """The row as it goes into a file: every actor its kind only, and so each
-    of `people` in its text."""
-    return {key: value if key in _ROW_SAYS else without_people(value, people)
-            for key, value in _no_names(_unnamed(row)).items()}
+    of `people` in its text. A `name` at a row's top is a setting's only where
+    the row is about one; any other row with one says who."""
+    says, bare = _ROW_SAYS, _unnamed(row)
+    if row["row"] in _SETTINGS:
+        says, bare = says | _SETTING_SAYS, {key: _no_names(value) for key, value in bare.items()}
+    else:
+        bare = _no_names(bare)
+    return {key: value if key in says else without_people(value, people) for key, value in bare.items()}
 
 
 def _row(row: object, people: dict[str, str]) -> MapRow:
     if not isinstance(row, dict) or not isinstance(row.get("row"), str):
         raise _Damaged("it names no kind of row")
     kind, said = row["row"], _published(row, people)
-    changes = kind in ("map", "shift")
+    changes = kind in CHANGES
+    version = _whole(row, "version")
     number = row.get("trial_number")
     return MapRow(
-        row=kind, version=_whole(row, "version"), was=_whole(row, "was"), at=_optional(row.get("at")),
+        row=kind, version=version, was=_whole(row, "was") if changes else version, at=_optional(row.get("at")),
         trial_number=number if isinstance(number, int) and not isinstance(number, bool) else None,
         by_kind=_kind(row.get("by")), why=said["why"] if isinstance(said.get("why"), str) else None,
         choice=row["choice"] if isinstance(row.get("choice"), str) else None,

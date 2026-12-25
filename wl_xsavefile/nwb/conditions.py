@@ -210,8 +210,8 @@ def trial_columns(trials: list[dict], matched: dict[int, RigTrial], codes: dict[
     """The trials table's `condition` (the name, else the stream's number as
     text, else '') and one list per setting that varies across the matched
     trials: numbers as float (NaN where absent), anything else as JSON text
-    ('' where absent). A rerun of the eye-calibration dots keeps its
-    condition's name and has no settings here."""
+    ('' where absent). A rerun of the eye-calibration dots has no settings
+    here, and wl-xcon names it no condition."""
     conditions = []
     for trial in trials:
         rig = matched.get(trial["trial_id"])

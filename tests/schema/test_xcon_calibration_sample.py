@@ -122,8 +122,9 @@ def test_the_block_and_the_rerun_are_two_maps_and_the_shift_is_none(landed):
 
 def test_each_map_gives_the_simulated_eyes_true_gaze(landed, truth):
     """Before the signal first drifts and after the rerun, the median error is
-    a fraction of a degree, the eye's own scatter about each dot (0.2 degrees,
-    `optics.json`) included. Between, the gaze is off by the drift: the rig's
+    under 0.2 degrees. After the rerun the first map's would be 0.34, so the
+    limit tells the two apart there; before the drift it would not (0.17
+    against 0.18). Between, the gaze is off by the drift: the rig's
     shift is recorded and not applied (the requester's ruling of 2026-12-13)."""
     from wl_xsavefile.schema import eye
 
@@ -134,6 +135,23 @@ def test_each_map_gives_the_simulated_eyes_true_gaze(landed, truth):
         assert drifted_s < moved_s < new_s
         times, off = _off(landed, truth, side)
         for chosen in (times < drifted_s, times > new_s):
-            assert np.median(np.hypot(*off[chosen].T)) < 0.35, side
+            assert np.median(np.hypot(*off[chosen].T)) < 0.2, side
         between = (times > drifted_s) & (times < moved_s)
         assert np.abs(np.median(off[between], axis=0) - first_drift["total_deg"]).max() < 0.35, side
+
+
+def test_the_reruns_trials_are_of_no_condition(landed):
+    """Its lines name no block and no condition, and nothing here is called
+    by the word `None`."""
+    from wl_xsavefile.events.rigtrials import read_rig_trials
+    from wl_xsavefile.nwb.conditions import join, trial_columns
+    from wl_xsavefile.schema import pipeline
+
+    key, session_dir = landed
+    named = (pipeline.trial.Block.Attribute & key & {"attribute_name": "block_type"}).to_arrays("attribute_value")
+    assert len(named) and set(named) == {"session"}
+    record = read_rig_trials(session_dir, key["subject"])
+    trials = [{"trial_id": trial.number} for trial in record.trials]
+    conditions, _settings = trial_columns(trials, join(trials, record)[0], {})
+    assert {name for name, trial in zip(conditions, record.trials, strict=True) if trial.interlude} == {""}
+    assert set(conditions) == {"", "session"}

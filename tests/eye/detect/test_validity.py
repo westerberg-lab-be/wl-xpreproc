@@ -894,3 +894,16 @@ def test_masks_of_pieces_concatenate_with_each_fraction_weighted_by_its_samples(
     assert (joined.region_deg, joined.region_from_setup) == ((10.0, 8.0), True)
     with pytest.raises(ValueError, match="different screen regions"):
         ValidityMask.concatenate([mask(4, 0.25), mask(6, 0.5, region=(9.0, 8.0))])
+
+
+def test_rows_near_a_blink_outside_these_are_withheld_too():
+    """A recording cut where the eye map changes: the blink is in the other
+    part, its pad reaches into this one."""
+    gaze, vel, loss, gaps = _clean(40)
+    near = np.zeros(40, dtype=bool)
+    near[:6] = True
+
+    mask = validity_labels(gaze, vel, loss, gaps, _padded(10.0, 20.0), fs_hz=FS_HZ, near_blink=near)
+
+    assert [mask.labels[i] for i in range(6)] == [Label.INVALID] * 6
+    assert mask.labels[6] is None and mask.fractions["blink"] == 0.0

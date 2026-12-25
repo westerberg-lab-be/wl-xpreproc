@@ -107,3 +107,56 @@ def test_no_sentence_kept_names_a_person_the_sessions_record_names(session):
     held = json.loads(choice.text)
     assert (held["why"], held["optical_setup"], held["choice"]) == (choice.why, "member's mirror", "anyway")
     assert not [row for row in log.rows if "Typed Name" in row.text]
+
+
+def _eye(const, offset=(0.0, 0.0)):
+    return {"kind": "affine", "x": [const, 1.0, 0.0], "y": [0.0, 0.0, 1.0], "offset": list(offset), "quality": "good",
+            "miss_deg": {"affine": 0.3}, "holds": [], "conditioning": 0.9, "rms_residual_deg": 0.1, "n_points": 9}
+
+
+def _unused(**changes):
+    """The row wl-xcon's `EyeMaps.put_back` writes (its main at 67fae89a)."""
+    return {"row": "unused", "version": 3, "was": 2, "left_out": 2, "at": 130.0, "trial_number": 9, "by": None,
+            "why": "the run stopped before its choice", "anyway": False, "carried": False, "carried_from": None,
+            "targets": [], "left": _eye(0.5, (0.2, -0.1)), "right": {**_eye(0.0), "kind": None, "x": None, "y": None},
+            **changes}
+
+
+def test_a_map_put_back_is_read_whole_with_its_shift(session):
+    _write(session, _unused())
+    log = read_eye_maps(session)
+    assert log.problems == ()
+    (row,) = log.rows
+    assert (row.row, row.version, row.was, row.dots) == ("unused", 3, 2, ())
+    assert row.left.map.x == (0.5, 1.0, 0.0) and row.left.net == (0.2, -0.1)
+    assert row.right.map is None
+
+
+def test_a_map_put_back_without_its_shift_is_damaged(session):
+    broken = _unused()
+    del broken["left"]["offset"]
+    _write(session, broken)
+    log = read_eye_maps(session)
+    assert log.rows == () and "offset" in log.problems[0]
+
+
+@pytest.mark.parametrize("kind, name, was, now", [
+    ("switch", "automatic", "off", "on"), ("setting", "good_deg", 0.5, 0.7), ("setting", "fewest", 10, 12)])
+def test_a_setting_changed_is_kept_as_written(session, kind, name, was, now):
+    """These rows use `was` and `name` for the setting's own (wl-xcon's
+    `taskd.py`), and name the map in force by `version` alone."""
+    _write(session, {"row": kind, "version": 4, "was": was, "name": name, "now": now, "at": 5.0, "trial_number": None,
+                     "by": {"kind": "box", "name": "Typed Name"}, "why": "a person's change, from the next trial"})
+    log = read_eye_maps(session)
+    assert log.problems == ()
+    (row,) = log.rows
+    assert (row.version, row.was, row.why) == (4, 4, "a person's change, from the next trial")
+    held = json.loads(row.text)
+    assert (held["row"], held["name"], held["was"], held["now"]) == (kind, name, was, now)
+    assert held["by"] == {"kind": "box"} and "Typed Name" not in row.text
+
+
+def test_a_row_of_another_kind_that_names_someone_is_not_published(session):
+    _write(session, {"row": "new kind", "version": 4, "was": 4, "name": "Typed Name", "kind": "box"})
+    (row,) = read_eye_maps(session).rows
+    assert "Typed Name" not in row.text

@@ -260,13 +260,16 @@ def without_people(value, people: dict[str, str]):
 def color_source(source: str | None, people: dict[str, str]) -> tuple[str | None, bool]:
     """A color set's `source` with whoever added a color as their kind, and
     whether it was left out. The person who added it need not be in this
-    session's records, so wl-xcon's own sentence is read (`_DEFINED_BY`); a
+    session's records, so wl-xcon's own sentence is read (`_DEFINED_BY`),
+    which since its XC-955 gives the kind and no name; a
     text that still has its mark of a person after that is in a form unknown
     here, and is None rather than published."""
     if source is None:
         return None, False
 
     def kind(match: re.Match) -> str:
+        if match[2] in _PRINTED.values():
+            return match[0]
         said = next((kind for mark, kind in _PRINTED.items() if match[2].endswith(mark)), "person")
         return f"{match[1]}{said}{match[3]}"
 

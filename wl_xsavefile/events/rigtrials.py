@@ -451,6 +451,12 @@ def _lab_day(value: object) -> datetime.date | None:
         return None
 
 
+def _name(value: object) -> str:
+    """A block's or condition's name; '' for the null of a trial of none, a
+    rerun of the eye-calibration dots."""
+    return "" if value is None else str(value)
+
+
 def read_rig_trials(session_dir: Path, subject: str) -> RigRecord | None:
     """This subject's trials from `<session>/xcon/trials.jsonl`, or `None`
     when the session has no such record.
@@ -517,7 +523,7 @@ def read_rig_trials(session_dir: Path, subject: str) -> RigRecord | None:
         carries = frozenset(name for name in (*OPTIONAL, *_NESTED, *(KIOSK_FIELDS if kiosk else ()))
                             if name in row)
         trials.append(RigTrial(number=number, index=row["index"], outcome=str(row["outcome"]),
-                               block=str(row["block"]), condition=str(row["condition"]), params=row["params"],
+                               block=_name(row["block"]), condition=_name(row["condition"]), params=row["params"],
                                run=fields.read(row, "run", WHOLE),
                                **{name: fields.read(row, name, kind) for name, kind in OPTIONAL.items()},
                                stimuli=_stimuli(row, fields), rewards=_rewards(row, fields),

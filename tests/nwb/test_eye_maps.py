@@ -109,17 +109,31 @@ def test_the_notes_say_when_there_is_more_than_one_map():
     (note,) = map_notes([_calibration("left"), _calibration("left", 2, 54.0), _calibration("right"),
                          _calibration("right", 2, 54.0, "refused")])
     assert "2 eye maps" in note and "54.000 s" in note
-    assert "left fitted" in note and "right refused" in note
+    assert "left fitted" in note and "right refused, so it has no gaze there" in note
+
+
+def test_the_notes_say_when_the_rigs_maps_could_not_be_followed():
+    from wl_xsavefile.eye.stretches import UNFOLLOWED
+    from wl_xsavefile.nwb.eye import map_notes
+
+    said = f"{UNFOLLOWED} 3, which trial 9 ran on, so the session has one eye map"
+    rows = [{**_calibration(eye), "reason": f"4 fixations dropped; {said}"} for eye in ("left", "right")]
+    (note,) = map_notes(rows)
+    assert UNFOLLOWED in note and "one eye map" in note
 
 
 def test_layout_6_only_adds_to_layout_5():
     """Layout 6 is layout 5 with the eye maps' additions: it keeps every
-    object, column and meaning layout 5 declares."""
+    object, column and meaning layout 5 declares. One text says more: what a
+    color set's `source` says of who added a color (wl-xcon's XC-955)."""
     from wl_xsavefile.nwb.read_layouts.declared import load
 
     five, six = load(5)["objects"], load(6)["objects"]
     assert set(six) - set(five) == {"/processing/rig_record/eye_map_log"}
     assert set(five) <= set(six)
+    old, new = (layout["/intervals/runs"]["optional"].pop("color_sets") for layout in (five, six))
+    end = " As JSON text ('' if none)."
+    assert new["kind"] == old["kind"] and new["means"].startswith(old["means"].removesuffix(end))
     tables = {"/processing/behavior/eye_calibration", "/processing/behavior/calibration_coarse"}
     changed = {key for key in five if five[key] != six[key]}
     assert changed == {"/intervals/trials", *tables}

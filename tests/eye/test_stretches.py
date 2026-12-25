@@ -5,6 +5,8 @@ Trial `n` starts at `10 n` and stops at `10 n + 5`."""
 
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
 
 from wl_xsavefile.events.eyemaps import EyeMapLog, EyeOfRow, MapRow
@@ -27,6 +29,12 @@ def _row(kind, version, was, net=(0.0, 0.0), right=True, dots=()):
         left = None
     return MapRow(row=kind, version=version, was=was, at=None, trial_number=None, by_kind="box", why="", choice=None,
                   left=left, right=left if right else None, text="{}", dots=dots)
+
+
+def _put_back(version, was, of, net=(0.0, 0.0)):
+    """wl-xcon's `unused` row: version `of`'s map in force again."""
+    left = EyeOfRow(map=_map(float(of)), net=net)
+    return dataclasses.replace(_row("choice", version, was), row="unused", left=left, right=left)
 
 
 def _session(*trials, rows):
@@ -143,3 +151,32 @@ def test_a_map_that_also_names_dots_from_before_the_last_stretch_takes_none_of_t
     found, _ = _session((0, "block"), 1, 1, (1, "dot"), 1, 2,
                         rows=[_row("map", 1, 0, dots=(1,)), _row("map", 2, 1, dots=(1, 4))])
     assert found[1].dots_from_s == 40.0
+
+
+def test_a_map_put_back_is_the_one_it_was_and_starts_nothing():
+    """A block stopped on a result nobody chose puts the earlier map back as
+    a new version; a later rerun still starts a stretch."""
+    rows = [_row("map", 1, 0), _row("map", 2, 1), _put_back(3, 2, of=1), _row("map", 4, 3)]
+    found, note = _session(1, 1, (1, "block"), 3, 3, (3, "dot"), 4, rows=rows)
+    assert note == ""
+    assert _starts(found) == [(1, None, None, 1), (2, 70.0, 7, 4)]
+
+
+def test_a_map_put_back_after_several_new_ones_is_known_by_what_it_is():
+    rows = [_row("map", 1, 0), _row("shift", 2, 1, (0.5, 0.0)), _row("map", 3, 2), _row("map", 4, 3),
+            _put_back(5, 4, of=1, net=(0.5, 0.0)), _row("shift", 6, 5, (0.7, 0.0))]
+    found, note = _session(1, 2, (2, "block"), 5, 6, rows=rows)
+    assert note == "" and _starts(found) == [(1, None, None, 1)]
+
+
+def test_the_rigs_map_put_back_has_the_shift_it_had():
+    rows = [_row("map", 1, 0), _row("shift", 2, 1, (3.0, -2.0)), _row("map", 3, 2), _put_back(4, 3, of=1, net=(3.0, -2.0))]
+    found, _ = _session((1, "block"), 4, rows=rows)
+    assert found[0].rig["left"].x == (1.0 + 3.0, 1.0, 0.0)
+    assert found[0].rig["left"].y == (-1.0 - 2.0, 0.0, 1.0)
+
+
+def test_a_map_put_back_that_no_row_made_is_one_of_its_own():
+    """Its row holds it whole, so what it is needs no other row."""
+    found, note = _session(1, 3, rows=[_row("map", 1, 0), _row("map", 2, 1), _put_back(3, 2, of=9)])
+    assert note == "" and _starts(found) == [(1, None, None, 1), (2, 20.0, 2, 3)]

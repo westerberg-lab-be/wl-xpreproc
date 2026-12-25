@@ -565,3 +565,13 @@ def test_a_record_whose_by_is_plain_text_names_no_one_either(tmp_path, by, says,
     (tmp_path / "xcon" / "controls.jsonl").write_text(json.dumps({"kind": "stop", "by": by}) + "\n")
     (run,) = read_rig_runs(record, "pico").runs
     assert run.stopped_because == reads
+
+
+@pytest.mark.parametrize("kind", ["box", "member"])
+def test_a_color_sets_source_that_gives_the_kind_alone_keeps_it(tmp_path, kind):
+    """wl-xcon's XC-955: the sentence says `box` or `member` and no name."""
+    from wl_xsavefile.events.rigruns import read_rig_runs
+
+    record = _record(tmp_path, [_start(0, "popout", color_sets={"isohue": {**ISOHUE, "source": _defined(kind)}}),
+                                _end(0, "done", "completed")])
+    assert read_rig_runs(record, "pico").runs[0].color_sets["isohue"]["source"] == _defined(kind)

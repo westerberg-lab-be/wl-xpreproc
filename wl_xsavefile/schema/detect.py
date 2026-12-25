@@ -414,11 +414,8 @@ def _mask(table, key: dict, signal: str) -> None:
         lost = [loss_of(one.piece, eye_value, signal) for one in pieces]
         masks = []
         for part in parts:
-            loss, gaps = lost[part.piece], pieces[part.piece].piece.frame_gaps()
-            if part.within != slice(0, pieces[part.piece].piece.n_rows):
-                loss, gaps = _loss_inside(loss, part.within), _gaps_inside(gaps, part.within)
-            masks.append(_piece_mask(gaze[part.rows], repaired[part.rows], loss, gaps, params, fs_hz, field_deg,
-                                     part.placed) if part.read else None)
+            masks.append(_part_mask(part, pieces[part.piece].piece, lost[part.piece], gaze[part.rows],
+                                    repaired[part.rows], params, fs_hz, field_deg) if part.read else None)
         like = next(mask for mask in masks if mask is not None)
         mask = ValidityMask.concatenate([_withheld(part.rows.stop - part.rows.start, like) if part_mask is None
                                          else part_mask for part, part_mask in zip(parts, masks, strict=True)])
@@ -2429,8 +2426,22 @@ def _withheld(n: int, like):
                         region_deg=like.region_deg, region_from_setup=like.region_from_setup)
 
 
+def _part_mask(part: Part, piece, loss, gaze: np.ndarray, repaired: np.ndarray, params, fs_hz: float, field_deg):
+    """One part's mask over its own rows (`_piece_mask`); `loss` is the whole
+    piece's. Where a change of map cuts the piece, a blink's pads still reach
+    across: the eye's signal is one, whichever map it is read by."""
+    from wl_xsavefile.eye.detect.validity import blink_pads
+
+    if part.within == slice(0, piece.n_rows):
+        return _piece_mask(gaze, repaired, loss, piece.frame_gaps(), params, fs_hz, field_deg, part.placed)
+    near = blink_pads(loss.blink, round(params.blink_pad_before_ms * fs_hz / 1000.0),
+                      round(params.blink_pad_after_ms * fs_hz / 1000.0))
+    return _piece_mask(gaze, repaired, _loss_inside(loss, part.within), _gaps_inside(piece.frame_gaps(), part.within),
+                       params, fs_hz, field_deg, part.placed, near[part.within])
+
+
 def _piece_mask(gaze: np.ndarray, repaired: np.ndarray, loss, frame_gaps, params, fs_hz: float, field_deg,
-                placed: slice | None):
+                placed: slice | None, near_blink: np.ndarray | None = None):
     """One piece's mask over its own rows: `validity_labels` over those
     inside the covered span (`placed`, `None` for all), every row outside
     `invalid`, and each fraction over all of the piece's rows, a row outside
@@ -2441,14 +2452,15 @@ def _piece_mask(gaze: np.ndarray, repaired: np.ndarray, loss, frame_gaps, params
 
     if placed is None:
         return validity_labels(gaze, velocity(gaze, fs_hz), loss, frame_gaps, params, fs_hz=fs_hz,
-                               repaired=repaired, field_deg=field_deg)
+                               repaired=repaired, field_deg=field_deg, near_blink=near_blink)
     if placed.stop == placed.start:
         return None
     labels = np.full(len(gaze), Label.INVALID, dtype=object)
     inside = gaze[placed]
     mask = validity_labels(inside, velocity(inside, fs_hz), _loss_inside(loss, placed),
                            _gaps_inside(frame_gaps, placed), params, fs_hz=fs_hz,
-                           repaired=repaired[placed], field_deg=field_deg)
+                           repaired=repaired[placed], field_deg=field_deg,
+                           near_blink=None if near_blink is None else near_blink[placed])
     labels[placed] = mask.labels
     share = len(inside) / len(gaze)
     return ValidityMask(labels=labels,

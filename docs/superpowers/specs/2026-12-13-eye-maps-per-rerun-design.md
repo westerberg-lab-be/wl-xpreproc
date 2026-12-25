@@ -175,3 +175,18 @@ Main has since learned to read an eye recording in several files, wl-xeyes' file
 Proved, beside the list above, by: a map that changes inside the second of two files; one that changes in the gap
 between them; a wl-xeyes session whose `fine` and `coarse` both change, with no rig map borrowed for either; and
 wl-xcon's sample from its main (67fae89a), fitted maps against its simulated eye's true ones.
+
+## Amendment 4 (2026-12-24, after the independent review)
+
+1. **A map put back is the map it was.** wl-xcon's main (67fae89a, `wl_xcon/eyemaps.py::put_back`) writes a row this
+   design did not know, `unused`: a calibration block stopped before its result was chosen leaves the new map out and
+   puts the earlier one back, as a new version, whole and with its shift. It starts no stretch. The earlier map is
+   known by its numbers, not by the version before, since a block can make several maps first. Read as a row that
+   changes nothing, it left every session with one, rerun or not, a single map.
+2. **Where the rig's maps cannot be followed, the file's notes say so**, not `eye_calibration`'s `reason` alone.
+3. **A blink's pad reaches across a change of map.** Amendment 3 cut every rule at a part's end. The eye's signal
+   goes on across the change, unlike across two files, so the 50 ms before a blink and the 80 ms after are withheld
+   on both sides of it.
+4. **A rerun's trials have no block and no condition**: wl-xcon writes both null, which was read as the word "None".
+5. **The sample tells the two maps apart after the rerun only**: 0.06 degrees under its own map against 0.34 under
+   the first. Before the drift they differ by less than the simulated eye scatters.

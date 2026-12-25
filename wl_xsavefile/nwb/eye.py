@@ -134,11 +134,19 @@ def add_eye_series(nwb: NWBFile, times: np.ndarray, gaze: dict, pupil: dict, sys
 
 
 def map_notes(calibration: list[dict]) -> list[str]:
-    """One note per later map, for a session calibrated again partway."""
+    """One note per later map, for a session calibrated again partway, and one
+    where the rig's maps could not be followed, so there may have been more
+    than the one here."""
+    from wl_xsavefile.eye.stretches import UNFOLLOWED
+
     later = sorted({row["map_number"]: row["start_s"] for row in calibration if row["map_number"] > 1}.items())
     notes = []
+    if any(UNFOLLOWED in (row["reason"] or "") for row in calibration):
+        notes.append(f"{UNFOLLOWED} a trial ran on, so the session has one eye map though the eyes may have been "
+                     "calibrated again partway (eye_calibration's reason says which)")
     for number, start_s in later:
         how = ", ".join(f"{row['eye']} {row['calibration_source'].replace('_', ' ')}"
+                        + (", so it has no gaze there" if row["calibration_source"] == "refused" else "")
                         for row in sorted(calibration, key=lambda row: row["eye"]) if row["map_number"] == number)
         notes.append(f"the session has {later[-1][0]} eye maps: the eyes were calibrated again, and gaze from "
                      f"{start_s:.3f} s on is under map {number} ({how}; eye_calibration)")

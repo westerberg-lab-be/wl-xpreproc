@@ -242,6 +242,7 @@ def validity_labels(
     fs_hz: float,
     repaired: np.ndarray | None = None,
     field_deg: tuple[float, float] | None = None,
+    near_blink: np.ndarray | None = None,
 ) -> ValidityMask:
     """One entry per sample: a `Label` where the sample is unusable, `None`
     where a detector may label it -- and beside it each criterion's own
@@ -251,7 +252,9 @@ def validity_labels(
     milliseconds into samples. `repaired` marks the samples
     `glitch.repair_glitches` filled in, lost where lost data is carried.
     `field_deg` is each eye's visible field as the session recorded it, or
-    None (`screen_region`)."""
+    None (`screen_region`). `near_blink` marks samples in the pad of a blink
+    that is not among these samples, for a recording cut where the eye map
+    changes."""
     n = gaze_deg.shape[0]
     # Eye open, read by the rule: a blink (the pupil not found), and a lost
     # reflection (P1 or P4 at 0, or `DataQuality` below 100), where `CR1 -
@@ -344,6 +347,8 @@ def validity_labels(
         round(params.blink_pad_before_ms * fs_hz / 1000.0),
         round(params.blink_pad_after_ms * fs_hz / 1000.0),
     )
+    if near_blink is not None:
+        pads = pads | (near_blink & ~blink)
     if params.max_lost_ms > 0:
         # Each kind grown by its own margin (design spec
         # `2026-11-06-eye-lost-data-and-region-design.md` section 2): a

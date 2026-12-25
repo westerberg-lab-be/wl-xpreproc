@@ -204,3 +204,26 @@ def _series(group):
     group.visititems(lambda name, item: found.append(name) if isinstance(item, h5py.Group) and "data" in item
                      and "timestamps" in item else None)
     return found
+
+
+@pytest.mark.parametrize("blink, withheld", [((180, 198), range(200, 238)), ((203, 220), range(178, 200))],
+                         ids=["before the change", "after it"])
+def test_a_blinks_pad_reaches_across_a_change_of_map(blink, withheld):
+    """At 500 Hz a pad is 25 rows before a blink and 40 after. The map changes
+    at row 200; the eye's signal does not."""
+    from types import SimpleNamespace
+
+    from wl_xsavefile.eye.detect.validity import DEFAULT_VALIDITY_PARAMS
+    from wl_xsavefile.eye.ohdpi import TrackerLoss
+    from wl_xsavefile.schema import detect
+
+    n, cut = 400, 200
+    loss = TrackerLoss(**{name: np.zeros(n, dtype=bool) for name in ("blink", "feature_lost", "unreadable")})
+    loss.blink[slice(*blink)] = True
+    piece = SimpleNamespace(n_rows=n, frame_gaps=lambda: ())
+    gaze, repaired = np.zeros((n, 2)), np.zeros(n, dtype=bool)
+    labels = np.concatenate([detect._part_mask(
+        SimpleNamespace(within=rows, placed=None), piece, loss, gaze[rows], repaired[rows], DEFAULT_VALIDITY_PARAMS,
+        500.0, None).labels for rows in (slice(0, cut), slice(cut, n))])
+    assert {labels[row] for row in withheld} == {"invalid"}
+    assert labels[100] is None and labels[300] is None
