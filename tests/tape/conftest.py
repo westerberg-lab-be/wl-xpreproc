@@ -60,6 +60,12 @@ def tape(dj_conn, prefix):
 
     for module in (archive, request, nwb, tape):
         module.activate(prefix=prefix)
+    # The tape code reads every published file, archive and hold there is, and
+    # the suite has one database: what the modules before this one left behind
+    # would wait for a cartridge too.
+    for left in (nwb.NwbFile, nwb.NwbCorrecting, archive.ArchiveArtifact, archive.KioskLeftoverArtifact,
+                 archive.ReclamationHold):
+        left().delete(prompt=False)
     yield tape
     for table in (tape.TapeCheck, tape.TapeCopy, tape.TapeSet.File, tape.TapeSet, tape.CartridgeChange, tape.Cartridge,
                   tape.NwbContent, tape.RestoreEvent, tape.RestoreRequest):

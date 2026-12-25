@@ -472,7 +472,9 @@ learnings:
       a place checked before a copy of hours and not again before the swap,
       so that an older copy took a newer file's place; and HDF5 raising
       RuntimeError or never returning on a damaged file, so read a doubtful
-      one in a process of its own with a time limit.
+      one in a process of its own with a time limit; and
+      code that reads a whole table meeting every earlier test's rows, so its
+      fixture empties the table first.
 
 tools:
   - name: kiosk-lane-whole-lines

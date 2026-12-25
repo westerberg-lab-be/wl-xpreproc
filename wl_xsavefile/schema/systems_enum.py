@@ -116,7 +116,7 @@ def _comment_members(comment: str) -> list[str] | None:
 # what activating every schema binds.
 DATABASES: tuple[str, ...] = (
     "archive", "behaviour", "consensus", "core", "coverage", "detect", "ephys", "events", "eye", "ingest",
-    "main_sequence", "nwb", "paramset", "request", "timebase",
+    "main_sequence", "nwb", "paramset", "request", "tape", "timebase",
     "lab", "subject", "session", "event", "trial",
 )
 
