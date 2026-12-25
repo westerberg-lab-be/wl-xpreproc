@@ -15,7 +15,7 @@ PROBE = np.array([[-30.0, -20.0], [0.0, 0.0], [30.0, 20.0], [30.0, -20.0]])
 
 @pytest.fixture(scope="module")
 def daemon_module(dj_conn, prefix):
-    from wl_xpreproc import daemon
+    from wl_xsavefile import daemon
 
     daemon.activate_all(prefix=prefix)
     return daemon
@@ -24,14 +24,14 @@ def daemon_module(dj_conn, prefix):
 def _calibrate(daemon_module):
     """The daemon's stages up to the maps, for every landed session: the rest
     of a pass, every detector included, says nothing here."""
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     daemon_module._populate_event_stage()
     eye.EyeCalibration.populate()
 
 
 def _maps(key, eye="left"):
-    from wl_xpreproc.schema.eye import session_maps
+    from wl_xsavefile.schema.eye import session_maps
 
     return session_maps(key, eye)
 
@@ -39,7 +39,7 @@ def _maps(key, eye="left"):
 def _error(session_map, truth) -> float:
     """The map's worst error against the true one over the calibrated field.
     The recording's own noise moves each fixation's mean a little."""
-    from wl_xpreproc.eye.calibration import apply_map
+    from wl_xsavefile.eye.calibration import apply_map
 
     return float(np.abs(apply_map(session_map.map_, PROBE) - np.array([truth.of(raw) for raw in PROBE])).max())
 
@@ -67,7 +67,7 @@ def test_a_rerun_put_in_use_has_its_own_map_from_its_dots(rerun_session, eye):
 
 def test_one_map_for_that_session_would_be_wrong_by_degrees(rerun_session):
     """What this repository did until this: every point pooled."""
-    from wl_xpreproc.eye.calibration import CalibrationModel, apply_map, fit_map
+    from wl_xsavefile.eye.calibration import CalibrationModel, apply_map, fit_map
 
     raw = np.array([*GRID, *GRID, *[CENTER] * 3])
     target = np.array([*(BEFORE.of(p) for p in GRID), *(AFTER.of(p) for p in GRID), *[AFTER.of(CENTER)] * 3])
@@ -77,7 +77,7 @@ def test_one_map_for_that_session_would_be_wrong_by_degrees(rerun_session):
 
 
 def test_each_points_residual_is_under_its_own_map(rerun_session):
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     key, _dir, _segment = rerun_session
     (row,) = (eye.EyeCalibration.BlockResidual & {**key, "eye": "left"}).to_dicts()
@@ -85,7 +85,7 @@ def test_each_points_residual_is_under_its_own_map(rerun_session):
 
 
 def test_the_part_has_the_masters_columns():
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     own = {"start_s", "first_trial_id", "rig_version"}
     assert set(eye.EyeCalibration.LaterMap.heading.secondary_attributes) - own == set(
@@ -149,7 +149,7 @@ def test_a_rerun_whose_old_map_was_kept_changes_nothing(others):
 
 
 def test_a_session_with_one_map_stores_what_it_did_without_the_record(others):
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     def rows(name):
         return [{field: value for field, value in row.items() if field not in ("subject", "session_datetime")}

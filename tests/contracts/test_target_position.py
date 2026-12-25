@@ -1,6 +1,6 @@
 import pytest
 
-from wl_xpreproc.contracts.events import (
+from wl_xsavefile.contracts.events import (
     DVA_OFFSET,
     PAYLOAD_WORD_COUNTS,
     Escape,
@@ -100,7 +100,7 @@ def test_task_codes_one_to_seven_are_retired():
     code 100-255 from wl-xtasks, and wl-xcon never strobed one but 0. The
     class mirrors none: the one code read here is the gaze-calibration
     task's, 101, wl-xtasks' to allocate."""
-    from wl_xpreproc.contracts import events
+    from wl_xsavefile.contracts import events
 
     assert list(TaskTypeCode) == []
     assert events.GAZE_CALIBRATION_TASK_CODE == 101

@@ -15,14 +15,14 @@ import h5py
 import numpy as np
 import pytest
 
-from wl_xpreproc.nwb.layout import LAYOUT
+from wl_xsavefile.nwb.layout import LAYOUT
 
 _UTC = datetime.timezone.utc
 
 
 @pytest.fixture(scope="module")
 def daemon_module(dj_conn, prefix):
-    from wl_xpreproc import daemon
+    from wl_xsavefile import daemon
 
     daemon.activate_all(prefix=prefix)
     return daemon
@@ -64,7 +64,7 @@ def _instant(value) -> datetime.datetime:
 
 
 def _covered_tables(layout: int = LAYOUT) -> list[str]:
-    from wl_xpreproc.nwb.read_layouts.declared import load
+    from wl_xsavefile.nwb.read_layouts.declared import load
 
     return [key for key, spec in load(layout)["objects"].items() if spec.get("covered") and spec["kind"] == "table"]
 
@@ -72,9 +72,9 @@ def _covered_tables(layout: int = LAYOUT) -> list[str]:
 def _session_table(session, path: str):
     """The reader's table for the file's table at `path`; `...` for the
     identity record, which is read into `identity`."""
-    from wl_xpreproc.nwb.read_layouts import v1
+    from wl_xsavefile.nwb.read_layouts import v1
 
-    if path == "/processing/wl_xpreproc/file_identity":
+    if path == "/processing/wl_xsavefile/file_identity":
         return ...
     if path.startswith("/intervals/"):
         return getattr(session, path.rsplit("/", 1)[1])
@@ -97,7 +97,7 @@ def _session_table(session, path: str):
 def _present(path) -> dict[str, h5py.Group]:
     """Every covered table the file holds, by HDF5 path, as (its covered
     declaration key, its row count)."""
-    from wl_xpreproc.nwb.read_layouts.declared import load, match_name
+    from wl_xsavefile.nwb.read_layouts.declared import load, match_name
 
     declaration = load(LAYOUT)
     covered = {key: declaration["objects"][key] for key in _covered_tables()}
@@ -123,7 +123,7 @@ def _file_values(dataset: h5py.Dataset) -> np.ndarray:
 
 
 def test_read_identity_matches_the_description(files):
-    from wl_xpreproc.nwb.read import read_identity
+    from wl_xsavefile.nwb.read import read_identity
 
     for case, (path, description) in files.items():
         identity, said = read_identity(path), description["identity"]
@@ -146,13 +146,13 @@ def test_read_identity_matches_the_description(files):
 
 
 def test_layout_of_reads_the_number(files):
-    from wl_xpreproc.nwb.read import layout_of
+    from wl_xsavefile.nwb.read import layout_of
 
     assert {layout_of(path) for path, _description in files.values()} == {LAYOUT}
 
 
 def test_read_session_returns_every_covered_table(files):
-    from wl_xpreproc.nwb.read import read_session
+    from wl_xsavefile.nwb.read import read_session
 
     seen = set()
     for case, (path, _description) in files.items():
@@ -166,11 +166,11 @@ def test_read_session_returns_every_covered_table(files):
             assert _rows(table) == n_rows, (case, where)
             seen.add(key)
     # Every covered table but the identity record is in some built file.
-    assert seen == set(_covered_tables()) - {"/processing/wl_xpreproc/file_identity"}
+    assert seen == set(_covered_tables()) - {"/processing/wl_xsavefile/file_identity"}
 
 
 def test_the_tables_hold_what_the_file_holds(files):
-    from wl_xpreproc.nwb.read import read_session
+    from wl_xsavefile.nwb.read import read_session
 
     for case, (path, _description) in files.items():
         session = read_session(path)
@@ -192,7 +192,7 @@ def test_the_tables_hold_what_the_file_holds(files):
 
 
 def test_number_columns_come_back_as_floats(files):
-    from wl_xpreproc.nwb.read import read_session
+    from wl_xsavefile.nwb.read import read_session
 
     session = read_session(files["eye"][0])
     for table in session.detections.values():
@@ -201,7 +201,7 @@ def test_number_columns_come_back_as_floats(files):
 
 
 def test_detections_are_keyed_by_detector_and_trace(files):
-    from wl_xpreproc.nwb.read import read_session
+    from wl_xsavefile.nwb.read import read_session
 
     session = read_session(files["eye"][0])
 
@@ -214,7 +214,7 @@ def test_detections_are_keyed_by_detector_and_trace(files):
 
 
 def test_read_session_reads_no_samples(files, monkeypatch):
-    from wl_xpreproc.nwb.read import read_session
+    from wl_xsavefile.nwb.read import read_session
 
     read = []
     original = h5py.Dataset.__getitem__
@@ -238,7 +238,7 @@ def test_read_session_reads_no_samples(files, monkeypatch):
 
 
 def test_read_series_returns_times_values_and_units(files):
-    from wl_xpreproc.nwb.read import read_series
+    from wl_xsavefile.nwb.read import read_series
 
     path = files["eye"][0]
     series = read_series(path, "pupil_right")
@@ -253,7 +253,7 @@ def test_read_series_returns_times_values_and_units(files):
 
 
 def test_read_series_between_two_times(files):
-    from wl_xpreproc.nwb.read import read_series
+    from wl_xsavefile.nwb.read import read_series
 
     path = files["eye"][0]
     whole = read_series(path, "pupil_left")
@@ -270,7 +270,7 @@ def test_a_window_reads_only_its_own_samples(files, monkeypatch):
     """A 12-hour session's timestamps are hundreds of MB: a window bisects on
     them, reading a few points, and reads only its own slice (the final
     review's finding 2)."""
-    from wl_xpreproc.nwb.read import read_series
+    from wl_xsavefile.nwb.read import read_series
 
     path = files["eye"][0]
     whole = read_series(path, "pupil_left")
@@ -293,7 +293,7 @@ def test_a_window_reads_only_its_own_samples(files, monkeypatch):
 
 
 def test_a_window_at_and_past_the_ends(files):
-    from wl_xpreproc.nwb.read import read_series
+    from wl_xsavefile.nwb.read import read_series
 
     path = files["eye"][0]
     whole = read_series(path, "pupil_left")
@@ -309,7 +309,7 @@ def test_a_window_at_and_past_the_ends(files):
 
 
 def test_read_series_refuses_a_series_it_does_not_cover(files):
-    from wl_xpreproc.nwb.read import PartMissing, read_series
+    from wl_xsavefile.nwb.read import PartMissing, read_series
 
     path = files["eye"][0]
     with pytest.raises(PartMissing, match=re.escape(_identifier(path))):
@@ -319,7 +319,7 @@ def test_read_series_refuses_a_series_it_does_not_cover(files):
 
 
 def test_a_file_without_eye_or_rig_record(files):
-    from wl_xpreproc.nwb.read import read_session
+    from wl_xsavefile.nwb.read import read_session
 
     session = read_session(files["montage-1"][0])
 
@@ -335,7 +335,7 @@ def test_a_file_without_eye_or_rig_record(files):
 
 
 def test_an_empty_detection_table_reads_as_text(files, tmp_path):
-    from wl_xpreproc.nwb.read import read_session
+    from wl_xsavefile.nwb.read import read_session
 
     path = _copy(files, "eye", tmp_path)
     where = "/processing/eye_events/engbert_kliegl_left"
@@ -357,11 +357,11 @@ def test_an_empty_detection_table_reads_as_text(files, tmp_path):
 
 
 def test_an_unstamped_file_is_refused_by_name(files, tmp_path):
-    from wl_xpreproc.nwb.read import LayoutUnknown, layout_of, read_identity, read_session
+    from wl_xsavefile.nwb.read import LayoutUnknown, layout_of, read_identity, read_session
 
     path = _copy(files, "rig", tmp_path)
     with h5py.File(path, "r+") as handle:
-        del handle["/processing/wl_xpreproc"]
+        del handle["/processing/wl_xsavefile"]
 
     for read in (layout_of, read_identity, read_session):
         with pytest.raises(LayoutUnknown, match=re.escape(_identifier(path))):
@@ -369,11 +369,11 @@ def test_an_unstamped_file_is_refused_by_name(files, tmp_path):
 
 
 def test_an_unknown_layout_is_refused(files, tmp_path):
-    from wl_xpreproc.nwb.read import LayoutUnknown, ReadRefused, read_session
+    from wl_xsavefile.nwb.read import LayoutUnknown, ReadRefused, read_session
 
     path = _copy(files, "rig", tmp_path)
     with h5py.File(path, "r+") as handle:
-        handle["/processing/wl_xpreproc/file_identity/layout"][0] = 99
+        handle["/processing/wl_xsavefile/file_identity/layout"][0] = 99
 
     with pytest.raises(LayoutUnknown, match="99") as raised:
         read_session(path)
@@ -382,7 +382,7 @@ def test_an_unknown_layout_is_refused(files, tmp_path):
 
 
 def test_a_missing_covered_table_is_refused(files, tmp_path):
-    from wl_xpreproc.nwb.read import PartMissing, read_session
+    from wl_xsavefile.nwb.read import PartMissing, read_session
 
     path = _copy(files, "rig", tmp_path)
     with h5py.File(path, "r+") as handle:
@@ -394,7 +394,7 @@ def test_a_missing_covered_table_is_refused(files, tmp_path):
 
 
 def test_a_missing_required_column_is_refused(files, tmp_path):
-    from wl_xpreproc.nwb.read import PartMissing, read_session
+    from wl_xsavefile.nwb.read import PartMissing, read_session
 
     path = _copy(files, "rig", tmp_path)
     with h5py.File(path, "r+") as handle:
@@ -408,7 +408,7 @@ def test_a_missing_required_column_is_refused(files, tmp_path):
 
 
 def test_an_unknown_column_is_refused(files, tmp_path):
-    from wl_xpreproc.nwb.read import ColumnUnknown, read_session
+    from wl_xsavefile.nwb.read import ColumnUnknown, read_session
 
     path = _copy(files, "rig", tmp_path)
     with h5py.File(path, "r+") as handle:
@@ -423,7 +423,7 @@ def test_an_unknown_column_is_refused(files, tmp_path):
 
 
 def test_a_wrong_kind_is_refused(files, tmp_path):
-    from wl_xpreproc.nwb.read import KindWrong, read_session
+    from wl_xsavefile.nwb.read import KindWrong, read_session
 
     path = _copy(files, "rig", tmp_path)
     with h5py.File(path, "r+") as handle:
@@ -437,7 +437,7 @@ def test_a_wrong_kind_is_refused(files, tmp_path):
 
 
 def test_the_reader_holds_no_handle(files, tmp_path):
-    from wl_xpreproc.nwb.read import read_identity, read_series, read_session
+    from wl_xsavefile.nwb.read import read_identity, read_series, read_session
 
     path = _copy(files, "eye", tmp_path)
     before = h5py.h5f.get_obj_count(h5py.h5f.OBJ_ALL, h5py.h5f.OBJ_FILE)
@@ -459,18 +459,18 @@ def test_a_branch_reads_what_its_declaration_covers(layout):
     ones. What the branches share is `v1.py`'s."""
     import importlib
 
-    from wl_xpreproc.nwb.read_layouts import v1
-    from wl_xpreproc.nwb.read_layouts.declared import load
+    from wl_xsavefile.nwb.read_layouts import v1
+    from wl_xsavefile.nwb.read_layouts.declared import load
 
     declaration = load(layout)
-    branch = importlib.import_module(f"wl_xpreproc.nwb.read_layouts.v{layout}")
+    branch = importlib.import_module(f"wl_xsavefile.nwb.read_layouts.v{layout}")
     objects = declaration["objects"]
     covered = set(_covered_tables(layout))
 
     assert declaration["layout"] == branch.LAYOUT == branch.BRANCH.layout == layout
     assert branch.TABLES is branch.BRANCH.tables
     assert set(branch.TABLES) == covered
-    assert v1.ALWAYS == {key for key in covered if "when" not in objects[key]}
+    assert getattr(branch, "ALWAYS", v1.ALWAYS) == {key for key in covered if "when" not in objects[key]}
     for key in covered:
         spec = objects[key]
         assert branch.TABLES[key] == ({c: s["kind"] for c, s in spec["required"].items()},
@@ -494,14 +494,14 @@ def test_a_branch_reads_what_its_declaration_covers(layout):
 
 
 def test_the_identity_record_s_demo_is_parsed(files, tmp_path):
-    from wl_xpreproc.nwb.read import read_identity
+    from wl_xsavefile.nwb.read import read_identity
 
     path = _copy(files, "rig", tmp_path)
     demo = {"gaze": "mouse", "noise_deg": 0.02}
     with h5py.File(path, "r+") as handle:
-        handle["/processing/wl_xpreproc/file_identity/demo"][0] = json.dumps(demo)
-        handle["/processing/wl_xpreproc/file_identity/supersedes_activation_id"][0] = 4
-        handle["/processing/wl_xpreproc/file_identity/rig"][0] = ""
+        handle["/processing/wl_xsavefile/file_identity/demo"][0] = json.dumps(demo)
+        handle["/processing/wl_xsavefile/file_identity/supersedes_activation_id"][0] = 4
+        handle["/processing/wl_xsavefile/file_identity/rig"][0] = ""
 
     identity = read_identity(path)
 

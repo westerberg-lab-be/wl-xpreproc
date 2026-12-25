@@ -7,10 +7,10 @@ from __future__ import annotations
 
 import pytest
 
-from wl_xpreproc.events.eyemaps import EyeMapLog, EyeOfRow, MapRow
-from wl_xpreproc.events.rigtrials import RigTrial
-from wl_xpreproc.eye.calibration import CalibrationMap, CalibrationModel
-from wl_xpreproc.eye.stretches import TrialAt, find_stretches, stretch_of
+from wl_xsavefile.events.eyemaps import EyeMapLog, EyeOfRow, MapRow
+from wl_xsavefile.events.rigtrials import RigTrial
+from wl_xsavefile.eye.calibration import CalibrationMap, CalibrationModel
+from wl_xsavefile.eye.stretches import TrialAt, find_stretches, stretch_of
 
 
 def _map(const):

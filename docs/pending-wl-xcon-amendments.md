@@ -5,7 +5,9 @@
 1. **The session manifest and `xcon/DONE`** (its XC-356): nothing in its `wl_xcon/` writes either, and no
    real session can be taken in without the manifest.
 2. **The calibration task's code**, from wl-xtasks, for `GAZE_CALIBRATION_TASK_CODE`.
-3. **A 9-point calibration demo**, to test a real fit end to end.
+3. **A demo of its calibration block**, to test a real fit end to end: nineteen dots in direct view, thirteen in the
+   stereoscope (its decision EYE-06). Its `tools/calibration_session.py` writes the sample, on its branch
+   `calibration-block`, not yet on its `main` (read 2026-12-24 at `06f328b1`).
 4. **The calibration block's new records:** `eye_maps.jsonl`, the trial keys `mapping_version`,
    `interlude` and `index` -1, and reruns between 258 and 259. Reading them needs its own design here.
 5. **`CONDITION`** (its XC-197), and the two field names it brings.
@@ -118,7 +120,7 @@ and its rebuild's dated snapshot, which the agent may rewrite after the close (X
 checked on arrival, so a mismatch quarantines the session, and the record is archived against the
 marker. An empty marker declares nothing and the session lands unverified, which the daemon does not
 archive; one that does not parse does not close the record. A stalled transfer, the rig's record
-included, can be landed without by a person (`wlxpp land-without`).
+included, can be landed without by a person (`wlxsf land-without`).
 
 *Until part 3a's final review this said, on its branch before the merge, that `xcon/DONE`'s presence
 was the signal and its content never read; true when written, and never sent to wl-xcon.*

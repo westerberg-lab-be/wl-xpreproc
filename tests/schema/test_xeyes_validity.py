@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 from tests.schema.test_xeyes_calibration import HOLDS_PX, _true, _with_dots
-from wl_xpreproc.contracts.paths import OPENIRIS_SYSTEM, XEYES_SYSTEM
+from wl_xsavefile.contracts.paths import OPENIRIS_SYSTEM, XEYES_SYSTEM
 
 EYES = ("left", "right")
 # The left eye's rows edited in the `marked` session, at 500 a second, far apart.
@@ -50,11 +50,11 @@ def sessions(dj_conn, prefix, tmp_path_factory):
     its noise and motion are a fiftieth of OpenIris's, and no mask or detector would read the two alike."""
     from tests.identities import new_animal
     from tests.schema.test_eye_populate import _land
-    from wl_xpreproc import daemon
-    from wl_xpreproc.eye.piece import eye_piece
-    from wl_xpreproc.schema import pipeline
-    from wl_xpreproc.synth.recipe import RECIPES
-    from wl_xpreproc.synth.session import generate_session
+    from wl_xsavefile import daemon
+    from wl_xsavefile.eye.piece import eye_piece
+    from wl_xsavefile.schema import pipeline
+    from wl_xsavefile.synth.recipe import RECIPES
+    from wl_xsavefile.synth.session import generate_session
 
     daemon.activate_all(prefix=prefix)
     targets = [_true(hold) for hold in HOLDS_PX]
@@ -69,7 +69,7 @@ def sessions(dj_conn, prefix, tmp_path_factory):
             recipe = recipe.model_copy(update={"xeyes_edits": _marked_edits(*late_px)})
         root = tmp_path_factory.mktemp(name)
         with pytest.MonkeyPatch.context() as at_openiris_pixel:
-            at_openiris_pixel.setattr("wl_xpreproc.synth.xeyes.PIXEL_SCALE", 1.0)
+            at_openiris_pixel.setattr("wl_xsavefile.synth.xeyes.PIXEL_SCALE", 1.0)
             generate_session(root, recipe, code_words=code_words)
         if name == "xeyes":
             late_px = tuple(float(v) for v in eye_piece(root / recipe.session_id, XEYES_SYSTEM, "1/0")
@@ -88,14 +88,14 @@ def _eye_errors(report: dict) -> list[str]:
 
 
 def _validity(key, eye: str) -> dict:
-    from wl_xpreproc.schema import detect
+    from wl_xsavefile.schema import detect
 
     return (detect.EyeValidity & key & {"eye": eye}).fetch1()
 
 
 def _labels(key, eye: str) -> np.ndarray:
     """The stored mask of `eye`, one label per row (`fixation` is usable)."""
-    from wl_xpreproc.schema import detect
+    from wl_xsavefile.schema import detect
 
     out = np.empty(_validity(key, eye)["n_samples"], dtype=object)
     for run in (detect.EyeValidity.Run & key & {"eye": eye}).to_dicts(order_by="run_index"):
@@ -106,7 +106,7 @@ def _labels(key, eye: str) -> np.ndarray:
 def test_an_xeyes_session_is_masked_and_detected(sessions):
     """Section 5: the mask and every detector read an xeyes piece, both eyes, through `eye_piece`; and they read
     it as they read OpenIris's recording of the same gaze."""
-    from wl_xpreproc.schema import detect, eye
+    from wl_xsavefile.schema import detect, eye
 
     key = sessions["xeyes"]
     assert not _eye_errors(sessions["report"]), _eye_errors(sessions["report"])
@@ -144,7 +144,7 @@ def test_a_marked_row_is_not_usable_and_a_late_number_is(sessions):
 def test_main_sequence_runs_on_an_xeyes_session(sessions):
     """The main sequence reads the piece's rate and its rows' session times: one row per trace and paramset,
     none refused for want of a recording."""
-    from wl_xpreproc.schema import detect, main_sequence, paramset
+    from wl_xsavefile.schema import detect, main_sequence, paramset
 
     key = sessions["xeyes"]
     assert not _eye_errors(sessions["report"]), _eye_errors(sessions["report"])
@@ -163,7 +163,7 @@ def test_session_pieces_open_each_piece_and_raise_for_one_not_on_disk(sessions):
     piece `core.Segment` names that the folder does not hold is raised, never refused, so nothing false is kept."""
     from pathlib import Path
 
-    from wl_xpreproc.schema import core, eye, ingest
+    from wl_xsavefile.schema import core, eye, ingest
 
     key = sessions["xeyes"]
     session_dir = Path((ingest.Ingestion & key).fetch1("session_dir"))
@@ -186,7 +186,7 @@ def test_a_gone_folder_with_pieces_raises_and_writes_no_mask(sessions):
     deletes the `marked` session's masks."""
     from pathlib import Path
 
-    from wl_xpreproc.schema import detect, eye, ingest
+    from wl_xsavefile.schema import detect, eye, ingest
 
     key = sessions["marked"]
     session_dir = Path((ingest.Ingestion & key).fetch1("session_dir"))

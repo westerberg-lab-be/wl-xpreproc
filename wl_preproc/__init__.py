@@ -1,14 +1,18 @@
-"""The old name of `wl_xpreproc`, kept for one release (the requester's
-decision of 2026-12-06 to rename wl-preproc to wl-xpreproc, agreed with
-wl-xcon). Importing it warns once, with a DeprecationWarning.
+"""An alias of `wl_xsavefile`, by its name until 2026-12-06. Importing it warns
+once, with a DeprecationWarning.
 
-Every `wl_preproc.X` is the very module `wl_xpreproc.X`, not a second copy:
+Every `wl_preproc.X` is the very module `wl_xsavefile.X`, not a second copy:
 a second copy would declare every DataJoint table twice and give every class
 a second identity. The finder below answers each `wl_preproc.` import by
-importing the `wl_xpreproc.` module and handing that object back.
+importing the `wl_xsavefile.` module and handing that object back.
 
-It goes once every repository known to import it (wl-xcon, wl-phantom,
-wl-xeval) has switched, and each is told first."""
+Who still uses it, on their mains on 2026-12-24: wl-xcon (its tests and
+tools), and wl-xeval's tests, which find this package by that folder's name.
+It goes when wl-orchestrator says it goes, and each user is told first.
+`wl_xpreproc` is this package's other alias. Neither imports the other, so
+importing one never warns about the other, and each goes by deleting its own
+folder and its entry in `pyproject.toml`. `python -m wl_preproc.X` is not
+promised."""
 
 from __future__ import annotations
 
@@ -18,19 +22,19 @@ import importlib.machinery
 import sys
 import warnings
 
-import wl_xpreproc as _new
+import wl_xsavefile as _new
 
 warnings.warn(
-    "wl_preproc is renamed wl_xpreproc: import wl_xpreproc instead. This alias is kept for one release.",
+    "wl_preproc is renamed wl_xsavefile: import wl_xsavefile instead. This alias is kept until its users have switched.",
     DeprecationWarning,
     stacklevel=2,
 )
 
-_OLD, _NEW = "wl_preproc", "wl_xpreproc"
+_OLD, _NEW = "wl_preproc", "wl_xsavefile"
 
 
 class _Alias(importlib.abc.MetaPathFinder, importlib.abc.Loader):
-    """Resolve `wl_preproc.X` to the module object `wl_xpreproc.X`."""
+    """Resolve `wl_preproc.X` to the module object `wl_xsavefile.X`."""
 
     def __init__(self) -> None:
         self._real_specs: dict[str, importlib.machinery.ModuleSpec | None] = {}

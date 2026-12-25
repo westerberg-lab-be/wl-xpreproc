@@ -1,6 +1,6 @@
 """The freeze of the newest layout's files (design spec
 `2026-12-08-nwb-reader-design.md` section 7): skipped unless
-`tools/freeze_nwb_fixtures.py` runs it, with `WLXPP_FREEZE_OUT` naming an
+`tools/freeze_nwb_fixtures.py` runs it, with `WLXSF_FREEZE_OUT` naming an
 empty folder. Builds each case of the layout (`frozen_cases.py`) and writes, for each,
 the `.nwb`, `expected.json`, `inputs.json` and, for a graft, `inputs/xcon/`."""
 
@@ -15,14 +15,14 @@ from pathlib import Path
 
 import pytest
 
-OUT = os.environ.get("WLXPP_FREEZE_OUT")
+OUT = os.environ.get("WLXSF_FREEZE_OUT")
 
 pytestmark = pytest.mark.skipif(not OUT, reason="run by tools/freeze_nwb_fixtures.py only")
 
 
 @pytest.fixture(scope="module")
 def daemon_module(dj_conn, prefix):
-    from wl_xpreproc import daemon
+    from wl_xsavefile import daemon
 
     daemon.activate_all(prefix=prefix)
     return daemon
@@ -32,16 +32,16 @@ def _commit() -> str:
     root = Path(__file__).resolve().parents[2]
     head = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True,
                           check=True).stdout.strip()
-    dirty = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "--", "wl_xpreproc", "tests"],
+    dirty = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "--", "wl_xsavefile", "tests"],
                            capture_output=True, text=True, check=True).stdout.strip()
     return head + ("+uncommitted" if dirty else "")
 
 
 def test_freeze_every_case(daemon_module, prefix, tmp_path_factory):
     from tests.schema.frozen_cases import CASES, KINDS, XCON_FIXTURES, build_cases, cases_of
-    from wl_xpreproc.nwb.layout import LAYOUT
-    from wl_xpreproc.nwb.read import read_session
-    from wl_xpreproc.nwb.read_layouts.expected import summary
+    from wl_xsavefile.nwb.layout import LAYOUT
+    from wl_xsavefile.nwb.read import read_session
+    from wl_xsavefile.nwb.read_layouts.expected import summary
 
     out = Path(OUT)
     assert out.is_dir() and not any(out.iterdir()), f"{out} must be an empty folder: the frozen set is never edited"
@@ -62,7 +62,7 @@ def test_freeze_every_case(daemon_module, prefix, tmp_path_factory):
                   "session_datetime": session.identity.session_datetime.isoformat(),
                   "montage_id": session.identity.montage_id, "activation_id": session.identity.activation_id,
                   "supersedes_activation_id": session.identity.supersedes_activation_id,
-                  "wl_xpreproc_commit": commit,
+                  "wl_xsavefile_commit": commit,
                   "frozen_on": datetime.date.today().isoformat()}
         if spec["kind"] == "graft":
             shutil.copytree(XCON_FIXTURES / spec["source"] / "xcon", folder / "inputs" / "xcon")

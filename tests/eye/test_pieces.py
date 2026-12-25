@@ -1,69 +1,69 @@
-"""`eye/pieces.py`: the rows each of a session's eye maps holds over (design
-spec `2026-12-13-eye-maps-per-rerun-design.md`, "What happens" 5)."""
+"""`eye/pieces.py`: one file's rows, cut where the session's eye map changes
+(design spec `2026-12-13-eye-maps-per-rerun-design.md`, "What happens" 5 and
+amendment 3)."""
 
 from __future__ import annotations
 
 import numpy as np
 import pytest
 
-from wl_xpreproc.eye.pieces import pieces
+from wl_xsavefile.eye.pieces import MIN_READ_ROWS, cuts
 
 TIMES = 10.0 + np.arange(100) / 10.0  # rows 0..99 at 10.0 .. 19.9 s
 
 
-def _rows(starts, placed=None):
-    maps = [(None, "a"), *((start, name) for start, name in zip(starts, "bcd"))]
-    return [(piece.rows.start, piece.rows.stop, piece.map_, piece.after_cut) for piece in pieces(maps, TIMES, placed)]
+def _cuts(starts, placed=None):
+    """Each cut's rows, its map and the rows of the file it is read over."""
+    out = []
+    for cut in cuts(starts, TIMES, placed):
+        read = cut.rows if cut.placed is None else slice(cut.rows.start + cut.placed.start,
+                                                         cut.rows.start + cut.placed.stop)
+        out.append((cut.rows.start, cut.rows.stop, cut.number, (read.start, read.stop) if read.stop > read.start
+                    else None))
+    return out
 
 
-def test_one_map_holds_over_every_row():
-    assert _rows([]) == [(0, 100, "a", False)]
-    assert _rows([], slice(20, 80)) == [(20, 80, "a", False)]
+def test_one_map_leaves_the_file_as_it_is():
+    """Its covered rows too, `None` staying `None`: every stage then runs as
+    it does for a session calibrated once."""
+    for placed in (None, slice(20, 80), slice(0, 3), slice(0, 0)):
+        (cut,) = cuts([], TIMES, placed)
+        assert (cut.rows, cut.number, cut.placed) == (slice(0, 100), 0, placed)
 
 
-def test_each_map_holds_from_its_start_to_the_next_ones():
-    assert _rows([12.0, 15.05]) == [(0, 20, "a", False), (20, 51, "b", True), (51, 100, "c", True)]
+def test_each_map_holds_from_its_start_and_the_first_row_after_a_change_is_not_read():
+    assert _cuts([12.0, 15.05]) == [(0, 20, 0, (0, 20)), (20, 51, 1, (21, 51)), (51, 100, 2, (52, 100))]
 
 
-def test_the_pieces_tile_the_covered_span():
-    assert _rows([12.0, 15.0], slice(10, 40)) == [(10, 20, "a", False), (20, 40, "b", True)]
+def test_the_cuts_tile_the_file_whatever_the_covered_span():
+    assert _cuts([12.0, 15.0], slice(10, 40)) == [
+        (0, 20, 0, (10, 20)), (20, 50, 1, (21, 40)), (50, 100, 2, None)]
 
 
-@pytest.mark.parametrize("start, expected", [
-    (5.0, [(0, 100, "b", False)]),  # before the recording began
-    (10.0, [(0, 100, "b", False)]),
-    (25.0, [(0, 100, "a", False)]),  # after it ended
+def test_a_change_before_the_covered_span_withholds_nothing_inside_it():
+    """No row before it is read, so no event could span it."""
+    assert _cuts([12.0], slice(30, 80)) == [(0, 20, 0, None), (20, 100, 1, (30, 80))]
+
+
+@pytest.mark.parametrize("start, number", [
+    (5.0, 1),  # before the file began: it starts under the new map
+    (10.0, 1),
+    (25.0, 0),  # after it ended
 ])
-def test_a_map_changed_outside_the_recording_leaves_no_empty_piece(start, expected):
-    """The first rows read are after no cut: nothing precedes them."""
-    assert _rows([start]) == expected
+def test_a_map_changed_outside_the_file_cuts_nothing(start, number):
+    (cut,) = cuts([start], TIMES, None)
+    assert (cut.rows, cut.number, cut.placed) == (slice(0, 100), number, None)
 
 
-def test_a_span_with_no_row_has_no_piece():
-    assert _rows([12.0], slice(30, 30)) == []
+def test_a_map_with_fewer_rows_than_a_velocity_window_is_not_read():
+    """Fewer give no velocity, and a detector may refuse them
+    (Nystrom-Holmqvist's `np.gradient` raises on one row). Its rows are still
+    in the tiling."""
+    assert MIN_READ_ROWS == 5
+    assert _cuts([12.0, 12.45]) == [(0, 20, 0, (0, 20)), (20, 25, 1, None), (25, 100, 2, (26, 100))]
+    assert _cuts([12.0, 12.55])[1] == (20, 26, 1, (21, 26))
+    assert _cuts([12.0, 12.05]) == [(0, 20, 0, (0, 20)), (20, 21, 1, None), (21, 100, 2, (22, 100))]
 
 
-def test_the_first_row_after_a_cut_is_not_read():
-    first, second = pieces([(None, "a"), (12.0, "b")], TIMES, None)
-    assert (first.read, second.read) == (slice(0, 20), slice(21, 100))
-
-
-def test_a_map_that_held_over_one_row_after_a_cut_has_no_piece():
-    """Its one row is withheld, so there is nothing to read under it."""
-    assert _rows([12.0, 12.1]) == [(0, 20, "a", False), (21, 100, "c", True)]
-
-
-@pytest.mark.parametrize("rows, map_, after_cut, readable", [
-    (slice(0, 5), "a", False, True),     # five rows: one velocity window
-    (slice(0, 4), "a", False, False),
-    (slice(10, 16), "a", True, True),    # five read, the first withheld
-    (slice(10, 15), "a", True, False),
-    (slice(0, 50), None, False, False),  # no map
-])
-def test_a_piece_is_read_only_with_a_map_and_a_velocity_window_of_rows(rows, map_, after_cut, readable):
-    """Fewer rows than one velocity window give no velocity, and a detector
-    may refuse them (Nystrom-Holmqvist's `np.gradient` raises on one row): such
-    a piece is withheld, like the row after a cut."""
-    from wl_xpreproc.eye.pieces import Piece
-
-    assert Piece(rows, map_, after_cut).readable is readable
+def test_a_file_with_no_row_has_no_cut():
+    assert cuts([12.0], TIMES[:0], None) == []

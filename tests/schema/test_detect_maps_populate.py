@@ -14,7 +14,7 @@ CUT_S = 18 * TRIAL_DURATION_S
 
 @pytest.fixture(scope="module")
 def sessions(dj_conn, prefix, tmp_path_factory):
-    from wl_xpreproc import daemon
+    from wl_xsavefile import daemon
 
     daemon.activate_all(prefix=prefix)
     far = True_(40.0, 40.0)
@@ -26,19 +26,29 @@ def sessions(dj_conn, prefix, tmp_path_factory):
 
 
 def _rows(session, side="left"):
-    """The recording's row times, and an eye's pieces."""
-    from wl_xpreproc.eye.ohdpi import read_ohdpi
-    from wl_xpreproc.schema import eye
+    """The recording's row times, and an eye's parts, as every stage cuts it."""
+    from wl_xsavefile.eye.span import eye_span
+    from wl_xsavefile.schema import detect, eye
 
-    key, session_dir, segment = session
-    numbers = read_ohdpi(session_dir / "ohdpi" / segment["segment_id"]).frame_numbers
-    offsets = numbers - numbers[0]
-    return (eye.row_session_times(segment, offsets),
-            eye.map_pieces(eye.session_maps(key, side), segment, offsets, None))
+    key, session_dir, _segment = session
+    pieces = detect.eye_pieces(key, session_dir)
+    spanned = detect.covered(pieces, eye_span(key, session_dir))
+    return (np.concatenate([eye.row_session_times(one.segment, one.piece.offsets()) for one in pieces]),
+            detect.mapped(pieces, spanned, eye.session_maps(key, side)))
+
+
+def _gaze(session, side="left"):
+    """An eye's gaze as the mask and every detector read it."""
+    from wl_xsavefile.eye.detect.validity import DEFAULT_VALIDITY_PARAMS
+    from wl_xsavefile.schema import detect
+
+    key, session_dir, _segment = session
+    pieces = detect.eye_pieces(key, session_dir)
+    return detect.session_gaze(pieces, _rows(session, side)[1], side, 500.0, DEFAULT_VALIDITY_PARAMS)[0]
 
 
 def _mask(key, eye="left"):
-    from wl_xpreproc.schema import detect
+    from wl_xsavefile.schema import detect
 
     where = {**key, "eye": eye}
     return ((detect.EyeValidity & where).fetch1(),
@@ -46,13 +56,8 @@ def _mask(key, eye="left"):
 
 
 def test_the_gaze_either_side_is_under_its_own_map(sessions):
-    from wl_xpreproc.eye.detect.validity import DEFAULT_VALIDITY_PARAMS
-    from wl_xpreproc.schema import detect
-
-    _key, session_dir, segment = sessions["rerun"]
     times, pieces = _rows(sessions["rerun"])
-    gaze, _repaired = detect._repaired_gaze(session_dir / "ohdpi" / segment["segment_id"], "Left", pieces, 500.0,
-                                            DEFAULT_VALIDITY_PARAMS)
+    gaze = _gaze(sessions["rerun"])
     assert len(pieces) == 2 and times[pieces[1].rows.start] == pytest.approx(CUT_S, abs=0.02)
     for start_s, truth in ((4 * TRIAL_DURATION_S, BEFORE), (CUT_S, AFTER)):  # both hold the gaze at the center
         held = (times > start_s + 1.3) & (times < start_s + 1.7)
@@ -60,7 +65,7 @@ def test_the_gaze_either_side_is_under_its_own_map(sessions):
 
 
 def test_the_first_row_under_a_new_map_is_withheld_and_no_run_spans_it(sessions):
-    from wl_xpreproc.schema import detect
+    from wl_xsavefile.schema import detect
 
     key, _dir, _segment = sessions["rerun"]
     _times, pieces = _rows(sessions["rerun"])
@@ -80,12 +85,11 @@ def test_no_event_is_measured_across_the_jump_between_two_maps(sessions):
     events anywhere, so one near the change is no fault: each starts and ends
     at gaze of its own side, as the detectors were handed it, short losses
     filled, and its peak is a speed measured on that side alone."""
-    from wl_xpreproc.eye.detect.labels import Label, Run, labels_from_runs
-    from wl_xpreproc.eye.detect.validity import (
-        DEFAULT_VALIDITY_PARAMS, fill_lost, frame_numbers, rows_across_gaps)
-    from wl_xpreproc.eye.detect.velocity import local_velocity
-    from wl_xpreproc.eye.ohdpi import read_ohdpi
-    from wl_xpreproc.schema import detect
+    from wl_xsavefile.eye.detect.labels import Label, Run, labels_from_runs
+    from wl_xsavefile.eye.detect.validity import fill_lost, frame_numbers, rows_across_gaps
+    from wl_xsavefile.eye.detect.velocity import local_velocity
+    from wl_xsavefile.eye.ohdpi import read_ohdpi
+    from wl_xsavefile.schema import detect
 
     key, session_dir, segment = sessions["rerun"]
     path = session_dir / "ohdpi" / segment["segment_id"]
@@ -93,13 +97,13 @@ def test_no_event_is_measured_across_the_jump_between_two_maps(sessions):
     checked = 0
     for eye in ("left", "right"):
         _times, pieces = _rows(sessions["rerun"], eye)
-        gaze, _repaired = detect._repaired_gaze(path, eye.capitalize(), pieces, 500.0, DEFAULT_VALIDITY_PARAMS)
+        gaze = _gaze(sessions["rerun"], eye)
         mask = labels_from_runs([Run(row["run_start"], row["run_stop"], Label(row["label"]))
                                  for row in _mask(key, eye)[1]], len(gaze))
         gaze = fill_lost(gaze, mask, frame_numbers(len(gaze), gaps), rows_across_gaps(len(gaze), gaps))
         cut = pieces[1].rows.start
-        own_speeds = [np.hypot(*local_velocity(gaze[piece.read], 500.0).T) for piece in pieces]
-        before, after = [{tuple(row) for row in gaze[piece.read].tolist()} for piece in pieces]
+        own_speeds = [np.hypot(*local_velocity(gaze[piece.inside], 500.0).T) for piece in pieces]
+        before, after = [{tuple(row) for row in gaze[piece.inside].tolist()} for piece in pieces]
         for row in (detect.EyeDetection.Run & {**key, "trace": eye} & "start_x_deg IS NOT NULL").to_dicts():
             own = before if row["run_start"] < cut else after
             assert (row["start_x_deg"], row["start_y_deg"]) in own, row
@@ -117,7 +121,7 @@ def test_no_event_is_measured_across_the_jump_between_two_maps(sessions):
 
 
 def test_a_stretch_with_no_map_is_withheld_and_the_rest_detected(sessions):
-    from wl_xpreproc.schema import detect
+    from wl_xsavefile.schema import detect
 
     key, _dir, _segment = sessions["lost after"]
     _times, pieces = _rows(sessions["lost after"])
@@ -135,7 +139,7 @@ def test_a_stretch_with_no_map_is_withheld_and_the_rest_detected(sessions):
 
 
 def test_every_stored_trace_still_tiles_the_recording(sessions):
-    from wl_xpreproc.schema import detect
+    from wl_xsavefile.schema import detect
 
     for key, _dir, _segment in sessions.values():
         for master in (detect.EyeDetection & key & {"status": "computed"}).to_dicts():
@@ -150,8 +154,8 @@ def test_every_velocity_is_taken_over_one_maps_rows(sessions, tmp_path_factory, 
     time: never over the whole recording, across the change of map. The
     stored events cannot show it on a quiet session, where none happens to
     peak beside the change."""
-    from wl_xpreproc import daemon
-    from wl_xpreproc.eye.detect import velocity as module
+    from wl_xsavefile import daemon
+    from wl_xsavefile.eye.detect import velocity as module
 
     lengths = []
     for name in ("velocity", "local_velocity"):
@@ -162,7 +166,7 @@ def test_every_velocity_is_taken_over_one_maps_rows(sessions, tmp_path_factory, 
     daemon.run_once(prefix=prefix)
     _times, pieces = _rows(session)
     assert len(pieces) == 2 and lengths
-    assert max(lengths) == max(piece.read.stop - piece.read.start for piece in pieces)
+    assert max(lengths) == max(piece.inside.stop - piece.inside.start for piece in pieces)
 
 
 def test_an_eye_with_no_map_after_the_change_leaves_the_other_eyes_events(dj_conn, tmp_path_factory, prefix, monkeypatch):
@@ -172,16 +176,16 @@ def test_an_eye_with_no_map_after_the_change_leaves_the_other_eyes_events(dj_con
     the detection stage is handed the right eye's second map as missing."""
     import dataclasses
 
-    from wl_xpreproc import daemon
-    from wl_xpreproc.schema import detect, eye
+    from wl_xsavefile import daemon
+    from wl_xsavefile.schema import detect, eye
 
     daemon.activate_all(prefix=prefix)
     session = land(tmp_path_factory, *rerun())
     key = session[0]
     real = eye.session_maps
 
-    def right_lost_after(session_key, eye_value):
-        maps = real(session_key, eye_value)
+    def right_lost_after(session_key, eye_value, signal="fine"):
+        maps = real(session_key, eye_value, signal)
         if eye_value == "right" and session_key == key:
             maps = [maps[0], *(dataclasses.replace(entry, map_=None) for entry in maps[1:])]
         return maps

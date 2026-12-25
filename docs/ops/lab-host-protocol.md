@@ -2,7 +2,7 @@
 
 **How wl.works talks to a lab host, and what a lab host answers.**
 
-This document is written by **wl-xpreproc**, which implements the host half, and is
+This document is written by **wl-xsavefile**, which implements the host half, and is
 **proposed to wl.works** rather than written into that repository. Seven documents there
 name `docs/ops/lab-host-protocol.md` — Plan 10 §2 makes it the host-side contract, §4.1
 puts a specific sentence at the top of it, and `waiting-on.md` lists writing it as
@@ -11,7 +11,7 @@ explicitly not blocked — and neither repository had written it. This is that f
 Its two readers are the person installing the responder on the lab host, and whoever
 maintains the client in wl.works. Neither should have to re-derive anything, so every
 status code, header and number below is stated rather than implied, and each was taken
-from the shipped implementation in `wl_xpreproc/responder/` rather than from a design
+from the shipped implementation in `wl_xsavefile/responder/` rather than from a design
 document. Where the two disagreed, the code won and the design document was corrected.
 
 ---
@@ -67,14 +67,14 @@ ones a client written against Plan 10 as it stands today would get wrong.
 | `Server` | present, with a single-space value (`Server:  ` on the wire) — never a version |
 
 **This host never initiates a connection**, and that is not merely an intention. Plan 10
-§11 rules out push and heartbeats from the app's side; the parent wl-xpreproc design §3.1
+§11 rules out push and heartbeats from the app's side; the parent wl-xsavefile design §3.1
 says the same from this side (*"Never opens a connection outward"*). It is enforced by
-`tests/test_cli_guardrails.py::test_nothing_in_wl_xpreproc_opens_an_outbound_connection`,
-an AST walk over **every** `.py` file in the `wl_xpreproc` package — not only
-`wl_xpreproc/responder/` — which fails the build if any module imports `requests`,
+`tests/test_cli_guardrails.py::test_nothing_in_wl_xsavefile_opens_an_outbound_connection`,
+an AST walk over **every** `.py` file in the `wl_xsavefile` package — not only
+`wl_xsavefile/responder/` — which fails the build if any module imports `requests`,
 `httpx`, `aiohttp`, `urllib.request`, `http.client` or `socket`. The scope is the whole
 package because the property is not a property of a directory: `GET /health` calls
-`wl_xpreproc.cli.report.gather_readings` on the request path, so an outbound call added in
+`wl_xsavefile.cli.report.gather_readings` on the request path, so an outbound call added in
 `cli/report.py` would run inside a request the responder is serving while sitting outside
 a `responder/`-only scan. The inbound listening socket comes from `http.server`, which
 binds without this repository's source naming `socket` at all.
@@ -139,10 +139,10 @@ either.
 
 | | |
 |---|---|
-| Source | the environment variable `WLXPP_RESPONDER_TOKEN`, read at process start |
+| Source | the environment variable `WLXSF_RESPONDER_TOKEN`, read at process start |
 | Default | **none.** There is no built-in, no fallback, and no value in this repository |
-| Unset or empty | `wlxpp responder` prints an error and exits **2** without binding a socket |
-| Non-ASCII | `wlxpp responder` prints an error and exits **2** without binding a socket |
+| Unset or empty | `wlxsf responder` prints an error and exits **2** without binding a socket |
+| Non-ASCII | `wlxsf responder` prints an error and exits **2** without binding a socket |
 
 The non-ASCII refusal is not pedantry. `hmac.compare_digest` raises `TypeError` when
 either `str` operand contains a non-ASCII character, and that exception escapes the
@@ -278,8 +278,8 @@ renders every published action as a button any lab member can press, so a button
 queues work no stage will pick up for six months teaches people to distrust the surface.
 
 An entry appears when **two hardcoded lists are extended in the same commit**: a computed
-table is added to `wl_xpreproc/daemon.py::_computed_tables()`, and that table's name is
-mapped to one of the five domains in `wl_xpreproc/responder/actions.py::_TABLE_DOMAINS`.
+table is added to `wl_xsavefile/daemon.py::_computed_tables()`, and that table's name is
+mapped to one of the five domains in `wl_xsavefile/responder/actions.py::_TABLE_DOMAINS`.
 **This is a mapping, not a discovery** — nothing introspects a schema, a dependency graph,
 or `populate()`'s key source, and a table present in `_computed_tables()` with no mapping
 entry is silently excluded rather than raising, so a bookkeeping gap fails toward
@@ -434,7 +434,7 @@ than something one side can do quietly.
     nothing for it. A canonical's NWB description notes that its electrodes shared with other montages at one
     position are also sorted in shared-group files, which name the montages they span (see `GET /nwb`).
 - **`metadata`** is the bundle this host needs from the ELN, and it is the reason this
-  protocol works pull-only: everything wl-xpreproc needs arrives inbound with the request,
+  protocol works pull-only: everything wl-xsavefile needs arrives inbound with the request,
   because this host cannot call wl.works to ask. **`montage_boundaries` is retired**
   (the field `metadata.montage_boundaries`, since 2026-11-24): this host derives a session's montages from the
   positions sent to `PUT /positions` and lists them in `GET /sessions`, and a request names one in
@@ -762,7 +762,7 @@ deleted**, and an invalid file of a retired montage is not discarded when its de
 - The daemon writes one `superseded` change for each such file, so the cursor carries the mark: a file already
   superseded by a replacement before the reopen is listed again with both fields set. A file of a montage the
   reopen kept is untouched, and its description is not rewritten.
-- **An activation of a retired montage that was never built is never built**, and `wlxpp nwb build` refuses it:
+- **An activation of a retired montage that was never built is never built**, and `wlxsf nwb build` refuses it:
   *retired by the positions correction at seq `N`: an activation of a retired montage is not built*. It has no
   entry in `GET /nwb`; `GET /sessions` names it in `retired_montages[].activation_ids`.
 - A shared group retired by a reopen has no file to mark: nothing builds a shared activation yet.
@@ -1000,7 +1000,9 @@ Authorization: Bearer <token>
   - `runs`, measured from the recording's `RUN_START` (`0x8006`) and `RUN_END` (4): `run_number`
     (wl-xcon's `run_in_session`), `task_code`, `task` (wl-xcon's name for it), `task_hash` (the content hash of the task file it ran, `sha256:` and
     its digest, from its start row, or null where the rig named none or named a path), `start_s` and
-    `end_s` on the recording's clock, `closed`, wl-xcon's `stopped_because` and `stop_kind`,
+    `end_s` on the recording's clock, `closed`, wl-xcon's `stopped_because` and `stop_kind` (**since
+    2026-12-24 `stopped_because` names no one**: a person in the rig's sentence is their kind, as
+    `stopped by member (wl.works)`),
     `calibration` (the display calibration the run ran against, from its start row in wl-xcon's
     record, or null), `segments` (the `segment_id`s of the SpikeGLX segments it spans), and `blocks`.
     **Since 2026-12-03, each run's paradigm and config** (design spec `2026-12-03-paradigms-design.md`;
@@ -1165,7 +1167,7 @@ Authorization: Bearer <token>
     Three more, **since 2026-12-20**, about the eye tracker, none blocking anything: `eye_recording_warning`, one
     for each thing the eye tracker's recording noted without refusing it (for example a recording not closed, rows
     lost while recording, or a recording the session's `recordings.json` calls missing or empty; the full set is
-    wl-xpreproc's `NOTE_CODES`), carrying `segment_id` (`"1/0"`, recording then piece) when the note is about one
+    wl-xsavefile's `NOTE_CODES`), carrying `segment_id` (`"1/0"`, recording then piece) when the note is about one
     piece and null when it is about the recording; `eye_cross_check_outside`, one for each wl-xeyes piece whose
     rows, placed by the barcodes, lie farther from the piece's own promised times than the larger of one image
     period and the piece's own timestamp error, carrying that piece's `segment_id`; and `eye_system_unknown`, once,
@@ -1194,13 +1196,13 @@ Authorization: Bearer <token>
     **The split rule is fixed** (since 2026-11-28): a position that covers no measured run splits nothing and is
     no serial's first, so a failed insertion in the middle of a session no longer cuts every probe's montage.
 
-### Publishing a session without its eye recording: `wlxpp waive-eye` (since 2026-12-23)
+### Publishing a session without its eye recording: `wlxsf waive-eye` (since 2026-12-23)
 
 A refused eye recording holds its session, quarantined or at tier D with no NWB file. A person at the lab host can
 let it go without that recording:
 
 ```
-wlxpp waive-eye --session <session folder> --actor <name> --reason "<why>"
+wlxsf waive-eye --session <session folder> --actor <name> --reason "<why>"
 ```
 
 The daily report names each session held this way, with this command. The command prints each eye fault it waived.
@@ -1211,7 +1213,7 @@ the command names what.
 - **Exit 0:** the waiver is stored, and the session landed or its tier was worked out again. A tier still `D` is said,
   with each `still held:` reason.
 - **Exit 1, `refusing:`** nothing was stored: no eye fault holds the session, its timing is not worked out yet, or its
-  files are not on scratch (`wlxpp rehydrate` first).
+  files are not on scratch (`wlxsf rehydrate` first).
 - **Exit 1, `not landed:`** the waiver is stored, and something else stopped the landing. Put that right, and the
   watcher lands it on a later pass.
 - **Exit 1, the NWB lock is held:** the waiver is stored, and a daemon pass is building files. Run the same command
@@ -1222,32 +1224,32 @@ Who gave a waiver and why are in the daily report and the database, and never in
 ### `t0_datetime` is fixed when it is stored: re-timing a session
 
 A session's t = 0 wall time is fixed when a daemon pass stores its `timebase.ClockReference` row,
-with the NI machine's time zone that pass had (`wlxpp daemon --nidq-timezone <IANA name>`, such as
+with the NI machine's time zone that pass had (`wlxsf daemon --nidq-timezone <IANA name>`, such as
 `America/New_York`; unset, an NI file's creation time places nothing). That row is what
 `GET /sessions` lists as `t0_datetime` and `t0_source`, and what every NWB file of the session
 starts at. Starting the daemon later with another zone, or with one where it had none, changes no
-session already stored. `wlxpp nwb build` takes no zone at all: it reads the stored row.
+session already stored. `wlxsf nwb build` takes no zone at all: it reads the stored row.
 
 **To re-time a session**, delete its row, then run a daemon pass with the zone set:
 
-    python -c "from wl_xpreproc.daemon import activate_all; activate_all(prefix='wlxpp_'); \
-      from wl_xpreproc.schema import timebase; \
+    python -c "from wl_xsavefile.daemon import activate_all; activate_all(prefix='wlxsf_'); \
+      from wl_xsavefile.schema import timebase; \
       (timebase.ClockReference & {'subject': '<subject>', 'session_datetime': '<session_datetime>'}).delete_quick()"
-    wlxpp daemon --nidq-timezone America/New_York …
+    wlxsf daemon --nidq-timezone America/New_York …
 
-**Since 2026-12-06 the daemon can free a session's scratch copy itself** (`wlxpp daemon --auto-reclaim`, design spec
+**Since 2026-12-06 the daemon can free a session's scratch copy itself** (`wlxsf daemon --auto-reclaim`, design spec
 `2026-12-06-auto-reclaim-design.md`). It is off unless asked, and needs `--nas-root`. It frees
 at most five sessions a pass, each only where every reclamation condition passes unforced (no hold, not tier D) and
 every current montage's canonical has been published for seven days, the longest-published first, through the same
-checks `wlxpp reclaim` makes; each is recorded as freed by the daemon. The daily report lists what it freed and what
+checks `wlxsf reclaim` makes; each is recorded as freed by the daemon. The daily report lists what it freed and what
 waits on its grace. A session whose scratch copy was freed is skipped by the daemon, so rehydrate it first with
-`wlxpp rehydrate --session <session folder> --nas-root <mount>`, then delete the row and run the pass.
+`wlxsf rehydrate --session <session folder> --nas-root <mount>`, then delete the row and run the pass.
 
 **A group-cage kiosk session folder** (since 2026-12-13, design spec `2026-12-13-kiosk-intake-design.md` §6.11 and
 §12) is freed after every animal-day copied from it is archived, and after the daemon's archive of its leftovers.
 The leftovers are the files no day copy carries, a drinker's doses among them, published at
 `_kiosk/<kiosk session>.zarr` on the share. The daemon frees the folder only with `--auto-reclaim`. A person frees
-it with `wlxpp reclaim-kiosk --kiosk <kiosk folder>`, which is a dry run naming what keeps the folder. Add
+it with `wlxsf reclaim-kiosk --kiosk <kiosk folder>`, which is a dry run naming what keeps the folder. Add
 `--no-dry-run --confirm <kiosk folder> --nas-root <mount>` to free it; every archive is proven on the share first.
 The daily report's "Kiosk folders awaiting freeing" names what keeps each folder.
 
@@ -1308,12 +1310,13 @@ in the answer. A result is listed once it is finished and never changes after. I
 - `outcome`: `ok`, `not_analysed` (wl-xeval wrote no report for the task; `status` is its manifest's, such as
   `no_declaration`, with its `reason`), or `error` (with a `reason`: wl-xeval's exit and the last part of its stderr,
   the time limit, a fetch that failed, or a task the file does not record).
-- `commits`: the wl-xeval, wl-xtasks, wl-xcon and wl-xpreproc commits that made it.
+- `commits`: the wl-xeval, wl-xtasks, wl-xcon and wl-xsavefile commits that made it. This package's key is still
+  `wl_xpreproc`, its name until 2026-12-24.
 - `files`: each frozen file's `path`, `n_bytes` and `sha256`. `refused`: each file kept back whole, with its size, its
   bound and why (over wl-xeval's own byte bound for it, a PNG that is not one, or a link). Nothing is ever cut.
 
 **Until wl-xeval's ask P1, this repository's NWB reader, merges, every real file's result is an `error`** whose reason
-is `wl-xeval cannot read this file: wl-xpreproc publishes no NWB reader yet (wl-xeval's ask P1)`. And until wl-xtasks
+is `wl-xeval cannot read this file: wl-xsavefile publishes no NWB reader yet (wl-xeval's ask P1)`. And until wl-xtasks
 declares a task's analysis, a result that runs is `not_analysed` with status `no_declaration`.
 
 ### `GET /behaviour/results/<result_id>/<path>`
@@ -1325,9 +1328,9 @@ A refused file is a `404` whose body carries the refusal's reason. A file whose 
 
 ### Analyses this host starts itself
 
-With `wlxpp daemon --auto-analyse` (off unless asked, and needing `--behaviour-root`), the daemon queues one `auto` job
+With `wlxsf daemon --auto-analyse` (off unless asked, and needing `--behaviour-root`), the daemon queues one `auto` job
 for each written, placed canonical file, demos included, oldest session first. Their results are in the same log.
-wl.works files its own by key and may ignore these. `wlxpp behaviour rerun SUBJECT SESSION_DATETIME MONTAGE_ID
+wl.works files its own by key and may ignore these. `wlxsf behaviour rerun SUBJECT SESSION_DATETIME MONTAGE_ID
 ACTIVATION_ID` queues one more for a file (a time with an offset is read as UTC).
 
 ---
@@ -1608,16 +1611,16 @@ observation.
 ## Running the responder
 
 ```
-wlxpp responder --port PORT --root ROOT [--prefix PREFIX]
+wlxsf responder --port PORT --root ROOT [--prefix PREFIX]
 ```
 
 | Flag | Required | Default | Meaning |
 |---|---|---|---|
 | `--port` | **yes** | **none** | TCP port to bind, 0–65535. An out-of-range value is refused by argument parsing, not forty frames deep in the socket layer. `0` is legal and asks the OS for an ephemeral port — useful in tests, never in a unit file. |
 | `--root` | **yes** | **none** | The storage root holding session directories. `GET /health` reads it — the disk, stall and scan readings are all about this directory. |
-| `--prefix` | no | `wlxpp_` | The schema prefix. |
+| `--prefix` | no | `wlxsf_` | The schema prefix. |
 
-`WLXPP_RESPONDER_TOKEN` must be set in the environment. There is no `--token` flag, so the
+`WLXSF_RESPONDER_TOKEN` must be set in the environment. There is no `--token` flag, so the
 token never appears in a process listing or a shell history.
 
 ### The port must be written identically in three places
@@ -1643,15 +1646,15 @@ where the port and the token come from.
 
 ```ini
 [Unit]
-Description=wl-xpreproc responder for wl.works
+Description=wl-xsavefile responder for wl.works
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-User=wlxpp
-EnvironmentFile=/etc/wlxpp/responder.env
-ExecStart=/opt/wlxpp/venv/bin/wlxpp responder --port 8420 --root /srv/sessions --behaviour-root /srv/behaviour
+User=wlxsf
+EnvironmentFile=/etc/wlxsf/responder.env
+ExecStart=/opt/wlxsf/venv/bin/wlxsf responder --port 8420 --root /srv/sessions --behaviour-root /srv/behaviour
 Restart=on-failure
 RestartSec=5s
 
@@ -1659,12 +1662,12 @@ RestartSec=5s
 WantedBy=multi-user.target
 ```
 
-`/etc/wlxpp/responder.env` holds `WLXPP_RESPONDER_TOKEN=…` and should be mode `0600`, owned
+`/etc/wlxsf/responder.env` holds `WLXSF_RESPONDER_TOKEN=…` and should be mode `0600`, owned
 by root. Use `EnvironmentFile=`, **not** `Environment=`: values written inline in a unit
 file are visible to any local user through `systemctl show`.
 
 The responder also needs whatever DataJoint configuration the rest of the pipeline uses;
-`wlxpp doctor` is what checks that the database is reachable from this host at all.
+`wlxsf doctor` is what checks that the database is reachable from this host at all.
 
 ### Exit codes
 
@@ -1676,17 +1679,17 @@ reach it in practice.
 
 | Code | Cause | What the journal shows |
 |---|---|---|
-| `2` | `WLXPP_RESPONDER_TOKEN` unset, or empty (`WLXPP_RESPONDER_TOKEN=` in the unit file) | `error: WLXPP_RESPONDER_TOKEN is not set (or is empty); refusing to start a responder with no token -- there is no default.` |
-| `2` | `WLXPP_RESPONDER_TOKEN` containing a non-ASCII character | `error: refusing to start: the configured bearer token contains a non-ASCII character; …` — it would fail every request, the correct one included |
+| `2` | `WLXSF_RESPONDER_TOKEN` unset, or empty (`WLXSF_RESPONDER_TOKEN=` in the unit file) | `error: WLXSF_RESPONDER_TOKEN is not set (or is empty); refusing to start a responder with no token -- there is no default.` |
+| `2` | `WLXSF_RESPONDER_TOKEN` containing a non-ASCII character | `error: refusing to start: the configured bearer token contains a non-ASCII character; …` — it would fail every request, the correct one included |
 | `2` | `--root` naming a path that does not exist, names a file, or is only whitespace | `error: --root '/srv/sesions' does not exist or is not a directory; refusing to start a responder with a broken storage root.` |
-| `2` | `--root=` with nothing after it — `--root=${WLXPP_ROOT}` with `WLXPP_ROOT` unset expands to exactly this | the same message, with `''` — **not** the working directory, which is what an earlier version silently served |
-| `2` | `--port` outside 0–65535 | `wlxpp responder: error: argument --port: 99999 is not a TCP port (must be 0-65535)` |
-| `2` | `--port` not an integer | `wlxpp responder: error: argument --port: invalid tcp_port value: 'abc'` |
-| `2` | `--port` or `--root` absent | `wlxpp responder: error: the following arguments are required: --port` (or `--root`) |
-| `2` | No subcommand at all — including `wlxpp --nope`, where the missing subcommand is reported and the unrecognised flag is not | `wlxpp: error: the following arguments are required: group` |
-| `2` | An unrecognised flag *after* a valid subcommand | `wlxpp: error: unrecognized arguments: --nope` (from `wlxpp doctor --nope`). Prefixed `wlxpp:` rather than `wlxpp responder:` because the top-level parser collects the leftovers |
+| `2` | `--root=` with nothing after it — `--root=${WLXSF_ROOT}` with `WLXSF_ROOT` unset expands to exactly this | the same message, with `''` — **not** the working directory, which is what an earlier version silently served |
+| `2` | `--port` outside 0–65535 | `wlxsf responder: error: argument --port: 99999 is not a TCP port (must be 0-65535)` |
+| `2` | `--port` not an integer | `wlxsf responder: error: argument --port: invalid tcp_port value: 'abc'` |
+| `2` | `--port` or `--root` absent | `wlxsf responder: error: the following arguments are required: --port` (or `--root`) |
+| `2` | No subcommand at all — including `wlxsf --nope`, where the missing subcommand is reported and the unrecognised flag is not | `wlxsf: error: the following arguments are required: group` |
+| `2` | An unrecognised flag *after* a valid subcommand | `wlxsf: error: unrecognized arguments: --nope` (from `wlxsf doctor --nope`). Prefixed `wlxsf:` rather than `wlxsf responder:` because the top-level parser collects the leftovers |
 | `1` | The bind failed | `error: responder failed on port 8420: <the OS's own errno text>` — measured as `[Errno 48] Address already in use` on the development machine; Linux reports that same condition as errno 98. A restart racing the previous process is the usual cause; a privileged port with no capability to bind it arrives on this same path |
-| `0` | `--help`, on any subcommand or on `wlxpp` itself | argparse's own help text on stdout. Measured across all 11 `--help` forms this CLI has; every one exits `0` |
+| `0` | `--help`, on any subcommand or on `wlxsf` itself | argparse's own help text on stdout. Measured across all 11 `--help` forms this CLI has; every one exits `0` |
 | `0` | Otherwise only if `serve_forever()` returns, which nothing in this CLI asks it to | — in practice a running responder ends on a signal instead |
 
 **The order the checks run in, which decides what you see when two things are wrong at
@@ -1695,9 +1698,9 @@ once.** There are **four** gates, not three, and the two token checks are not ad
 1. **Argument parsing** (argparse: `--port` range and type, required flags, unknown flags,
    the subcommand itself). Wins over everything below — measured, a bad `--port` *and* an
    unset token *and* a missing `--root` together report only the `--port` error.
-2. **`WLXPP_RESPONDER_TOKEN` unset or empty.** Measured, this beats a broken `--root`.
+2. **`WLXSF_RESPONDER_TOKEN` unset or empty.** Measured, this beats a broken `--root`.
 3. **`--root`.**
-4. **A non-ASCII `WLXPP_RESPONDER_TOKEN`** — raised from inside `make_handler`, which
+4. **A non-ASCII `WLXSF_RESPONDER_TOKEN`** — raised from inside `make_handler`, which
    `serve()` calls, so it runs **after** `--root` has already passed. Measured: a non-ASCII
    token together with a `--root` that does not exist reports the **`--root`** error, not
    the token one. It is still before any socket is bound, and it is still exit `2`.
@@ -1747,7 +1750,7 @@ discovering an option.
 
 ## Machine-readable schemas
 
-`wlxpp schemas export` writes JSON Schema for every wire contract, and CI diffs the
+`wlxsf schemas export` writes JSON Schema for every wire contract, and CI diffs the
 directory so a drifted export fails the build:
 
 - [`docs/schemas/health_response.json`](../schemas/health_response.json)
@@ -1766,9 +1769,9 @@ raw recordings.
 
 ## Provenance
 
-Written 2026-08-16 against the shipped responder in `wl_xpreproc/responder/`
+Written 2026-08-16 against the shipped responder in `wl_xsavefile/responder/`
 (`handler.py`, `server.py`, `health.py`, `actions.py`, `jobs.py`),
-`wl_xpreproc/contracts/protocol.py`, and `wl_xpreproc/cli/main.py`. Every status code, header
+`wl_xsavefile/contracts/protocol.py`, and `wl_xsavefile/cli/main.py`. Every status code, header
 and error body above was measured against a real `ThreadingHTTPServer` running the shipped
 handler, not read off a design document. Design: [Phase 1c-3
 §7](../superpowers/specs/2026-08-15-phase-1c3-responder-design.md).

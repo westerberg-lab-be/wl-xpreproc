@@ -10,14 +10,14 @@ import pytest
 
 from tests.identities import new_animal
 from tests.schema.test_nwb_probes import _canonical, _position_each_probe
-from wl_xpreproc.nwb.layout import LAYOUT
+from wl_xsavefile.nwb.layout import LAYOUT
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "xcon"
 
 
 @pytest.fixture(scope="module")
 def daemon_module(dj_conn, prefix):
-    from wl_xpreproc import daemon
+    from wl_xsavefile import daemon
 
     daemon.activate_all(prefix=prefix)
     return daemon
@@ -25,11 +25,11 @@ def daemon_module(dj_conn, prefix):
 
 def test_a_grafted_session_builds_with_its_record_and_its_pupils(daemon_module, prefix, tmp_path_factory):
     from tests.schema.test_eye_populate import _land
-    from wl_xpreproc.nwb.build import build
-    from wl_xpreproc.nwb.read import read_session
-    from wl_xpreproc.nwb.read_layouts.declared import findings, load
-    from wl_xpreproc.synth.graft import GRAFT_RECIPE, graft, subject_of
-    from wl_xpreproc.synth.recipe import SessionRecipe
+    from wl_xsavefile.nwb.build import build
+    from wl_xsavefile.nwb.read import read_session
+    from wl_xsavefile.nwb.read_layouts.declared import findings, load
+    from wl_xsavefile.synth.graft import GRAFT_RECIPE, graft, subject_of
+    from wl_xsavefile.synth.recipe import SessionRecipe
 
     # The record's own animal, on a day no other test lands it.
     source, session = FIXTURES / "reference" / "xcon", new_animal().session()
@@ -67,11 +67,11 @@ def test_a_wl_xcon_demo_lands_and_builds_marked_a_demo(daemon_module, prefix, tm
     requester's ruling of 2026-11-14; design spec
     `2026-12-05-demo-marking-design.md`)."""
     from tests.schema.test_eye_populate import _land
-    from wl_xpreproc.nwb.build import build
-    from wl_xpreproc.nwb.read import read_identity, read_session
-    from wl_xpreproc.nwb.read_layouts.declared import findings, load
-    from wl_xpreproc.synth.graft import GRAFT_RECIPE, graft, subject_of
-    from wl_xpreproc.synth.recipe import SessionRecipe
+    from wl_xsavefile.nwb.build import build
+    from wl_xsavefile.nwb.read import read_identity, read_session
+    from wl_xsavefile.nwb.read_layouts.declared import findings, load
+    from wl_xsavefile.synth.graft import GRAFT_RECIPE, graft, subject_of
+    from wl_xsavefile.synth.recipe import SessionRecipe
 
     source, session = FIXTURES / "demo-testmonk" / "xcon", new_animal().session()
     assert subject_of(source) == "testmonk"
@@ -100,15 +100,15 @@ def test_a_wl_xcon_demo_with_eye_codes_pairs_its_holds_and_refuses_one_place(dae
     """wl-xcon's eye codes end to end (its main from 57c99ec9): each hold's
     TARGET_POSITION, FIXATION_ACQUIRED and FIXATION_END reach the file, and
     calibration pairs the holds but refuses a fit from one place, saying the
-    targets coincide. A 9-point calibration block will test the fit
+    targets coincide. wl-xcon's calibration block will test the fit
     (tests/fixtures/xcon/PROVENANCE.md)."""
     from tests.schema.test_eye_populate import _land
-    from wl_xpreproc.nwb.build import build
-    from wl_xpreproc.nwb.read import read_identity, read_session
-    from wl_xpreproc.nwb.read_layouts.declared import findings, load
-    from wl_xpreproc.schema import eye
-    from wl_xpreproc.synth.graft import GRAFT_RECIPE, graft, subject_of
-    from wl_xpreproc.synth.recipe import SessionRecipe
+    from wl_xsavefile.nwb.build import build
+    from wl_xsavefile.nwb.read import read_identity, read_session
+    from wl_xsavefile.nwb.read_layouts.declared import findings, load
+    from wl_xsavefile.schema import eye
+    from wl_xsavefile.synth.graft import GRAFT_RECIPE, graft, subject_of
+    from wl_xsavefile.synth.recipe import SessionRecipe
 
     source, session = FIXTURES / "demo-testmonk-eyecodes" / "xcon", new_animal().session()
     recipe = SessionRecipe.model_validate(

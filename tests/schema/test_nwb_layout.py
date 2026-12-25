@@ -16,12 +16,12 @@ from tests.schema.test_nwb_probes import _canonical, _new_session, _position, _p
 from tests.schema.test_spikeglx_restart import RESTART
 from tests.schema.test_spikeglx_restart import _session as _restart_session
 from tests.synth.test_peripherals import CONSOLE_RIG, MIX_BLOCKS, MIX_MONTAGES
-from wl_xpreproc.nwb.layout import LAYOUT
+from wl_xsavefile.nwb.layout import LAYOUT
 
 
 @pytest.fixture(scope="module")
 def daemon_module(dj_conn, prefix):
-    from wl_xpreproc import daemon
+    from wl_xsavefile import daemon
 
     daemon.activate_all(prefix=prefix)
     return daemon
@@ -31,10 +31,10 @@ def _eye_file(daemon_module, prefix, tmp_path_factory):
     """`test_nwb_build.py`'s eye session: every detector, two runs."""
     from tests.schema.test_detect_populate import TRIAL_DURATION_S, _build_stepped_session
     from tests.schema.test_nwb_build import _montage, _request
-    from wl_xpreproc.nwb.build import build
-    from wl_xpreproc.responder.jobs import accept
-    from wl_xpreproc.schema import core
-    from wl_xpreproc.synth.recipe import SyntheticTask
+    from wl_xsavefile.nwb.build import build
+    from wl_xsavefile.responder.jobs import accept
+    from wl_xsavefile.schema import core
+    from wl_xsavefile.synth.recipe import SyntheticTask
 
     session = new_animal().session()
     split = [{"task_type": SyntheticTask.RF_MAP, "n_trials": n, "trial_duration_s": TRIAL_DURATION_S} for n in (3, 2)]
@@ -54,7 +54,7 @@ def _rig_file(daemon_module, prefix, tmp_path_factory):
     """`test_nwb_console_settings.py`'s session, every field of wl-xcon's
     record with the console's shapes, in the paradigm build's form, with two
     accepted warnings (`test_nwb_rig_record.py`'s)."""
-    from wl_xpreproc.nwb.build import build
+    from wl_xsavefile.nwb.build import build
 
     session = new_animal().session()
     record = {**CONSOLE_RIG, "paradigms": True, "warnings": [
@@ -71,7 +71,7 @@ def _rig_file(daemon_module, prefix, tmp_path_factory):
 
 def _montage_files(daemon_module, prefix, tmp_path_factory):
     """`test_nwb_probes.py`'s bank change inside run 1: two montages."""
-    from wl_xpreproc.nwb.build import build
+    from wl_xsavefile.nwb.build import build
 
     serial = new_serial()
     _recipe, key = _new_session(tmp_path_factory, probe_serial=serial,
@@ -91,7 +91,7 @@ def built(daemon_module, prefix, tmp_path_factory):
 
 @pytest.mark.parametrize("case", ["eye", "rig", "montages"])
 def test_every_built_file_matches_its_layout(built, case):
-    from wl_xpreproc.nwb.read_layouts.declared import findings, load
+    from wl_xsavefile.nwb.read_layouts.declared import findings, load
 
     for result in built[case]:
         assert result.status == "written", (result.reason, result.findings)

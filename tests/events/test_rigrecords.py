@@ -31,7 +31,7 @@ def _control(kind="pause", **fields):
 def test_every_change_is_kept_as_written(tmp_path):
     """Its line as written, not as JSON would write it again; its values as
     JSON text; its actor as `core.AcceptedWarning` holds one."""
-    from wl_xpreproc.events.rigrecords import read_rig_records
+    from wl_xsavefile.events.rigrecords import read_rig_records
 
     line = _change(was=[1, 2.5], now={"x": None, "y": "ten"}).replace('": ', '":')
     (change,) = read_rig_records(_record(tmp_path, changes=[line])).changes
@@ -46,7 +46,7 @@ def test_every_change_is_kept_as_written(tmp_path):
 def test_every_control_is_kept_with_its_own_fields_as_its_detail(tmp_path):
     """`detail` is what the row carries beyond a control's common fields: a
     manual reward's mL, a mark's frame and number."""
-    from wl_xpreproc.events.rigrecords import read_rig_records
+    from wl_xsavefile.events.rigrecords import read_rig_records
 
     line = _control("reward", event_code=4134, ml=0.1, entry="reward_ml", where="paused before trial 3")
     (control,) = read_rig_records(_record(tmp_path, controls=[line])).controls
@@ -62,7 +62,7 @@ def test_a_row_that_strobed_nothing_says_so_and_one_written_before_the_field_doe
     """Amendment 2: `null` is a row whose act strobed nothing; a row without
     the key was written before wl-xcon carried it, and is unknown, never
     null. A value that is not a code says nothing either."""
-    from wl_xpreproc.events.rigrecords import read_rig_records
+    from wl_xsavefile.events.rigrecords import read_rig_records
 
     lines = [_control("note", event_code=None),
              json.dumps({k: v for k, v in json.loads(_control()).items() if k != "event_code"}),
@@ -75,7 +75,7 @@ def test_a_row_that_strobed_nothing_says_so_and_one_written_before_the_field_doe
 def test_a_control_by_nobody_has_no_actor(tmp_path):
     """wl-xcon writes `by: null` for a control nobody sent: a mark, a
     scheduled stop firing."""
-    from wl_xpreproc.events.rigrecords import read_rig_records
+    from wl_xsavefile.events.rigrecords import read_rig_records
 
     (control,) = read_rig_records(_record(tmp_path, controls=[_control("mark", by=None)])).controls
     assert (control.by_kind, control.by_name, control.by_account, control.by_issuer, control.by_token_id) == (
@@ -83,7 +83,7 @@ def test_a_control_by_nobody_has_no_actor(tmp_path):
 
 
 def test_an_unreadable_line_is_named_by_file_and_line_and_left_out(tmp_path):
-    from wl_xpreproc.events.rigrecords import read_rig_records
+    from wl_xsavefile.events.rigrecords import read_rig_records
 
     records = read_rig_records(_record(
         tmp_path, changes=[_change(), "{not json", json.dumps({"was": 1}), "", _change(name="seed")],
@@ -101,7 +101,7 @@ def test_an_unreadable_line_is_named_by_file_and_line_and_left_out(tmp_path):
 def test_a_line_torn_by_a_killed_process_is_named_and_the_rows_before_it_kept(tmp_path):
     """The plan's Review Focus 3: a process killed while appending leaves
     half a last line and no newline."""
-    from wl_xpreproc.events.rigrecords import read_rig_records
+    from wl_xsavefile.events.rigrecords import read_rig_records
 
     (tmp_path / "xcon").mkdir()
     (tmp_path / "xcon" / "parameter_changes.jsonl").write_text(
@@ -115,7 +115,7 @@ def test_a_value_that_is_not_what_its_field_holds_is_read_as_none(tmp_path):
     """As `events/rigsession.py` reads one: a number that is not finite, a
     count that is not a whole number, read as none rather than failing the
     session's event stage on every pass."""
-    from wl_xpreproc.events.rigrecords import read_rig_records
+    from wl_xsavefile.events.rigrecords import read_rig_records
 
     records = read_rig_records(_record(
         tmp_path, changes=[_change(sequence="7", run="0")],
@@ -127,7 +127,7 @@ def test_a_value_that_is_not_what_its_field_holds_is_read_as_none(tmp_path):
 
 
 def test_a_session_without_either_file_has_no_records_and_no_problem(tmp_path):
-    from wl_xpreproc.events.rigrecords import RigRecords, read_rig_records
+    from wl_xsavefile.events.rigrecords import RigRecords, read_rig_records
 
     assert read_rig_records(_record(tmp_path)) == RigRecords(changes=(), controls=(), problems=())
 
@@ -138,7 +138,7 @@ def test_since_c3_a_change_line_names_its_kind_its_act_and_its_instant(tmp_path)
     is a person's value with no act id."""
     import json
 
-    from wl_xpreproc.events.rigrecords import ChangeFields, acts, change_fields, read_rig_records
+    from wl_xsavefile.events.rigrecords import ChangeFields, acts, change_fields, read_rig_records
 
     rows = [{"name": "contrast", "was": 0.5, "now": 0.4, "event_code": 4130},
             {"name": "contrast", "was": 0.4, "now": 0.5, "kind": "set", "change": 3, "at": 1773478800.5,
@@ -168,7 +168,7 @@ def test_a_clear_and_a_switch_keep_their_own_fields_as_the_rows_detail():
     empty object (the final review's I1)."""
     import json
 
-    from wl_xpreproc.events.rigrecords import change_fields
+    from wl_xsavefile.events.rigrecords import change_fields
 
     common = {"by": None, "at": 1773478801.0, "at_local": "2026-03-14T10:00:01+01:00", "trial_number": 7,
               "run": 0, "meaning": None, "offered": [], "odds": None, "event_code": None}
@@ -194,7 +194,7 @@ def test_an_appearance_in_a_change_is_kept_as_its_sorted_json_text(tmp_path):
     setting it refers to kept as its reference."""
     import json
 
-    from wl_xpreproc.events.rigrecords import read_rig_records
+    from wl_xsavefile.events.rigrecords import read_rig_records
 
     disc = {"class": "Disc", "fields": {"size": 1.0, "color": {"class": "P", "fields": {"name": "lum"}}}}
     row = {"name": "target_appearance", "was": disc, "now": {**disc, "class": "Square"}, "event_code": 4130}
@@ -208,7 +208,7 @@ def test_an_appearance_in_a_change_is_kept_as_its_sorted_json_text(tmp_path):
 def test_a_change_field_it_cannot_read_is_none_and_said_once():
     import json
 
-    from wl_xpreproc.events.rigrecords import change_fields
+    from wl_xsavefile.events.rigrecords import change_fields
 
     fields, problems = change_fields([json.dumps({"name": "a", "change": "3", "meaning": {"step": "big"}})])
     assert (fields[0].change, fields[0].step, fields[0].kind) == (None, None, "set")
@@ -223,7 +223,7 @@ def test_a_kind_it_cannot_read_or_does_not_know_is_published_as_read_and_counted
     not counted, and said once (the rig record fields' final review, M2)."""
     import json
 
-    from wl_xpreproc.events.rigrecords import acts, change_fields
+    from wl_xsavefile.events.rigrecords import acts, change_fields
 
     rows = [{"name": "a"}, {"name": "b", "kind": 5, "change": 2}, {"name": "c", "kind": "ease", "change": 3},
             {"name": "d", "kind": "ease", "change": 4}]
@@ -245,7 +245,7 @@ def test_the_pop_out_searchs_suggestions_and_declines_are_known_and_counted_nowh
     keeps its own fields as its detail."""
     import json
 
-    from wl_xpreproc.events.rigrecords import acts, change_fields
+    from wl_xsavefile.events.rigrecords import acts, change_fields
 
     # As wl-xcon's `taskd.py` writes them (`_logged`, read at `389a0e7`): named
     # "block", was and now the stages, the suggestion by nobody.
@@ -271,7 +271,7 @@ def test_a_confirming_move_keeps_the_suggestion_it_answers(tmp_path):
     with the move's own fields, in the control's detail."""
     import json
 
-    from wl_xpreproc.events.rigrecords import read_rig_records
+    from wl_xsavefile.events.rigrecords import read_rig_records
 
     row = {"kind": "next_block", "by": {"kind": "member", "name": "jw"}, "at": 1773478801.0, "at_local": "x",
            "trial_index": 4, "event_code": None, "run": 0, "block": "Alone", "to": "Fade-in", "dropped": None,
@@ -288,7 +288,7 @@ def test_a_change_that_widens_the_pool_keeps_the_suggestion_it_answers():
     names the one it remakes. Both stay in the row's detail."""
     import json
 
-    from wl_xpreproc.events.rigrecords import acts, change_fields
+    from wl_xsavefile.events.rigrecords import acts, change_fields
 
     rows = [{"name": "pool", "kind": "set", "change": 9, "was": ["a"], "now": ["a", "b"], "event_code": 4130,
              "sequence": 3, "suggestion": 4},
@@ -304,7 +304,7 @@ def test_a_change_that_widens_the_pool_keeps_the_suggestion_it_answers():
 def test_the_console_settings_kinds_are_known():
     """wl-xcon's `form`, `shaping` and `withdrawn` (its `record.KINDS` at `293a66e1`): a form is a person's act, a
     shaping row is not, a withdrawal changes nothing, and its stager is published by kind only (D2)."""
-    from wl_xpreproc.events.rigrecords import acts, change_fields
+    from wl_xsavefile.events.rigrecords import acts, change_fields
 
     common = {"at": 1773478801.0, "at_local": "2026-03-14T10:00:01+01:00", "run": 0, "by": MEMBER}
     staged_by = {"kind": "member", "name": "Ada Staged", "account": "ada@lab"}
@@ -329,7 +329,7 @@ def test_the_console_settings_kinds_are_known():
 
 
 def test_a_revert_of_the_switch_is_a_shaping_row_with_its_moment():
-    from wl_xpreproc.events.rigrecords import acts, change_fields
+    from wl_xsavefile.events.rigrecords import acts, change_fields
 
     fields, problems = change_fields([json.dumps({"change": 11, "kind": "shaping", "name": "shaping", "moment": 0,
                                                   "was": "full", "now": "on", "event_code": None})])
@@ -337,7 +337,7 @@ def test_a_revert_of_the_switch_is_a_shaping_row_with_its_moment():
 
 
 def test_a_staged_by_it_cannot_read_is_none_and_said_once():
-    from wl_xpreproc.events.rigrecords import change_fields
+    from wl_xsavefile.events.rigrecords import change_fields
 
     rows = [{"name": "a", "kind": "withdrawn", "staged_by": "Ada"}, {"name": "b", "kind": "withdrawn",
                                                                       "staged_by": "Ada"}]
@@ -348,8 +348,8 @@ def test_a_staged_by_it_cannot_read_is_none_and_said_once():
 
 
 def test_a_form_is_counted_as_an_act_wherever_the_count_is_described():
-    from wl_xpreproc.contracts.nwb_description import TrainingRecords
-    from wl_xpreproc.contracts.protocol import ListedTrainingRecords
+    from wl_xsavefile.contracts.nwb_description import TrainingRecords
+    from wl_xsavefile.contracts.protocol import ListedTrainingRecords
 
     assert "a form" in TrainingRecords.__doc__ and "a form" in ListedTrainingRecords.__doc__
 
@@ -361,7 +361,7 @@ def test_an_unknown_kinds_actor_field_is_published_by_kind_only_in_a_change():
     """The no-names rule does not wait for each actor-bearing field to be named: any mapping value carrying a
     `name` or an `account`, in any kind's detail and at any depth, is reduced to `{"kind": ...}` (the final
     review's I2)."""
-    from wl_xpreproc.events.rigrecords import change_fields
+    from wl_xsavefile.events.rigrecords import change_fields
 
     rows = [{"name": "a", "kind": "mystery", "by2": _STAGED, "keep": {"x": 1}},
             {"name": "b", "kind": "form", "nested": {"deeper": [{"who": {"name": "Ada Staged"}}, _STAGED]}},
@@ -374,7 +374,7 @@ def test_an_unknown_kinds_actor_field_is_published_by_kind_only_in_a_change():
 
 
 def test_an_unknown_kinds_actor_field_is_published_by_kind_only_in_a_control(tmp_path):
-    from wl_xpreproc.events.rigrecords import read_rig_records
+    from wl_xsavefile.events.rigrecords import read_rig_records
 
     line = _control("mystery", by2=_STAGED, where={"who": [_STAGED]}, ml=0.1)
     (control,) = read_rig_records(_record(tmp_path, controls=[line])).controls
@@ -390,7 +390,7 @@ def test_a_kind_that_is_null_or_empty_is_said_once():
     one note says how many, beside the unknown-kind one."""
     import json
 
-    from wl_xpreproc.events.rigrecords import change_fields
+    from wl_xsavefile.events.rigrecords import change_fields
 
     rows = [{"name": "a", "kind": None, "change": 1}, {"name": "b", "kind": "", "change": 2},
             {"name": "c", "kind": "set", "change": 3}]
@@ -406,7 +406,7 @@ def test_a_kiosk_day_keeps_its_own_days_rows_naming_no_one_and_a_settings_value_
     each actor is kept by kind only, in the line too; a setting's value is
     kept whole though it is a mapping with a `name`. A rig's rows (no window)
     are returned as read (the kiosk intake's Task 8 fix round 1)."""
-    from wl_xpreproc.events.rigrecords import kiosk_day_rows
+    from wl_xsavefile.events.rigrecords import kiosk_day_rows
 
     actor = {"kind": "person", "name": "staff-1", "account": "staff-account-1"}
     rows = [(number, json.dumps(row), row) for number, row in enumerate([
@@ -427,3 +427,120 @@ def test_a_kiosk_day_keeps_its_own_days_rows_naming_no_one_and_a_settings_value_
     assert problems == ["parameter_changes.jsonl line 4: names no instant, so on a kiosk it is on no lab day and is "
                         "left out"]
     assert kiosk_day_rows(rows, None, "parameter_changes.jsonl", problems) == rows
+
+
+# --- no person's name in published text (design spec `2026-12-24-rewards-and-tokens-design.md`, goal 1)
+
+PERSON = {"kind": "member", "name": "Example Person", "account": "example.person@lab", "issuer": "https://wl.works",
+          "token_id": "tok-9"}
+
+
+def test_people_are_every_box_and_member_actors_name_and_account_at_any_depth():
+    """A system actor (`pump`) is a part of the rig, a mapping with a name but
+    no actor's kind is a setting's value, and a name two kinds share is a
+    person's."""
+    from wl_xsavefile.events.rigrecords import people
+
+    rows = [{"by": PERSON}, {"asked": [{"by": {"kind": "box", "name": "Ann"}}]},
+            {"by": {"kind": "system", "name": "pump"}}, {"now": {"name": "disc"}},
+            {"by": {"kind": "member", "name": "Ann", "account": None}}, {"by": {"kind": "box", "name": "  "}},
+            {"by": {"kind": "box", "name": ""}}, {"by": {"kind": "person", "name": "staff-1"}}]
+    assert people(rows) == {"Example Person": "member", "example.person@lab": "member", "Ann": "person",
+                            "staff-1": "person"}
+
+
+def test_a_name_is_replaced_by_its_kind_wherever_it_stands_as_a_whole_word():
+    from wl_xsavefile.events.rigrecords import without_people
+
+    who = {"Example Person": "member", "Ann": "box", "Ann Example": "member", "a.b@lab": "member"}
+    assert without_people("paid out by Example Person (wl.works)", who) == "paid out by member (wl.works)"
+    assert without_people("Annex, JoAnn, Ann's and ann", who) == "Annex, JoAnn, box's and ann"
+    assert without_people("Ann Example, then Ann", who) == "member, then box"  # the longest name first
+    assert without_people("told a.b@lab, not axb@lab", who) == "told member, not axb@lab"
+    assert without_people({"Ann": ["Ann", 3, None, True, {"why": "by Ann"}]}, who) == {
+        "Ann": ["box", 3, None, True, {"why": "by box"}]}
+    assert without_people("by the rig (pump process)", who) == "by the rig (pump process)"
+
+
+def test_a_replaced_name_is_never_replaced_again_and_an_empty_one_replaces_nothing():
+    from wl_xsavefile.events.rigrecords import without_people
+
+    assert without_people("by Ann", {"Ann": "member", "member": "box"}) == "by member"
+    assert without_people("by  someone", {"": "box", " ": "box"}) == "by  someone"
+    assert without_people("by Ann", {}) == "by Ann"
+
+
+def test_a_pay_outs_reason_names_its_person_by_kind_only(tmp_path):
+    """wl-xcon writes `paid out by {by}` (`wl_xcon/exchange.py::PAID_OUT`), a
+    member printing as their name and `(wl.works)`. The stored line stays as
+    written on a rig."""
+    from wl_xsavefile.events.rigrecords import read_rig_records
+
+    line = _control("payout", by=PERSON, event_code=4148, trial_number=4, spent=5, kept=0, ml=0.5, doses=10,
+                    size="exchange", completed=3, reason="paid out by Example Person (wl.works)")
+    (control,) = read_rig_records(_record(tmp_path, controls=[line])).controls
+    assert json.loads(control.detail)["reason"] == "paid out by member (wl.works)"
+    assert (control.by_name, control.row) == ("Example Person", line)
+
+
+def test_a_name_only_in_another_rows_text_is_replaced_too(tmp_path):
+    """A note that names someone, whose own act is in another file's row."""
+    from wl_xsavefile.events.rigrecords import read_rig_records
+
+    record = _record(tmp_path, changes=[_change(by=PERSON, now="Example Person")],
+                     controls=[_control("note", event_code=None, text="Example Person adjusted the chair")])
+    records = read_rig_records(record)
+    assert json.loads(records.controls[0].detail) == {"text": "member adjusted the chair"}
+    # A setting's value is the setting's, never a person.
+    assert json.loads(records.changes[0].now) == "Example Person"
+
+
+def test_a_change_rows_detail_names_no_one():
+    from wl_xsavefile.events.rigrecords import change_fields
+
+    row = _change(kind="clear", change=1, why="asked by Example Person", block="Ann")
+    (fields,), problems = change_fields([row], {"Example Person": "member"})
+    assert json.loads(fields.detail) == {"why": "asked by member", "block": "Ann"} and problems == []
+
+
+def test_the_names_of_all_four_files_are_collected(tmp_path):
+    from wl_xsavefile.events.rigrecords import session_people
+
+    record = _record(tmp_path, changes=[_change(by={"kind": "box", "name": "One"}), "{torn"],
+                     controls=[_control(by={"kind": "box", "name": "Two"})])
+    (tmp_path / "xcon" / "warnings.jsonl").write_text(
+        json.dumps({"code": "x", "by": {"kind": "box", "name": "Three"}}) + "\n")
+    (tmp_path / "xcon" / "runs.jsonl").write_text(json.dumps(
+        {"event": "end", "run": 0, "block_ends": [{"by": {"kind": "box", "name": "Four"}}]}) + "\n[1]\n")
+    assert set(session_people(record)) == {"One", "Two", "Three", "Four"}
+    assert session_people(tmp_path / "nothing") == {}
+
+
+def test_a_kiosk_days_kept_line_names_no_one_in_its_text():
+    """A staff member's name is never stored for a kiosk, so its line's own
+    text is cleaned too; a setting's value and what the row is are kept."""
+    from wl_xsavefile.events.rigrecords import kiosk_day_rows
+
+    row = {"kind": "note", "name": "Ann", "at": 100.0, "text": "Ann was here", "now": "Ann"}
+    (_line, text, kept), = kiosk_day_rows([(1, json.dumps(row), row)], (0.0, 200.0), "controls.jsonl", [],
+                                          frozenset({"now"}), {"Ann": "box", "note": "box"})
+    assert kept["text"] == "box was here" and (kept["kind"], kept["now"]) == ("note", "Ann")
+    assert json.loads(text) == kept
+
+
+def test_a_name_that_is_also_a_blocks_or_sizes_word_leaves_those_fields_as_written(tmp_path):
+    """The fields that are the task's own words, in a control's detail and in a
+    kiosk day's kept change line; the sentence beside them is still cleaned."""
+    from wl_xsavefile.events.rigrecords import kiosk_day_rows, read_rig_records
+
+    by = {"kind": "box", "name": "easy"}
+    xcon = tmp_path / "xcon"
+    xcon.mkdir()
+    (xcon / "controls.jsonl").write_text(json.dumps(
+        {"kind": "drum", "by": by, "at": 1.0, "block": "easy", "scope": "easy", "size": "easy",
+         "reason": "asked by easy"}) + "\n")
+    (control,) = read_rig_records(tmp_path).controls
+    assert json.loads(control.detail) == {"block": "easy", "scope": "easy", "size": "easy", "reason": "asked by box"}
+    row = {"name": "x", "at": 1.0, "by": by, "block": "easy", "from": "easy", "to": "easy", "said": "asked by easy"}
+    ((_line, _text, kept),) = kiosk_day_rows([(1, "", row)], (0.0, 2.0), "changes", [], people={"easy": "box"})
+    assert kept == {**row, "by": {"kind": "box"}, "said": "asked by box"}

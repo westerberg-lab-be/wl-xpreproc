@@ -4,7 +4,7 @@ section 4)."""
 
 from __future__ import annotations
 
-from wl_xpreproc.contracts.events import DecodeError, Escape, Marker, PayloadEvent, SimpleEvent
+from wl_xsavefile.contracts.events import DecodeError, Escape, Marker, PayloadEvent, SimpleEvent
 
 EVERYTHING = [(-1.0, 1e9)]
 
@@ -18,7 +18,7 @@ def _marker(time_s: float, marker: Marker) -> SimpleEvent:
 
 
 def _rows(decoded, bounds=EVERYTHING):
-    from wl_xpreproc.nwb.event_rows import stream_rows
+    from wl_xsavefile.nwb.event_rows import stream_rows
 
     return stream_rows(decoded, bounds)
 
@@ -80,3 +80,12 @@ def test_stream_index_counts_the_session_not_the_file():
 
     assert [row["stream_index"] for row in rows] == [3, 4, 5]
     assert [row["in_trial"] for row in rows] == [2, 2, 2]
+
+
+def test_the_token_codes_are_named_and_other_task_codes_keep_their_number():
+    """Design spec `2026-12-24-rewards-and-tokens-design.md` goal 7."""
+    rows = _rows([SimpleEvent(1.0 + place, code) for place, code in enumerate((4146, 4147, 4148, 4149, 256, 4150))])
+
+    assert [(row["event_type"], row["code"]) for row in rows] == [
+        ("TOKEN_GAINED", 4146), ("TOKEN_LOST", 4147), ("TOKEN_EXCHANGED", 4148), ("HAND_TOKEN", 4149),
+        ("CODE_256", 256), ("CODE_4150", 4150)]

@@ -7,8 +7,8 @@ from __future__ import annotations
 import datetime
 import json
 
-from wl_xpreproc.ingest.kiosk import build_day_copy, check_animal
-from wl_xpreproc.synth.kiosk import KIOSK_SPEC, write_kiosk_session
+from wl_xsavefile.ingest.kiosk import build_day_copy, check_animal
+from wl_xsavefile.synth.kiosk import KIOSK_SPEC, write_kiosk_session
 
 
 def _rows(path):
@@ -16,7 +16,7 @@ def _rows(path):
 
 
 def test_lab_time_reads_the_kiosk_words_on_a_kiosk_day(tmp_path):
-    from wl_xpreproc.timebase.labtime import read_clock_rows, read_lab_timeline
+    from wl_xsavefile.timebase.labtime import read_clock_rows, read_lab_timeline
 
     kiosk = write_kiosk_session(tmp_path / "in", KIOSK_SPEC)
     _, manifest = check_animal(kiosk, kiosk / "monkA", verify=True)

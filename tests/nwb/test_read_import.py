@@ -11,7 +11,7 @@ HEAVY = {"datajoint", "pynwb", "hdmf", "pandas", "spikeinterface", "numba", "tor
 
 
 def test_the_reader_imports_nothing_heavy():
-    probe = ("import sys; import wl_xpreproc.nwb.read; "
+    probe = ("import sys; import wl_xsavefile.nwb.read; "
              f"print(sorted(m for m in sys.modules if m.split('.')[0] in {sorted(HEAVY)!r}))")
     out = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=True)
 

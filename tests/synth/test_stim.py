@@ -1,6 +1,6 @@
 import pytest
 
-from wl_xpreproc.synth.stim import (
+from wl_xsavefile.synth.stim import (
     AMP_SETTLE_BIT,
     CHARGE_RECOVERY_BIT,
     COMPLIANCE_BIT,

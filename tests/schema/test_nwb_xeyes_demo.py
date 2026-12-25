@@ -15,7 +15,7 @@ from __future__ import annotations
 import pytest
 
 from tests.identities import new_animal
-from wl_xpreproc.contracts.paths import XEYES_SYSTEM
+from wl_xsavefile.contracts.paths import XEYES_SYSTEM
 
 PROFILES = ("xeyes", "xeyes-1000")
 EYES = ("left", "right")
@@ -23,7 +23,7 @@ EYES = ("left", "right")
 
 @pytest.fixture(scope="module")
 def daemon_module(dj_conn, prefix):
-    from wl_xpreproc import daemon
+    from wl_xsavefile import daemon
 
     daemon.activate_all(prefix=prefix)
     return daemon
@@ -35,13 +35,13 @@ def built(daemon_module, prefix, tmp_path_factory):
     each positioned, accepted and built. Deleted when the module ends."""
     from tests.schema.test_nwb_probes import _canonical, _position_each_probe
     from tests.schema.test_xeyes_calibration import HOLDS_PX, _true, _with_dots
-    from wl_xpreproc.contracts.paths import SessionLayout
-    from wl_xpreproc.ingest import watcher
-    from wl_xpreproc.ingest.watcher import scan_once
-    from wl_xpreproc.nwb.build import build
-    from wl_xpreproc.schema import ingest, pipeline
-    from wl_xpreproc.synth.recipe import RECIPES, SessionRecipe
-    from wl_xpreproc.synth.session import generate_session
+    from wl_xsavefile.contracts.paths import SessionLayout
+    from wl_xsavefile.ingest import watcher
+    from wl_xsavefile.ingest.watcher import scan_once
+    from wl_xsavefile.nwb.build import build
+    from wl_xsavefile.schema import ingest, pipeline
+    from wl_xsavefile.synth.recipe import RECIPES, SessionRecipe
+    from wl_xsavefile.synth.session import generate_session
 
     targets = [_true(hold) for hold in HOLDS_PX]
     landed = {}
@@ -77,8 +77,8 @@ def _one(built, profile):
 
 @pytest.mark.parametrize("profile", PROFILES)
 def test_it_lands_through_the_watcher(built, profile):
-    from wl_xpreproc.ingest.watcher import Outcome
-    from wl_xpreproc.schema import core
+    from wl_xsavefile.ingest.watcher import Outcome
+    from wl_xsavefile.schema import core
 
     _recipe, outcome, key, _result = _one(built, profile)
     assert outcome is Outcome.INGESTED
@@ -93,7 +93,7 @@ def test_the_pass_reports_no_error_for_either_session(built):
 
 @pytest.mark.parametrize("profile", PROFILES)
 def test_it_is_timed_by_its_barcodes(built, profile):
-    from wl_xpreproc.schema import core, timebase
+    from wl_xsavefile.schema import core, timebase
 
     recipe, _outcome, key, _result = _one(built, profile)
     fit = (timebase.SystemTimebase & key & {"system": XEYES_SYSTEM}).fetch1()
@@ -104,7 +104,7 @@ def test_it_is_timed_by_its_barcodes(built, profile):
 
 @pytest.mark.parametrize("profile", PROFILES)
 def test_its_cross_check_is_within_the_bound(built, profile):
-    from wl_xpreproc.schema import timebase
+    from wl_xsavefile.schema import timebase
 
     recipe, _outcome, key, _result = _one(built, profile)
     (row,) = (timebase.XeyesCrossCheck & key).to_dicts()
@@ -115,7 +115,7 @@ def test_its_cross_check_is_within_the_bound(built, profile):
 
 @pytest.mark.parametrize("profile", PROFILES)
 def test_it_is_calibrated_from_its_dots(built, profile):
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     _recipe, _outcome, key, _result = _one(built, profile)
     assert eye.eye_system(key) == XEYES_SYSTEM
@@ -131,7 +131,7 @@ def test_it_is_calibrated_from_its_dots(built, profile):
 def test_it_is_masked_and_detected(built, profile):
     """Every mask and every detection of the session is computed, none refused: at 1000 a second too, where
     U'n'Eye reads each piece halved to the 500 a second it was trained at."""
-    from wl_xpreproc.schema import detect
+    from wl_xsavefile.schema import detect
 
     _recipe, _outcome, key, _result = _one(built, profile)
     masks = (detect.EyeValidity & key).to_dicts()
@@ -152,23 +152,23 @@ def test_its_file_is_built_at_the_newest_layout(built, profile):
     watcher dates every synthetic session at `SYNTH_EPOCH`, which is in the future, and nwbinspector calls a future
     `session_start_time` critical (`synth/recipe.py`'s `rig_clock_shift_s` note), so the build marks it `invalid`.
     Anything else that blocks is a finding."""
-    from wl_xpreproc.nwb.layout import LAYOUT
-    from wl_xpreproc.nwb.read import layout_of
-    from wl_xpreproc.nwb.read_layouts.declared import findings, load
-    from wl_xpreproc.nwb.validate import blocks
+    from wl_xsavefile.nwb.layout import LAYOUT
+    from wl_xsavefile.nwb.read import layout_of
+    from wl_xsavefile.nwb.read_layouts.declared import findings, load
+    from wl_xsavefile.nwb.validate import blocks
 
     _recipe, _outcome, _key, result = _one(built, profile)
     assert result.status in ("written", "invalid"), result.reason
     assert result.path.is_file()
     assert [finding["check"] for finding in result.findings if blocks(finding)] in (
         [], ["check_session_start_time_future_date"])
-    assert layout_of(result.path) == LAYOUT == 3
+    assert layout_of(result.path) == LAYOUT == 6
     assert findings(result.path, load(LAYOUT)) == []
 
 
 @pytest.mark.parametrize("profile", PROFILES)
 def test_it_is_listed_with_its_tracker(built, profile):
-    from wl_xpreproc.listing.entry import session_entry
+    from wl_xsavefile.listing.entry import session_entry
 
     _recipe, _outcome, key, _result = _one(built, profile)
     assert session_entry(key)["eye_system"] == XEYES_SYSTEM

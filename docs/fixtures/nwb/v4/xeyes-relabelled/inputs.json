@@ -1,0 +1,17 @@
+{
+ "about": "the same activation as the case it is of, built again: what the package's rename (2026-12-24) moved in a file, and nothing else",
+ "activation_id": 0,
+ "case": "xeyes-relabelled",
+ "frozen_on": "2026-12-24",
+ "layout": 4,
+ "montage_id": "0",
+ "session_datetime": "2024-02-04T09:00:00+00:00",
+ "spec": {
+  "kind": "relabelled",
+  "layout": 4,
+  "of": "xeyes"
+ },
+ "subject": "frzxey01",
+ "supersedes_activation_id": null,
+ "wl_xsavefile_commit": "b13072afbb0221ee388e44dc539671b4bc35ae00"
+}

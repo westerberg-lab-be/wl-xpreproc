@@ -27,7 +27,7 @@ _FOLDERS = ("a_g0/a_g0_t0.nidq.bin", *(f"a_g0/a_g0_imec0/{name}" for name in _PR
     # A run named for a probe is not one.
     (("imec_test_g0/imec_test_g0_t0.nidq.bin", "imec_test_g0/imec_test_g0_t0.nidq.meta"), [])])
 def test_what_no_probe_was_read_from(tmp_path, files, unmatched):
-    from wl_xpreproc.ephys.spikeglx_probes import unmatched_probe_files
+    from wl_xsavefile.ephys.spikeglx_probes import unmatched_probe_files
 
     for name in files:
         path = tmp_path / name

@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from tests.xeyes_goldens import GOLDEN
-from wl_xpreproc.contracts.paths import OPENIRIS_SYSTEM, XEYES_SYSTEM
+from wl_xsavefile.contracts.paths import OPENIRIS_SYSTEM, XEYES_SYSTEM
 
 EYES = ("left", "right")
 FILE_EYE = {"left": "Left", "right": "Right"}
@@ -20,9 +20,9 @@ DROPPED = (40, 41, 42, 300)
 
 def _openiris_file(tmp_path):
     """A synthetic eye session's OpenIris recording, with frames dropped."""
-    from wl_xpreproc.synth.ohdpi import write_ohdpi
-    from wl_xpreproc.synth.recipe import RECIPES
-    from wl_xpreproc.synth.timeline import build_timeline
+    from wl_xsavefile.synth.ohdpi import write_ohdpi
+    from wl_xsavefile.synth.recipe import RECIPES
+    from wl_xsavefile.synth.timeline import build_timeline
 
     recipe = RECIPES["eye"].model_copy(update={"ohdpi_dropped_frames": DROPPED})
     directory = tmp_path / OPENIRIS_SYSTEM
@@ -31,9 +31,9 @@ def _openiris_file(tmp_path):
 
 
 def test_an_openiris_piece_reads_what_the_file_reads(tmp_path):
-    from wl_xpreproc.eye.gaze import purkinje_vector
-    from wl_xpreproc.eye.ohdpi import read_ohdpi, read_tracker_loss
-    from wl_xpreproc.eye.piece import OhdpiPiece
+    from wl_xsavefile.eye.gaze import purkinje_vector
+    from wl_xsavefile.eye.ohdpi import read_ohdpi, read_tracker_loss
+    from wl_xsavefile.eye.piece import OhdpiPiece
 
     path = _openiris_file(tmp_path)
     piece = OhdpiPiece(path)
@@ -56,15 +56,15 @@ def test_an_openiris_piece_reads_what_the_file_reads(tmp_path):
 
 
 def test_eye_piece_opens_an_openiris_piece_by_its_file_name(tmp_path):
-    from wl_xpreproc.eye.piece import OhdpiPiece, eye_piece
+    from wl_xsavefile.eye.piece import OhdpiPiece, eye_piece
 
     path = _openiris_file(tmp_path)
     assert eye_piece(tmp_path, OPENIRIS_SYSTEM, path.name) == OhdpiPiece(path)
 
 
 def test_eye_piece_opens_an_xeyes_piece_by_its_segment_id():
-    from wl_xpreproc.eye.piece import eye_piece
-    from wl_xpreproc.eye.xeyes import open_recording
+    from wl_xsavefile.eye.piece import eye_piece
+    from wl_xsavefile.eye.xeyes import open_recording
 
     session_dir = GOLDEN["500"].parent
     piece = eye_piece(session_dir, XEYES_SYSTEM, "1/0")
@@ -77,7 +77,7 @@ def test_eye_piece_opens_an_xeyes_piece_by_its_segment_id():
 
 
 def test_eye_piece_refuses_a_piece_the_recording_does_not_have():
-    from wl_xpreproc.eye.piece import eye_piece
+    from wl_xsavefile.eye.piece import eye_piece
 
     with pytest.raises(ValueError, match="1/7"):
         eye_piece(GOLDEN["500"].parent, XEYES_SYSTEM, "1/7")
@@ -86,9 +86,9 @@ def test_eye_piece_refuses_a_piece_the_recording_does_not_have():
 
 
 def test_both_adapters_key_pupil_by_pupil_columns(tmp_path):
-    from wl_xpreproc.eye.ohdpi import read_columns
-    from wl_xpreproc.eye.piece import EyePiece, OhdpiPiece, eye_piece
-    from wl_xpreproc.nwb.eye import PUPIL_COLUMNS
+    from wl_xsavefile.eye.ohdpi import read_columns
+    from wl_xsavefile.eye.piece import EyePiece, OhdpiPiece, eye_piece
+    from wl_xsavefile.nwb.eye import PUPIL_COLUMNS
 
     path = _openiris_file(tmp_path)
     openiris = OhdpiPiece(path)
@@ -112,9 +112,9 @@ def test_both_adapters_key_pupil_by_pupil_columns(tmp_path):
 def test_the_gaze_functions_read_an_xeyes_piece():
     """`gaze_trace`, `tracking_loss_fraction` and `hold_inputs` take an `EyePiece`: they read its `fine` and its
     `loss`, whichever tracker it is."""
-    from wl_xpreproc.eye.calibration import CalibrationMap, CalibrationModel
-    from wl_xpreproc.eye.gaze import gaze_trace, hold_inputs, measured_rows, tracking_loss_fraction
-    from wl_xpreproc.eye.piece import eye_piece
+    from wl_xsavefile.eye.calibration import CalibrationMap, CalibrationModel
+    from wl_xsavefile.eye.gaze import gaze_trace, hold_inputs, measured_rows, tracking_loss_fraction
+    from wl_xsavefile.eye.piece import eye_piece
 
     piece = eye_piece(GOLDEN["500"].parent, XEYES_SYSTEM, "1/0")
     shift = CalibrationMap(model=CalibrationModel.AFFINE, x=(1.0, 1.0, 0.0), y=(-1.0, 0.0, 1.0),

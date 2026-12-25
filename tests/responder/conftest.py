@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import pytest
 
-from wl_xpreproc.ingest.watcher import scan_once
-from wl_xpreproc.schema import ingest
-from wl_xpreproc.synth.recipe import CI_RECIPE
-from wl_xpreproc.synth.session import generate_session
+from wl_xsavefile.ingest.watcher import scan_once
+from wl_xsavefile.schema import ingest
+from wl_xsavefile.synth.recipe import CI_RECIPE
+from wl_xsavefile.synth.session import generate_session
 
 
 @pytest.fixture

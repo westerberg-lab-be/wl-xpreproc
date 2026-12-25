@@ -9,21 +9,21 @@ import pytest
 
 from tests.identities import new_animal, new_serial
 from tests.positions import before_t0, land, passed, put
-from wl_xpreproc.contracts.paths import SessionLayout
+from wl_xsavefile.contracts.paths import SessionLayout
 
 AT = datetime.datetime(2026, 12, 23, 11, 30, tzinfo=datetime.UTC)
 
 
 @pytest.fixture(scope="module")
 def daemon_module(dj_conn, prefix):
-    from wl_xpreproc import daemon
+    from wl_xsavefile import daemon
 
     daemon.activate_all(prefix=prefix)
     return daemon
 
 
 def _status(key) -> tuple:
-    from wl_xpreproc.listing.entry import session_entry
+    from wl_xsavefile.listing.entry import session_entry
 
     entry = session_entry(key)
     return entry["positions_status"], None if entry["montages"] is None else len(entry["montages"])
@@ -31,7 +31,7 @@ def _status(key) -> tuple:
 
 def _unread(key) -> int:
     """How many `probe_files_unread` flags the listing gives the session."""
-    from wl_xpreproc.listing.entry import session_entry
+    from wl_xsavefile.listing.entry import session_entry
 
     return [flag["code"] for flag in session_entry(key)["flags"]].count("probe_files_unread")
 
@@ -39,7 +39,7 @@ def _unread(key) -> int:
 def _spikeglx(key):
     from pathlib import Path
 
-    from wl_xpreproc.schema import ingest
+    from wl_xsavefile.schema import ingest
 
     return Path((ingest.Ingestion & key).fetch1("session_dir")) / "spikeglx"
 
@@ -75,8 +75,8 @@ def derived(daemon_module, prefix, tmp_path_factory):
     put(keys["positioned"], [{"serial": new_serial(), "insertion_number": 1,
                               "inserted_at": before_t0(keys["positioned"])}], prefix=prefix)
     put(keys["emptied"], [], prefix=prefix)
-    from wl_xpreproc.montage.stage import derive_session
-    from wl_xpreproc.schema import core, ephys
+    from wl_xsavefile.montage.stage import derive_session
+    from wl_xsavefile.schema import core, ephys
 
     assert len(core.RejectedSegment & keys["rejected"]) == 1 and len(core.Segment & keys["rejected"]
                                                                      & {"system": "spikeglx"}) == 1
@@ -104,15 +104,15 @@ def test_probe_files_that_were_not_read_are_flagged(derived):
 
 def test_an_ni_only_session_gets_its_file_without_positions(daemon_module, prefix, tmp_path_factory, monkeypatch):
     from tests.positions import job
-    from wl_xpreproc.contracts.manifest import SessionManifest
-    from wl_xpreproc.contracts.protocol import MetadataBundle
-    from wl_xpreproc.ingest import landing, watcher
-    from wl_xpreproc.nwb.build import build
-    from wl_xpreproc.nwb.validate import blocks
-    from wl_xpreproc.responder.jobs import accept
-    from wl_xpreproc.schema import pipeline, timebase
-    from wl_xpreproc.synth.recipe import CI_RECIPE, SessionRecipe
-    from wl_xpreproc.synth.session import generate_session, write_done_marker
+    from wl_xsavefile.contracts.manifest import SessionManifest
+    from wl_xsavefile.contracts.protocol import MetadataBundle
+    from wl_xsavefile.ingest import landing, watcher
+    from wl_xsavefile.nwb.build import build
+    from wl_xsavefile.nwb.validate import blocks
+    from wl_xsavefile.responder.jobs import accept
+    from wl_xsavefile.schema import pipeline, timebase
+    from wl_xsavefile.synth.recipe import CI_RECIPE, SessionRecipe
+    from wl_xsavefile.synth.session import generate_session, write_done_marker
 
     root = tmp_path_factory.mktemp("ni-only")
     recipe = SessionRecipe.model_validate({**CI_RECIPE.model_dump(), "systems": ["syncbox", "spikeglx"], "runs": True,

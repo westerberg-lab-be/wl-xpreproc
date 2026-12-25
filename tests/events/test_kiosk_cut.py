@@ -10,11 +10,11 @@ from __future__ import annotations
 
 import datetime
 
-from wl_xpreproc.contracts.events import DecodeError, Escape, Marker, PayloadEvent, SimpleEvent, decode_stream
-from wl_xpreproc.events.kiosk import CutCounts, cut_for_day, day_trial_numbers, read_numbered
-from wl_xpreproc.ingest.kiosk import build_day_copy, check_animal
-from wl_xpreproc.synth.kiosk import KIOSK_SPEC, write_kiosk_session
-from wl_xpreproc.timebase.clock import syncbox_codes
+from wl_xsavefile.contracts.events import DecodeError, Escape, Marker, PayloadEvent, SimpleEvent, decode_stream
+from wl_xsavefile.events.kiosk import CutCounts, cut_for_day, day_trial_numbers, read_numbered
+from wl_xsavefile.ingest.kiosk import build_day_copy, check_animal
+from wl_xsavefile.synth.kiosk import KIOSK_SPEC, write_kiosk_session
+from wl_xsavefile.timebase.clock import syncbox_codes
 
 DAY1, DAY2 = datetime.date(2027, 3, 14), datetime.date(2027, 3, 15)
 

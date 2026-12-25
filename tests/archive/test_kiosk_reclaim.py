@@ -8,7 +8,7 @@ drinker) under the four keys `tests/ingest/test_kiosk_scan.py` lands it under,
 in the database the whole suite shares, so the fixture deletes those sessions
 before and after each test. A day copy is made ready to free as
 `tests/cli/test_reclaim_and_rehydrate.py::_ready` makes a rig session ready:
-archived by `wlxpp archive`, its timing resolved, and forced, since no
+archived by `wlxsf archive`, its timing resolved, and forced, since no
 canonical NWB is built here.
 """
 
@@ -21,12 +21,12 @@ import pytest
 
 from tests.cli.test_reclaim_and_rehydrate import _timing, _verdict
 from tests.ingest.test_kiosk_scan import DAY1, DAY2, DAY_TIMES, KEYS, _forget_the_kiosk_sessions
-from wl_xpreproc.cli.main import main
-from wl_xpreproc.contracts.kiosk import KIOSK_ANIMALS_DIRNAME
-from wl_xpreproc.ingest.kiosk import day_root
-from wl_xpreproc.ingest.watcher import scan_once
-from wl_xpreproc.schema import archive, ingest
-from wl_xpreproc.synth.kiosk import KIOSK_SPEC, write_kiosk_session
+from wl_xsavefile.cli.main import main
+from wl_xsavefile.contracts.kiosk import KIOSK_ANIMALS_DIRNAME
+from wl_xsavefile.ingest.kiosk import day_root
+from wl_xsavefile.ingest.watcher import scan_once
+from wl_xsavefile.schema import archive, ingest
+from wl_xsavefile.synth.kiosk import KIOSK_SPEC, write_kiosk_session
 
 SID = KIOSK_SPEC.session_id
 NO_DRINKER = dataclasses.replace(KIOSK_SPEC, drinker=None)
@@ -61,7 +61,7 @@ def kiosk(tmp_path, dj_conn, prefix):
         scan_once(root, prefix=prefix)
         nas_root = tmp_path.resolve() / "nas"
         nas_root.mkdir()
-        (nas_root / ".wlxpp-archive-share").touch()  # `archive/stage.py::SHARE_MARKER`
+        (nas_root / ".wlxsf-archive-share").touch()  # `archive/stage.py::SHARE_MARKER`
         made.append(kiosk_dir)
         return root, kiosk_dir, nas_root
 
@@ -101,8 +101,8 @@ def _all_ready(root, nas_root, prefix, *, but=()):
 def _refused_and_untouched(kiosk_dir, nas_root, prefix):
     """`free_kiosk` refuses, the kiosk folder is as it was, and nothing is
     recorded. Returns the refusal's message."""
-    from wl_xpreproc.archive.kiosk import free_kiosk
-    from wl_xpreproc.archive.scratch import Refused
+    from wl_xsavefile.archive.kiosk import free_kiosk
+    from wl_xsavefile.archive.scratch import Refused
 
     before = _files(kiosk_dir)
     with pytest.raises(Refused) as refused:
@@ -120,8 +120,8 @@ def test_each_lab_day_of_an_animal_archives_to_its_own_artifact(kiosk, prefix):
     """Both of an animal's day copies are folders named by the kiosk's session
     id, so an artifact named by the folder alone would put the second day over
     the first, and the first day's row would describe the second day's bytes."""
-    from wl_xpreproc.archive.proof import prove_artifact
-    from wl_xpreproc.archive.scratch import recorded_artifact, recorded_digests
+    from wl_xsavefile.archive.proof import prove_artifact
+    from wl_xsavefile.archive.scratch import recorded_artifact, recorded_digests
 
     root, _kiosk_dir, nas_root = kiosk()
     _archive(root, nas_root, "monkA", DAY1, prefix)
@@ -139,8 +139,8 @@ def test_a_day_copys_kiosk_folder_is_verified_against_its_marker(kiosk, prefix):
     """The copy holds the kiosk's shared `kiosk/` with its `DONE`, as it holds
     each system's: archiving verifies its files against that marker, so what
     the archive recorded of them is what freeing the kiosk folder compares."""
-    from wl_xpreproc.archive.scratch import recorded_digests
-    from wl_xpreproc.contracts.done import blake3_file
+    from wl_xsavefile.archive.scratch import recorded_digests
+    from wl_xsavefile.contracts.done import blake3_file
 
     root, kiosk_dir, nas_root = kiosk()
     _archive(root, nas_root, "monkB", DAY1, prefix)
@@ -170,7 +170,7 @@ def test_a_day_copy_whose_kiosk_file_no_longer_matches_its_marker_is_not_archive
 
 
 def test_kept_while_an_animal_day_is_unarchived(kiosk, prefix):
-    from wl_xpreproc.archive.kiosk import kiosk_blockers
+    from wl_xsavefile.archive.kiosk import kiosk_blockers
 
     root, kiosk_dir, nas_root = kiosk()
     _all_ready(root, nas_root, prefix, but={("monkB", DAY2)})
@@ -187,7 +187,7 @@ def test_kept_while_an_animal_is_quarantined(kiosk, prefix):
         trials = kiosk_dir / "monkA" / "xcon" / "trials.jsonl"
         trials.write_bytes(trials.read_bytes().replace(b"correct", b"CORRECT", 1))
 
-    from wl_xpreproc.archive.kiosk import kiosk_blockers
+    from wl_xsavefile.archive.kiosk import kiosk_blockers
 
     root, kiosk_dir, nas_root = kiosk(before_scan=change_a_byte)
     assert not (root / KIOSK_ANIMALS_DIRNAME / "monkA").exists()
@@ -209,8 +209,8 @@ def test_a_quarantine_superseded_by_every_day_landing_after_it_keeps_nothing(kio
     quarantined."""
     import datetime
 
-    from wl_xpreproc.archive.kiosk import free_kiosk, kiosk_blockers
-    from wl_xpreproc.cli.report import _kiosk_folder_lines
+    from wl_xsavefile.archive.kiosk import free_kiosk, kiosk_blockers
+    from wl_xsavefile.cli.report import _kiosk_folder_lines
 
     original = {}
 
@@ -236,8 +236,8 @@ def test_a_quarantine_after_some_days_landed_still_keeps_the_folder(kiosk, prefi
     so it still keeps the folder and is named, even with every day landed."""
     import datetime
 
-    from wl_xpreproc.archive.kiosk import kiosk_blockers
-    from wl_xpreproc.ingest import landing
+    from wl_xsavefile.archive.kiosk import kiosk_blockers
+    from wl_xsavefile.ingest import landing
 
     root, kiosk_dir, nas_root = kiosk()
     _all_ready(root, nas_root, prefix)
@@ -257,8 +257,8 @@ def test_an_animal_with_a_manifest_and_no_trial_lines_blocks_freeing(kiosk, pref
     """Task 4's ruling: an animal with a manifest whose lab days have no copy
     keeps the kiosk folder, even one with no trial line at all, or its `xcon/`
     would be freed without ever landing."""
-    from wl_xpreproc.archive.kiosk import kiosk_blockers
-    from wl_xpreproc.synth.session import write_done_marker
+    from wl_xsavefile.archive.kiosk import kiosk_blockers
+    from wl_xsavefile.synth.session import write_done_marker
 
     root, kiosk_dir, nas_root = kiosk()
     _all_ready(root, nas_root, prefix)
@@ -276,8 +276,8 @@ def test_an_animal_with_a_manifest_and_no_trial_lines_blocks_freeing(kiosk, pref
 
 
 def test_an_unlisted_file_is_reported_and_blocks_freeing(kiosk, prefix):
-    from wl_xpreproc.archive.kiosk import kiosk_blockers
-    from wl_xpreproc.cli.report import _kiosk_folder_lines, build_report
+    from wl_xsavefile.archive.kiosk import kiosk_blockers
+    from wl_xsavefile.cli.report import _kiosk_folder_lines, build_report
 
     root, kiosk_dir, nas_root = kiosk()
     _all_ready(root, nas_root, prefix)
@@ -298,7 +298,7 @@ def test_a_drinkers_doses_block_freeing(kiosk, prefix):
     """The drinker lands nothing, so its `doses.jsonl` is in no copy, and the
     kiosk folder is not freed with it until the leftovers archive holds it
     (the user's decision, "Archive it apart")."""
-    from wl_xpreproc.archive.kiosk import kiosk_blockers
+    from wl_xsavefile.archive.kiosk import kiosk_blockers
 
     root, kiosk_dir, nas_root = kiosk(spec=KIOSK_SPEC)
     _all_ready(root, nas_root, prefix)
@@ -314,7 +314,7 @@ def test_a_drinkers_doses_block_freeing(kiosk, prefix):
 
 def _leftovers(nas_root, prefix):
     """The daemon's leftovers stage, as `run_once` runs it after archiving."""
-    from wl_xpreproc import daemon
+    from wl_xsavefile import daemon
 
     return daemon._kiosk_leftovers_stage(nas_root, "vault", "cold", prefix=prefix)
 
@@ -326,9 +326,9 @@ def test_a_drinkers_doses_are_freed_once_the_leftovers_archive_holds_them(kiosk,
     session>.zarr` on the share; each file recorded by path and BLAKE3. The
     daemon makes it once every day copy is archived, and the kiosk folder is
     then freed, the archive proven first."""
-    from wl_xpreproc.archive.kiosk import free_kiosk, kiosk_blockers
-    from wl_xpreproc.archive.proof import prove_artifact
-    from wl_xpreproc.contracts.done import blake3_file
+    from wl_xsavefile.archive.kiosk import free_kiosk, kiosk_blockers
+    from wl_xsavefile.archive.proof import prove_artifact
+    from wl_xsavefile.contracts.done import blake3_file
 
     root, kiosk_dir, nas_root = kiosk(spec=KIOSK_SPEC)
     _all_ready(root, nas_root, prefix, but={("monkB", DAY2)})
@@ -370,7 +370,7 @@ def test_a_leftovers_archive_changed_on_the_share_refuses_freeing(kiosk, prefix)
     root, kiosk_dir, nas_root = kiosk(spec=KIOSK_SPEC)
     _all_ready(root, nas_root, prefix)
     assert _leftovers(nas_root, prefix) == (1, [])
-    from wl_xpreproc.archive.stage import SENTINEL_NAME
+    from wl_xsavefile.archive.stage import SENTINEL_NAME
 
     (nas_root / "_kiosk" / f"{SID}.zarr" / SENTINEL_NAME).unlink()
 
@@ -385,8 +385,8 @@ def test_a_lane_animals_folder_without_its_manifest_blocks_and_is_not_archived_a
     is not one: its days cannot land, so it keeps the kiosk folder, named,
     and nothing of it goes into the leftovers archive (the controller's
     ruling on the re-review's N1)."""
-    from wl_xpreproc.archive.kiosk import kiosk_blockers
-    from wl_xpreproc.contracts.paths import MANIFEST_FILENAME
+    from wl_xsavefile.archive.kiosk import kiosk_blockers
+    from wl_xsavefile.contracts.paths import MANIFEST_FILENAME
 
     root, kiosk_dir, nas_root = kiosk(before_scan=lambda folder: (folder / "monkB" / MANIFEST_FILENAME).unlink())
     assert (kiosk_dir / "monkB" / "xcon" / "trials.jsonl").is_file()
@@ -407,8 +407,8 @@ def test_the_leftovers_archive_refuses_a_path_a_session_archive_owns(kiosk, pref
     """`_kiosk/<kiosk session>.zarr` shares the share's namespace with
     `<subject>/<sid>.zarr`: a session archive recorded at that path is never
     deleted or replaced by the leftovers archive (the re-review's N2)."""
-    from wl_xpreproc.archive.kiosk import archive_leftovers
-    from wl_xpreproc.archive.scratch import Refused
+    from wl_xsavefile.archive.kiosk import archive_leftovers
+    from wl_xsavefile.archive.scratch import Refused
 
     root, kiosk_dir, nas_root = kiosk(spec=KIOSK_SPEC)
     _all_ready(root, nas_root, prefix)
@@ -427,7 +427,7 @@ def test_the_leftovers_archive_refuses_a_path_a_session_archive_owns(kiosk, pref
 
 
 def kiosk_blockers_of(kiosk_dir, prefix):
-    from wl_xpreproc.archive.kiosk import kiosk_blockers
+    from wl_xsavefile.archive.kiosk import kiosk_blockers
 
     return kiosk_blockers(kiosk_dir, prefix=prefix)
 
@@ -435,7 +435,7 @@ def kiosk_blockers_of(kiosk_dir, prefix):
 def test_a_byte_changed_after_the_copies_landed_blocks_freeing(kiosk, prefix):
     """The copies were checked as they were made; the kiosk folder's bytes are
     looked at again only when freeing (Task 4's ruling)."""
-    from wl_xpreproc.archive.kiosk import kiosk_blockers
+    from wl_xsavefile.archive.kiosk import kiosk_blockers
 
     root, kiosk_dir, nas_root = kiosk()
     _all_ready(root, nas_root, prefix)
@@ -451,7 +451,7 @@ def test_a_byte_changed_after_the_copies_landed_blocks_freeing(kiosk, prefix):
 def test_a_changed_manifest_is_refused_against_the_archive(kiosk, prefix):
     """An animal's manifest is named by no marker, so no recorded digest
     holds it: `free_kiosk` compares it with the copy's archived copy of it."""
-    from wl_xpreproc.archive.kiosk import kiosk_blockers
+    from wl_xsavefile.archive.kiosk import kiosk_blockers
 
     root, kiosk_dir, nas_root = kiosk()
     _all_ready(root, nas_root, prefix)
@@ -467,8 +467,8 @@ def test_a_changed_manifest_is_refused_against_the_archive(kiosk, prefix):
 
 
 def test_freeing_one_animal_day_leaves_the_kiosk_folder_and_the_others(kiosk, prefix):
-    from wl_xpreproc.archive.kiosk import kiosk_blockers
-    from wl_xpreproc.archive.scratch import free_session
+    from wl_xsavefile.archive.kiosk import kiosk_blockers
+    from wl_xsavefile.archive.scratch import free_session
 
     root, kiosk_dir, nas_root = kiosk()
     _ready(root, nas_root, "monkA", DAY1, prefix)
@@ -491,8 +491,8 @@ def test_freed_once_every_day_is_archived(kiosk, prefix):
     """One day copy freed first, so the kiosk folder is freed both beside a
     copy on scratch and after one: a freed copy's files are known by what its
     archive recorded."""
-    from wl_xpreproc.archive.kiosk import free_kiosk, kiosk_blockers
-    from wl_xpreproc.archive.scratch import free_session
+    from wl_xsavefile.archive.kiosk import free_kiosk, kiosk_blockers
+    from wl_xsavefile.archive.scratch import free_session
 
     root, kiosk_dir, nas_root = kiosk()
     _all_ready(root, nas_root, prefix)
@@ -516,9 +516,9 @@ def test_a_freed_day_copy_is_not_rebuilt_by_the_next_scan(kiosk, prefix):
     `--auto-reclaim`: the next scan finds its `KioskCopy` row and leaves the
     day alone. Rebuilt, it would be on scratch while recorded as freed, so the
     daemon would skip it for good and rehydration would refuse its path."""
-    from wl_xpreproc.archive.kiosk import free_kiosk, kiosk_blockers
-    from wl_xpreproc.archive.scratch import free_session
-    from wl_xpreproc.ingest.watcher import Outcome
+    from wl_xsavefile.archive.kiosk import free_kiosk, kiosk_blockers
+    from wl_xsavefile.archive.scratch import free_session
+    from wl_xsavefile.ingest.watcher import Outcome
 
     root, kiosk_dir, nas_root = kiosk()
     _all_ready(root, nas_root, prefix)
@@ -539,7 +539,7 @@ def test_a_freed_day_copy_is_not_rebuilt_by_the_next_scan(kiosk, prefix):
 
 
 def test_the_daemon_frees_a_kiosk_folder_after_its_sessions_and_reports_a_blocked_one(kiosk, prefix, monkeypatch):
-    from wl_xpreproc.archive import auto_reclaim
+    from wl_xsavefile.archive import auto_reclaim
 
     root, kiosk_dir, nas_root = kiosk()
     _all_ready(root, nas_root, prefix)
@@ -559,7 +559,7 @@ def test_the_daemon_frees_a_kiosk_folder_after_its_sessions_and_reports_a_blocke
 
 
 def test_the_daemon_leaves_a_blocked_kiosk_folder_without_an_error(kiosk, prefix):
-    from wl_xpreproc.archive import auto_reclaim
+    from wl_xsavefile.archive import auto_reclaim
 
     root, kiosk_dir, nas_root = kiosk(spec=KIOSK_SPEC)
     _all_ready(root, nas_root, prefix)
@@ -576,18 +576,18 @@ def test_the_daemon_leaves_a_blocked_kiosk_folder_without_an_error(kiosk, prefix
 
 
 def test_a_person_frees_a_kiosk_folder_through_the_cli_with_its_guardrail(kiosk, prefix, capsys):
-    """`wlxpp reclaim-kiosk`: a dry run by default, which frees nothing and
+    """`wlxsf reclaim-kiosk`: a dry run by default, which frees nothing and
     says what keeps the folder; a real run needs `--confirm` repeating the
-    folder and `--nas-root`, as `wlxpp reclaim` does, and frees it through
+    folder and `--nas-root`, as `wlxsf reclaim` does, and frees it through
     `free_kiosk`."""
-    from wl_xpreproc.cli.report import _kiosk_folder_lines
+    from wl_xsavefile.cli.report import _kiosk_folder_lines
 
     root, kiosk_dir, nas_root = kiosk()
     _all_ready(root, nas_root, prefix)
     before = _files(kiosk_dir)
     base = ["reclaim-kiosk", "--kiosk", str(kiosk_dir), "--prefix", prefix]
     assert _kiosk_folder_lines(root, prefix=prefix) == [
-        f"- `{SID}` — nothing keeps it; `wlxpp reclaim-kiosk --kiosk {kiosk_dir}` frees it (the daemon frees it "
+        f"- `{SID}` — nothing keeps it; `wlxsf reclaim-kiosk --kiosk {kiosk_dir}` frees it (the daemon frees it "
         "too, when it runs with --auto-reclaim)"]
 
     assert main(base) == 0
@@ -621,10 +621,10 @@ def test_the_cli_refuses_a_kept_kiosk_folder_naming_why(kiosk, prefix, capsys):
 
 
 def test_the_scan_names_a_freed_day_by_its_archive_not_its_vanished_folder(kiosk, prefix, capsys):
-    """A day copy freed while its kiosk folder remains: `wlxpp ingest` finds
+    """A day copy freed while its kiosk folder remains: `wlxsf ingest` finds
     it landed (ALREADY), and its line names the archive that holds it, not
     the folder that is no longer on scratch (the deferred minor A1)."""
-    from wl_xpreproc.archive.scratch import free_session
+    from wl_xsavefile.archive.scratch import free_session
 
     root, kiosk_dir, nas_root = kiosk()
     _all_ready(root, nas_root, prefix)
@@ -675,7 +675,7 @@ def test_a_manifest_any_copy_holds_otherwise_refuses_freeing_naming_that_copy(ki
     holding it must agree with the kiosk folder's, not the first alone. Here
     the second day's copy holds another manifest, so the folder is not freed,
     and the refusal names that copy (the deferred minor A2)."""
-    from wl_xpreproc.contracts.kiosk import XCON_MANIFEST_COPY
+    from wl_xsavefile.contracts.kiosk import XCON_MANIFEST_COPY
 
     root, kiosk_dir, nas_root = kiosk()
     kept = _copy(root, "monkA", DAY2) / XCON_MANIFEST_COPY
@@ -695,9 +695,9 @@ def test_a_kiosk_file_the_copies_recorded_apart_blocks_freeing_naming_the_copy(k
     archive verified). The kiosk folder's bytes are those of every other
     copy, and still it is not freed: the copies disagree, and the blocker
     names the copy that differs (the deferred minors A2 and A5)."""
-    from wl_xpreproc.archive.kiosk import kiosk_blockers
-    from wl_xpreproc.ingest.sentinel import read_marker_at
-    from wl_xpreproc.synth.session import write_done_marker
+    from wl_xsavefile.archive.kiosk import kiosk_blockers
+    from wl_xsavefile.ingest.sentinel import read_marker_at
+    from wl_xsavefile.synth.session import write_done_marker
 
     root, kiosk_dir, nas_root = kiosk()
     shared = _copy(root, "monkB", DAY2) / "kiosk"
@@ -765,9 +765,9 @@ def test_a_kiosk_folder_the_daemon_freed_has_its_own_line_in_the_daily_report(ki
     under its own heading, not under the sessions' (the deferred minor A4)."""
     import datetime
 
-    from wl_xpreproc import daemon
-    from wl_xpreproc.archive import auto_reclaim
-    from wl_xpreproc.cli.report import _auto_reclaim_lines
+    from wl_xsavefile import daemon
+    from wl_xsavefile.archive import auto_reclaim
+    from wl_xsavefile.cli.report import _auto_reclaim_lines
 
     root, kiosk_dir, nas_root = kiosk()
     _all_ready(root, nas_root, prefix)
@@ -789,7 +789,7 @@ def test_a_kiosk_folder_the_daemon_freed_has_its_own_line_in_the_daily_report(ki
 
 
 def test_the_leftovers_archive_is_on_the_tape_manifest_as_a_sessions_archive_is(kiosk, prefix, capsys):
-    """`wlxpp tape-manifest` lists every verified archive whose sentinel is on
+    """`wlxsf tape-manifest` lists every verified archive whose sentinel is on
     the share: a kiosk folder's leftovers archive too, by its path, bytes and
     manifest digest, once every file of it verified (the deferred minor A6,
     the re-review's N6)."""

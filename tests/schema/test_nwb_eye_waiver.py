@@ -15,7 +15,7 @@ import math
 import pytest
 
 from tests.identities import new_animal
-from wl_xpreproc.contracts.paths import OPENIRIS_SYSTEM, XEYES_SYSTEM, SessionLayout
+from wl_xsavefile.contracts.paths import OPENIRIS_SYSTEM, XEYES_SYSTEM, SessionLayout
 
 AT = datetime.datetime(2026, 12, 23, 11, 30, tzinfo=datetime.UTC)
 ACTOR, REASON = "Waiving Person", "a reason typed by hand"
@@ -24,7 +24,7 @@ NAMES = ("refused", "short", "unreadable", "disk")
 
 def _recipes():
     from tests.schema.test_multi_piece import _recipe
-    from wl_xpreproc.synth.recipe import RECIPES, SessionRecipe
+    from wl_xsavefile.synth.recipe import RECIPES, SessionRecipe
 
     xeyes = {**RECIPES["xeyes"].model_dump(), "runs": True}
     eye, words = _recipe()
@@ -41,14 +41,14 @@ def waived(dj_conn, prefix, tmp_path_factory):
     `build_before`, `done` (the command's answer), `build` and `key`. Deleted when the module ends."""
     from tests.schema.test_nwb_build import _montage, _request
     from tests.schema.test_nwb_probes import _canonical, _position_each_probe
-    from wl_xpreproc import daemon
-    from wl_xpreproc.contracts.manifest import SessionManifest
-    from wl_xpreproc.ingest import landing, watcher
-    from wl_xpreproc.ingest.waive_eye import waive_eye
-    from wl_xpreproc.nwb.build import build, record
-    from wl_xpreproc.responder.jobs import accept
-    from wl_xpreproc.schema import core, ingest, nwb, pipeline, timebase
-    from wl_xpreproc.synth.session import generate_session, write_done_marker
+    from wl_xsavefile import daemon
+    from wl_xsavefile.contracts.manifest import SessionManifest
+    from wl_xsavefile.ingest import landing, watcher
+    from wl_xsavefile.ingest.waive_eye import waive_eye
+    from wl_xsavefile.nwb.build import build, record
+    from wl_xsavefile.responder.jobs import accept
+    from wl_xsavefile.schema import core, ingest, nwb, pipeline, timebase
+    from wl_xsavefile.synth.session import generate_session, write_done_marker
 
     daemon.activate_all(prefix=prefix)
     out = {}
@@ -128,8 +128,8 @@ def _file(case) -> dict:
 
 
 def test_each_is_held_until_it_is_waived(waived):
-    from wl_xpreproc.ingest.watcher import Outcome
-    from wl_xpreproc.nwb.gather import TIER_D_REFUSAL
+    from wl_xsavefile.ingest.watcher import Outcome
+    from wl_xsavefile.nwb.gather import TIER_D_REFUSAL
 
     assert [waived[name]["landing"] for name in NAMES] == [
         Outcome.INGESTED, Outcome.INGESTED, Outcome.QUARANTINED, Outcome.INGESTED]
@@ -153,7 +153,7 @@ def test_the_command_waives_what_holds_each(waived):
 def test_the_file_is_built_and_says_what_was_left_out(waived, name):
     case = waived[name]
     # The watcher dates a synthetic session at `SYNTH_EPOCH`, which is still to come: the one critical finding.
-    from wl_xpreproc.nwb.validate import blocks
+    from wl_xsavefile.nwb.validate import blocks
 
     critical = {finding["check"] for finding in case["build"].findings if blocks(finding)}
     assert case["build"].path is not None and critical <= {"check_session_start_time_future_date"}, critical
@@ -172,7 +172,7 @@ def test_a_file_with_no_eye_data_left_says_why(waived, name):
 
 
 def test_the_good_piece_is_in_the_file(waived):
-    from wl_xpreproc.schema import core
+    from wl_xsavefile.schema import core
 
     found = _file(waived["short"])
     assert [path for path in found["names"] if "gaze" in path]
@@ -183,7 +183,7 @@ def test_the_good_piece_is_in_the_file(waived):
 
 @pytest.mark.parametrize("name", NAMES)
 def test_the_person_and_their_reason_are_not_in_the_file(waived, name):
-    from wl_xpreproc.schema import ingest, nwb
+    from wl_xsavefile.schema import ingest, nwb
 
     text = _file(waived[name])["text"] + json.dumps((nwb.NwbFile & waived[name]["key"]).to_dicts(), default=str)
     assert ACTOR not in text and REASON not in text
@@ -192,8 +192,8 @@ def test_the_person_and_their_reason_are_not_in_the_file(waived, name):
 
 
 def test_the_waived_files_are_still_archived_and_verified(waived, prefix):
-    from wl_xpreproc.archive.verify import _expected_digests
-    from wl_xpreproc.ingest.landing import waived_systems
+    from wl_xsavefile.archive.verify import _expected_digests
+    from wl_xsavefile.ingest.landing import waived_systems
 
     for name in NAMES:
         case = waived[name]
@@ -204,8 +204,8 @@ def test_the_waived_files_are_still_archived_and_verified(waived, prefix):
 def test_a_second_run_changes_nothing_and_finishes_a_first_that_stopped(waived, prefix, monkeypatch):
     """The waiver is stored first. A command that died before the timing leaves the session as it was, still timed,
     and the next run ends where one run does, with one waiver and the written file untouched."""
-    from wl_xpreproc.ingest.waive_eye import waive_eye
-    from wl_xpreproc.schema import ingest, nwb, timebase
+    from wl_xsavefile.ingest.waive_eye import waive_eye
+    from wl_xsavefile.schema import ingest, nwb, timebase
 
     case = waived["refused"]
     key = case["key"]
@@ -233,9 +233,9 @@ def test_a_second_run_changes_nothing_and_finishes_a_first_that_stopped(waived, 
 
 
 def test_files_not_on_scratch_refuse_and_change_nothing(waived, prefix):
-    from wl_xpreproc.ingest.waive_eye import waive_eye
-    from wl_xpreproc.ingest.without import Refused
-    from wl_xpreproc.schema import timebase
+    from wl_xsavefile.ingest.waive_eye import waive_eye
+    from wl_xsavefile.ingest.without import Refused
+    from wl_xsavefile.schema import timebase
 
     case = waived["short"]
     before = (timebase.TimingProvenance & case["key"]).fetch1()
@@ -251,9 +251,9 @@ def test_files_not_on_scratch_refuse_and_change_nothing(waived, prefix):
 
 def _held_again(case):
     """The session as it was before its waiver: tier D, its one activation's row refused for it. The key."""
-    from wl_xpreproc.nwb.build import BuildResult, _discard, record
-    from wl_xpreproc.nwb.gather import TIER_D_REFUSAL
-    from wl_xpreproc.schema import ingest, nwb, request, timebase
+    from wl_xsavefile.nwb.build import BuildResult, _discard, record
+    from wl_xsavefile.nwb.gather import TIER_D_REFUSAL
+    from wl_xsavefile.schema import ingest, nwb, request, timebase
 
     key = case["key"]
     (ingest.EyeWaiver & key).delete(prompt=False)
@@ -268,8 +268,8 @@ def _held_again(case):
 @pytest.mark.parametrize("replaced, answer", [("is_superseded", True), ("retired_by", 3)])
 def test_a_row_the_daemon_would_never_build_again_is_kept(waived, monkeypatch, replaced, answer):
     """The final review's M1: a superseded activation's row, and a retired montage's, stay with their history."""
-    from wl_xpreproc.nwb.build import discard_tier_d
-    from wl_xpreproc.schema import nwb, request
+    from wl_xsavefile.nwb.build import discard_tier_d
+    from wl_xsavefile.schema import nwb, request
 
     key = _held_again(waived["refused"])
     before = (len(nwb.NwbFile & key), len(nwb.NwbChange & key))
@@ -284,9 +284,9 @@ def test_the_command_waits_for_no_one_building_and_says_so(waived, prefix, capsy
     """The final review's M1: a pass building now could record the tier D refusal again after it was removed, so the
     timing and the removal happen under the NWB stages' own lock."""
     from tests.schema.test_request import _raw_connection
-    from wl_xpreproc.cli.main import main
-    from wl_xpreproc.nwb.lock import lock_name
-    from wl_xpreproc.schema import ingest, nwb, timebase
+    from wl_xsavefile.cli.main import main
+    from wl_xsavefile.nwb.lock import lock_name
+    from wl_xsavefile.schema import ingest, nwb, timebase
 
     case = waived["refused"]
     key = _held_again(case)

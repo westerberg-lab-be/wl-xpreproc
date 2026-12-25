@@ -17,10 +17,10 @@ import json
 from tests.identities import new_animal
 from tests.schema.test_eye_populate import (
     TRIAL_DURATION_S, _fixation_words, _held_gaze_recipe, _land)
-from wl_xpreproc.contracts.events import TaskEvent
-from wl_xpreproc.synth.recipe import SyntheticTask
-from wl_xpreproc.synth.session import generate_session
-from wl_xpreproc.synth.syncbox import write_syncbox_log
+from wl_xsavefile.contracts.events import TaskEvent
+from wl_xsavefile.synth.recipe import SyntheticTask
+from wl_xsavefile.synth.session import generate_session
+from wl_xsavefile.synth.syncbox import write_syncbox_log
 
 # Raw positions in the tracker's pixels, hundreds apart as a real field is:
 # the synthetic recording's fixed jitter of some pixels is then about a tenth
@@ -106,9 +106,10 @@ def write_record(session_dir, trials: list[Shown], rows: list[dict] | None) -> N
 def land(tmp_path_factory, trials: list[Shown], rows: list[dict] | None, *, session=None, recipe_update=None,
          task_type=SyntheticTask.RF_MAP):
     """Generates and lands the session, not yet computed. Returns its key,
-    its folder and its eye recording's segment row."""
-    from wl_xpreproc.schema import core, timebase
-    from wl_xpreproc.synth.recipe import SessionRecipe
+    its folder and its eye recording's segment row, the first of them where
+    `recipe_update` splits the recording into two files."""
+    from wl_xsavefile.schema import core, timebase
+    from wl_xsavefile.synth.recipe import SessionRecipe
 
     session = session or new_animal().session()
     recipe = _held_gaze_recipe(session.session_id, session.subject, 1213, holds_px=[trial.raw for trial in trials],
@@ -118,10 +119,10 @@ def land(tmp_path_factory, trials: list[Shown], rows: list[dict] | None, *, sess
     root = tmp_path_factory.mktemp("eyemaps")
     truth = generate_session(root, recipe)
     session_dir = root / recipe.session_id
-    key = _land(root, recipe, session.session_datetime, acquisition_systems=("syncbox", "ohdpi"))
+    key = _land(root, recipe, session.session_datetime, acquisition_systems=recipe.systems)
     timebase.SystemTimebase.populate()
     core.Segment.populate()
-    segment = (core.Segment & {**key, "system": "ohdpi"}).fetch1()
+    segment = (core.Segment & {**key, "system": recipe.systems[-1]}).to_dicts(order_by="segment_id")[0]
 
     starts = [index * TRIAL_DURATION_S for index in range(len(trials))]
     words, dots = [], [index for index, trial in enumerate(trials) if trial.dot]

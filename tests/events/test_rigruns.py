@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 
 def _record(tmp_path, rows, config=None):
     (tmp_path / "xcon").mkdir()
@@ -27,7 +29,7 @@ def test_a_run_is_its_start_row_and_its_end_row(tmp_path):
     """wl-xcon's `record.py::run_row`: the start row names the task, the end
     row why the run stopped. Before `run_in_session`, a run's number is its
     0-based `run` plus one."""
-    from wl_xpreproc.events.rigruns import RigRun, read_rig_runs
+    from wl_xsavefile.events.rigruns import RigRun, read_rig_runs
 
     rows = [_start(0, "fixation_detection"), _end(0, "every block is finished", "completed"),
             _start(1, "rf_map"), _end(1, "stopped by jw", "operator")]
@@ -41,7 +43,7 @@ def test_a_run_is_its_start_row_and_its_end_row(tmp_path):
 def test_run_in_session_is_the_number_when_the_start_row_carries_it(tmp_path):
     """wl-xcon's session-levels change adds `run_in_session` to the start row
     only; its end row is matched to it through the shared `run`."""
-    from wl_xpreproc.events.rigruns import read_rig_runs
+    from wl_xsavefile.events.rigruns import read_rig_runs
 
     rows = [_start(0, "rf_map", run_in_session=7), _end(0, "every block is finished", "completed")]
     (run,) = read_rig_runs(_record(tmp_path, rows), "pico").runs
@@ -51,14 +53,14 @@ def test_run_in_session_is_the_number_when_the_start_row_carries_it(tmp_path):
 def test_a_run_whose_process_was_killed_has_no_stop_reason(tmp_path):
     """wl-xcon writes a run's end row on every way out, a fault included
     (`stop_kind` "fault"); only a killed process leaves none."""
-    from wl_xpreproc.events.rigruns import read_rig_runs
+    from wl_xsavefile.events.rigruns import read_rig_runs
 
     (run,) = read_rig_runs(_record(tmp_path, [_start(0, "rf_map")]), "pico").runs
     assert (run.stopped_because, run.stop_kind) == (None, None)
 
 
 def test_a_row_it_cannot_read_is_reported_by_line_and_left_out(tmp_path):
-    from wl_xpreproc.events.rigruns import read_rig_runs
+    from wl_xsavefile.events.rigruns import read_rig_runs
 
     rows = [_start(0, "rf_map"), "{not json", json.dumps({"event": "start"}), json.dumps({"event": "pause", "run": 0})]
     record = read_rig_runs(_record(tmp_path, rows), "pico")
@@ -69,7 +71,7 @@ def test_a_row_it_cannot_read_is_reported_by_line_and_left_out(tmp_path):
 
 def test_a_record_of_another_animal_is_not_read(tmp_path):
     """Its rows carry no subject; its `config.json` does."""
-    from wl_xpreproc.events.rigruns import read_rig_runs
+    from wl_xsavefile.events.rigruns import read_rig_runs
 
     record = read_rig_runs(_record(tmp_path, [_start(0, "rf_map")], config={"subject": "other"}), "pico")
     assert record.runs == ()
@@ -79,14 +81,14 @@ def test_a_record_of_another_animal_is_not_read(tmp_path):
 def test_a_record_naming_the_animals_folder_spelling_is_read(tmp_path):
     """wl-xcon's `config.json` names the animal's folder (`Ziggy`), and the
     ID that lands is that lowercased (`ziggy`): the same animal."""
-    from wl_xpreproc.events.rigruns import read_rig_runs
+    from wl_xsavefile.events.rigruns import read_rig_runs
 
     record = read_rig_runs(_record(tmp_path, [_start(0, "rf_map")], config={"subject": "Pico"}), "pico")
     assert len(record.runs) == 1 and record.problems == ()
 
 
 def test_a_session_without_a_record_has_none(tmp_path):
-    from wl_xpreproc.events.rigruns import read_rig_runs
+    from wl_xsavefile.events.rigruns import read_rig_runs
 
     assert read_rig_runs(tmp_path, "pico") is None
 
@@ -94,7 +96,7 @@ def test_a_session_without_a_record_has_none(tmp_path):
 def test_a_run_named_twice_keeps_its_first_rows_and_says_so(tmp_path):
     """The requester's decision 2, for the rig's own record: the first is
     listed (final review M3)."""
-    from wl_xpreproc.events.rigruns import RigRun, read_rig_runs
+    from wl_xsavefile.events.rigruns import RigRun, read_rig_runs
 
     rows = [_start(0, "rf_map"), _end(0, "every block is finished", "completed"),
             _start(0, "fixation"), _end(0, "stopped by jw", "operator")]
@@ -108,7 +110,7 @@ def test_a_runs_calibration_is_its_start_rows(tmp_path):
     """wl-xcon's engine build B: each start row names the display calibration
     the run ran against (design spec `2026-10-14-session-kind-and-warnings-design.md`
     section 1); a row written before it names none."""
-    from wl_xpreproc.events.rigruns import read_rig_runs
+    from wl_xsavefile.events.rigruns import read_rig_runs
 
     rows = [_start(0, "rf_map", calibration="rig-a-2026-10-01"), _end(0, "every block is finished", "completed"),
             _start(1, "rf_map")]
@@ -119,7 +121,7 @@ def test_a_runs_calibration_is_its_start_rows(tmp_path):
 def test_each_of_wl_xcons_runs_maps_to_its_number(tmp_path):
     """A warning names its run as wl-xcon counts it, from 0; the run's number
     is the start row's `run_in_session`, or that `run` plus one before it."""
-    from wl_xpreproc.events.rigruns import read_rig_runs
+    from wl_xsavefile.events.rigruns import read_rig_runs
 
     rows = [_start(0, "rf_map", run_in_session=7), _end(0, "every block is finished", "completed"),
             _start(1, "rf_map")]
@@ -132,7 +134,7 @@ def test_a_run_without_its_start_row_maps_to_no_number(tmp_path):
     start line was lost keeps its stop reason by `run` + 1, but that guess is
     not a number to join a warning by, since wl-xcon's numbers part from it
     once a session resumes (the session kind's deferred minor 3)."""
-    from wl_xpreproc.events.rigruns import read_rig_runs
+    from wl_xsavefile.events.rigruns import read_rig_runs
 
     rows = [_start(0, "rf_map"), _end(0, "every block is finished", "completed"),
             _end(1, "stopped by jw", "operator")]
@@ -146,7 +148,7 @@ def test_a_runs_instants_are_its_rows_on_the_rigs_clock(tmp_path):
     records' clock fit matches to the run's codes (design spec
     `2026-10-18-training-records-and-backup-clock-design.md` section 3.3); an
     instant that is not a finite number is none."""
-    from wl_xpreproc.events.rigruns import read_rig_runs
+    from wl_xsavefile.events.rigruns import read_rig_runs
 
     rows = [_start(0, "rf_map", at=1773478800.5), _end(0, "every block is finished", "completed"),
             _start(1, "rf_map", at="soon"), json.dumps({"event": "end", "run": 1, "stopped_because": "stopped by jw"})]
@@ -160,7 +162,7 @@ def test_since_c2b_a_run_names_its_plan_and_how_each_block_ended(tmp_path):
     plan, plan as declared, task hash, seed, draws, factorial and direction
     settings; the end row's counts, end reason, block ends, shortfalls and
     per-condition counts."""
-    from wl_xpreproc.events.rigruns import BlockEnd, ConditionCount, Shortfall, read_rig_runs
+    from wl_xsavefile.events.rigruns import BlockEnd, ConditionCount, Shortfall, read_rig_runs
 
     start = _start(0, "visual_search", plan="training", plan_form={"class": "Plan", "fields": {}},
                    versions={"task": "sha256:ab12", "allocation": "a.yaml"}, seed=1234,
@@ -214,7 +216,7 @@ def test_rows_before_c2a_carry_what_wl_xcon_wrote_before_it(tmp_path):
     2026-09-29) names the task's version and the seed, and every end row the
     trials it ran: those are read; none of C2a's, C2b's or C3's fields is
     (the final review's I2)."""
-    from wl_xpreproc.events.rigruns import read_rig_runs
+    from wl_xsavefile.events.rigruns import read_rig_runs
 
     rows = [_start_before_c2a(0, "sha256:5d1f"), _end_before_c2a(0)]
     record = read_rig_runs(_record(tmp_path, rows), "pico")
@@ -230,7 +232,7 @@ def test_a_task_named_by_its_path_has_no_content_hash(tmp_path):
     wl-xcon's `versions.task` was the task's path; only a content hash,
     `sha256:` and its digest (`declarations.content_hash`), is published as
     one, and a path is not a problem to report (the final review's I2)."""
-    from wl_xpreproc.events.rigruns import read_rig_runs
+    from wl_xsavefile.events.rigruns import read_rig_runs
 
     rows = [_start_before_c2a(0, "tasks/fixation_detection.py"), _end_before_c2a(0)]
     record = read_rig_runs(_record(tmp_path, rows), "pico")
@@ -239,7 +241,7 @@ def test_a_task_named_by_its_path_has_no_content_hash(tmp_path):
 
 
 def test_a_run_field_it_cannot_read_is_none_and_said_by_its_path(tmp_path):
-    from wl_xpreproc.events.rigruns import read_rig_runs
+    from wl_xsavefile.events.rigruns import read_rig_runs
 
     end = json.dumps({**json.loads(_end(0, "done", "completed")), "presentations": "43",
                       "block_ends": [{"block": "easy", "ended": 3, "after_trial": 1.5}]})
@@ -259,7 +261,7 @@ def test_a_run_says_the_block_it_started_at(tmp_path):
     """The pop-out search's start row names the block the run started at, null
     where it names none (agreed with wl-xcon on 2026-11-07); a row
     without it does not carry it."""
-    from wl_xpreproc.events.rigruns import read_rig_runs
+    from wl_xsavefile.events.rigruns import read_rig_runs
 
     rows = [_start(0, "popout", start_block="Fade-in"), _end(0, "done", "completed"),
             _start(1, "popout", start_block=None), _end(1, "done", "completed"),
@@ -282,7 +284,7 @@ def test_a_run_says_where_each_stage_was_left_and_its_color_sets(tmp_path):
     staircase value as the run starts, `{}` afresh and null for any other
     plan order, and `color_sets`, each color set its task declares and how
     the rig drew it. Each is read by the optional fields' rule."""
-    from wl_xpreproc.events.rigruns import read_rig_runs
+    from wl_xsavefile.events.rigruns import read_rig_runs
 
     rows = [_start(0, "popout", left={"Fade-in": 0.4}, color_sets={"isohue": ISOHUE}), _end(0, "done", "completed"),
             _start(1, "popout", left={}, color_sets=None), _end(1, "done", "completed"),
@@ -296,7 +298,7 @@ def test_a_run_says_where_each_stage_was_left_and_its_color_sets(tmp_path):
 
 
 def test_a_block_ended_by_the_training_switch_is_read_as_written(tmp_path):
-    from wl_xpreproc.events.rigruns import read_rig_runs
+    from wl_xsavefile.events.rigruns import read_rig_runs
 
     varied = {"search_size": [{"by": "scaled", "from": 9, "factor": 0.3}]}
     end = json.dumps({**json.loads(_end(0, "done", "completed")),
@@ -313,7 +315,7 @@ def test_a_run_says_its_special_trials(tmp_path):
     """The pop-out revision's start row (XC-543, accepted 2026-11-19): each
     special trial kind its task declares, with the setting that gives its share
     and the structure it plays; null for a task that declares none."""
-    from wl_xpreproc.events.rigruns import read_rig_runs
+    from wl_xsavefile.events.rigruns import read_rig_runs
 
     specials = {"target_absent": {"share": "target_absent_percent", "structure": "target_absent"}}
     rows = [_start(0, "popout", specials=specials), _end(0, "done", "completed"),
@@ -355,7 +357,7 @@ def _new_end(run, changed=_ABSENT):
 
 
 def test_a_new_form_run_says_its_paradigm_and_config(tmp_path):
-    from wl_xpreproc.events.rigruns import read_rig_runs
+    from wl_xsavefile.events.rigruns import read_rig_runs
 
     end_changed = [{"name": "eccentricity_deg", "config": 8.0, "run": 10.0}]
     (run,) = read_rig_runs(_record(tmp_path, [_new_start(0), _new_end(0, end_changed)]), "s").runs
@@ -369,7 +371,7 @@ def test_a_new_form_run_says_its_paradigm_and_config(tmp_path):
 
 
 def test_a_run_with_no_config_says_so(tmp_path):
-    from wl_xpreproc.events.rigruns import read_rig_runs
+    from wl_xsavefile.events.rigruns import read_rig_runs
 
     start = _new_start(0, config=None, config_settings=None, config_changed=None,
                        versions={**_VERSIONS, "config": None})
@@ -382,7 +384,7 @@ def test_a_run_with_no_config_says_so(tmp_path):
 
 
 def test_an_old_form_run_carries_none_of_them(tmp_path):
-    from wl_xpreproc.events.rigruns import read_rig_runs
+    from wl_xsavefile.events.rigruns import read_rig_runs
 
     runs = read_rig_runs(_record(tmp_path, [_start(0, "tasks/rf_map.py", config="standard"),
                                             _end(0, "every block is finished", "completed")]), "s")
@@ -396,7 +398,7 @@ def test_an_old_form_run_carries_none_of_them(tmp_path):
 
 
 def test_a_killed_run_keeps_its_start_list_and_has_no_end_list(tmp_path):
-    from wl_xpreproc.events.rigruns import read_rig_runs
+    from wl_xsavefile.events.rigruns import read_rig_runs
 
     (run,) = read_rig_runs(_record(tmp_path, [_new_start(0)]), "s").runs
     assert run.config_changed_at_start == [{"name": "reward_ml", "config": 0.2, "run": 0.25}]
@@ -404,7 +406,7 @@ def test_a_killed_run_keeps_its_start_list_and_has_no_end_list(tmp_path):
 
 
 def test_a_task_file_that_is_not_text_is_still_the_new_form(tmp_path):
-    from wl_xpreproc.events.rigruns import read_rig_runs
+    from wl_xsavefile.events.rigruns import read_rig_runs
 
     runs = read_rig_runs(_record(tmp_path, [_new_start(0, task_file=5), _new_end(0, None),
                                             _new_start(1, task_file=""), _new_end(1, None)]), "s")
@@ -415,7 +417,7 @@ def test_a_task_file_that_is_not_text_is_still_the_new_form(tmp_path):
 
 
 def test_a_malformed_changed_list_is_none_and_said(tmp_path):
-    from wl_xpreproc.events.rigruns import read_rig_runs
+    from wl_xsavefile.events.rigruns import read_rig_runs
 
     runs = read_rig_runs(_record(tmp_path, [
         _new_start(0, config_changed=[{"name": "reward_ml", "config": 0.2}]), _new_end(0, [3])]), "s")
@@ -429,7 +431,7 @@ def test_a_malformed_changed_list_is_none_and_said(tmp_path):
 
 
 def test_a_new_form_row_that_omits_a_field_reads_it_as_null_and_says_so(tmp_path):
-    from wl_xpreproc.events.rigruns import read_rig_runs
+    from wl_xsavefile.events.rigruns import read_rig_runs
 
     runs = read_rig_runs(_record(tmp_path, [_new_start(0, paradigm_also_in=_ABSENT), _new_end(0)]), "s")
     (run,) = runs.runs
@@ -441,7 +443,7 @@ def test_a_new_form_row_that_omits_a_field_reads_it_as_null_and_says_so(tmp_path
 def test_task_code_notes():
     """The design's section 2a item 5: a recorded task code is cross-checked
     against the run's strobed `RUN_START` code, and a difference is a note."""
-    from wl_xpreproc.events.rigruns import RigRun, RigRuns, task_code_notes
+    from wl_xsavefile.events.rigruns import RigRun, RigRuns, task_code_notes
 
     runs = RigRuns(runs=(RigRun(1, "a", None, None, new_form=True, task_code=150),
                          RigRun(2, "b", None, None, new_form=True, task_code=0),
@@ -455,9 +457,111 @@ def test_a_paradigm_also_in_it_cannot_read_is_none_not_empty(tmp_path):
     """The paradigms piece's final review, I1: `[]` says the task declares no
     other paradigm, which the rig did not record; an unreadable value is none
     and is said."""
-    from wl_xpreproc.events.rigruns import read_rig_runs
+    from wl_xsavefile.events.rigruns import read_rig_runs
 
     runs = read_rig_runs(_record(tmp_path, [_new_start(0, paradigm_also_in="attention"), _new_end(0, None),
                                             _new_start(1, paradigm_also_in=[1]), _new_end(1, None)]), "s")
     assert [run.paradigm_also_in for run in runs.runs] == [None, None]
     assert runs.problems == ("2 run rows: `paradigm_also_in` is not a list of text, so it is read as none",)
+
+
+def test_why_a_run_stopped_names_no_one(tmp_path):
+    """wl-xcon writes `stopped by {by}`, `session ended by {by}` and `scheduled
+    stop (...) set by {by}` (its `taskd.py`), and the runs table and the listing
+    publish the sentence (design spec `2026-12-24-rewards-and-tokens-design.md`,
+    goal 1): the actor of the act's own control row is named by kind."""
+    from wl_xsavefile.events.rigruns import read_rig_runs
+
+    record = _record(tmp_path, [_start(0, "rf_map"), _end(0, "stopped by Example Person (wl.works)", "operator")])
+    (tmp_path / "xcon" / "controls.jsonl").write_text(json.dumps(
+        {"kind": "stop", "by": {"kind": "member", "name": "Example Person", "account": "e-1"}}) + "\n")
+    (run,) = read_rig_runs(record, "pico").runs
+    assert run.stopped_because == "stopped by member (wl.works)"
+
+
+def test_a_runs_reward_record_is_the_keys_its_rows_carry(tmp_path):
+    """The start row's declarations and what the run carried from the one it
+    goes on from; the end row's balance, and a held run's exchange entries
+    (wl-xcon's `taskd.py`, read at `6606760a`); None for a run whose rows carry
+    none of them (design spec `2026-12-24-rewards-and-tokens-design.md`, goal
+    5)."""
+    from wl_xsavefile.events.rigruns import read_rig_runs
+
+    rewards = {"kind": "animal", "default": "reward_correct", "sizes": [{"size": "reward_correct", "ml": 0.2}],
+               "rules": []}
+    tokens = {"class": "Tokens", "fields": {"gains": {"correct": 1}}}
+    carried = {"seed": 7, "run": 0, "paid_in_row": 1, "paid_trials": 4, "run_s": 30.0, "last_timed_pick_s": None}
+    held = [{"balance": 1, "size": "exchange", "ml": 0.1}]
+    end = json.loads(_end(1, "every block is finished", "completed"))
+    record = read_rig_runs(_record(tmp_path, [
+        _start(0, "old"), _end(0, "done", "completed"),
+        _start(1, "bank", rewards=rewards, tokens=tokens, tokens_from={"balance": 2, "completed": 5},
+               reward_rules_from=carried),
+        json.dumps({**end, "token_balance": 1, "tokens_held": 1, "lost_at_end": 0, "held_exchange": held}),
+        _start(2, "plain", rewards=rewards)]), "pico")
+    old, bank, plain = record.runs
+    assert record.problems == () and old.reward_record is None
+    assert bank.reward_record == {"rewards": rewards, "tokens": tokens, "reward_rules_from": carried,
+                                  "tokens_from": {"balance": 2, "completed": 5}, "token_balance": 1,
+                                  "tokens_held": 1, "lost_at_end": 0, "held_exchange": held}
+    assert plain.reward_record == {"rewards": rewards}
+
+
+def test_a_reward_field_of_a_run_row_it_cannot_read_is_none_and_said(tmp_path):
+    from wl_xsavefile.events.rigruns import read_rig_runs
+
+    end = json.loads(_end(0, "done", "completed"))
+    record = read_rig_runs(_record(tmp_path, [
+        _start(0, "bank", rewards=[1]), json.dumps({**end, "token_balance": -1, "lost_at_end": 1.5,
+                                                    "held_exchange": {}})]), "pico")
+    assert record.runs[0].reward_record == {"rewards": None, "token_balance": -1, "lost_at_end": None,
+                                            "held_exchange": None}
+    assert [problem.split("`")[1] for problem in record.problems] == ["held_exchange", "lost_at_end", "rewards"]
+
+
+def _defined(who, on="2026-12-01", rig="rig1"):
+    return f"a sentence. teal: dkl (azimuth 90), defined on {rig} by {who} on {on} (wl-xcon 0.1), proposed for review."
+
+
+def test_a_color_sets_source_names_no_one_who_defined_a_color(tmp_path):
+    """wl-xcon's `colordef.proposal` writes `defined on <rig> by <who> on <date>
+    (wl-xcon <version>)` into a set's `source` for each color added at a
+    console, and every later run's start row carries it: who added it need not
+    be in this session's records at all."""
+    from wl_xsavefile.events.rigruns import read_rig_runs
+
+    source = " ".join(_defined(who, rig=rig) for who, rig in (
+        ("Example Person (wl.works)", "rig1"), ("jo on by lee (box, unverified)", "rig2"), ("", "rig1")))
+    record = _record(tmp_path, [_start(0, "popout", color_sets={"isohue": {**ISOHUE, "source": source}}),
+                                _end(0, "done", "completed")])
+    runs = read_rig_runs(record, "pico")
+    said = runs.runs[0].color_sets["isohue"]
+    assert said == {**ISOHUE, "source": " ".join(
+        _defined(who, rig=rig) for who, rig in (("member", "rig1"), ("box", "rig2"), ("person", "rig1")))}
+    assert runs.problems == ()
+
+
+@pytest.mark.parametrize("source", ["added by Example Person (wl.works), 2026", "jo lee (box, unverified) chose it"])
+def test_a_color_sets_source_that_may_still_name_someone_is_left_out_and_said(tmp_path, source):
+    """A sentence in a form this reader does not know, with wl-xcon's own mark
+    of a person after a name: the text is not published at all."""
+    from wl_xsavefile.events.rigruns import read_rig_runs
+
+    runs = read_rig_runs(_record(tmp_path, [_start(0, "popout", color_sets={"isohue": {**ISOHUE, "source": source}}),
+                                            _end(0, "done", "completed")]), "pico")
+    assert runs.runs[0].color_sets == {"isohue": {**ISOHUE, "source": None}}
+    assert runs.problems == ("1 run row: a color set's `source` may name a person, so it is left out",)
+
+
+@pytest.mark.parametrize(("by", "says", "reads"), [
+    ("oldname", "stopped by oldname", "stopped by person"),
+    ("jo lee (box, unverified)", "stopped by jo lee (box, unverified)", "stopped by person"),
+    ("jo lee (box, unverified)", "stopped by jo lee", "stopped by person")])
+def test_a_record_whose_by_is_plain_text_names_no_one_either(tmp_path, by, says, reads):
+    """wl-xcon wrote `by` as text before 2026-10-02 (its `actor.read`)."""
+    from wl_xsavefile.events.rigruns import read_rig_runs
+
+    record = _record(tmp_path, [_start(0, "rf_map"), _end(0, says, "operator")])
+    (tmp_path / "xcon" / "controls.jsonl").write_text(json.dumps({"kind": "stop", "by": by}) + "\n")
+    (run,) = read_rig_runs(record, "pico").runs
+    assert run.stopped_because == reads

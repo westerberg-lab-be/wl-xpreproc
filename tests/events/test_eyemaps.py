@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from wl_xpreproc.events.eyemaps import read_eye_maps
-from wl_xpreproc.eye.calibration import CalibrationModel
+from wl_xsavefile.events.eyemaps import read_eye_maps
+from wl_xsavefile.eye.calibration import CalibrationModel
 
 EXAMPLE = Path(__file__).parents[1] / "fixtures" / "xcon" / "eye_maps.example.jsonl"
 
@@ -89,3 +89,21 @@ def test_a_map_names_the_trials_its_dots_were_shown_in(session):
     log = read_eye_maps(session)
     assert log.problems == ()
     assert [row.dots for row in log.rows] == [(4, 5, 6), (), (), ()]
+
+
+def test_no_sentence_kept_names_a_person_the_sessions_record_names(session):
+    """wl-xcon writes who acted into sentences too (`rigrecords.without_people`,
+    design spec `2026-12-24-rewards-and-tokens-design.md`, goal 1). The rig's
+    own words for what a row is are kept, whoever is named like one."""
+    rows = [json.loads(line) for line in EXAMPLE.read_text(encoding="utf-8").splitlines()]
+    rows[1]["by"] = {"kind": "box", "name": "anyway"}
+    rows[1]["why"] = "kept by Typed Name after anyway looked"
+    rows[1]["optical_setup"] = "Typed Name's mirror"
+    rows[2]["by"] = {"kind": "member", "name": "Typed Name", "account": "typed"}
+    _write(session, *rows)
+    log = read_eye_maps(session)
+    choice = log.rows[1]
+    assert choice.why == "kept by member after box looked" and choice.choice == "anyway"
+    held = json.loads(choice.text)
+    assert (held["why"], held["optical_setup"], held["choice"]) == (choice.why, "member's mirror", "anyway")
+    assert not [row for row in log.rows if "Typed Name" in row.text]

@@ -14,7 +14,7 @@ from dataclasses import asdict
 import pytest
 
 from tests.schema.test_xeyes_calibration import HOLDS_PX, _true, _with_dots
-from wl_xpreproc.contracts.paths import OPENIRIS_SYSTEM, XEYES_SYSTEM
+from wl_xsavefile.contracts.paths import OPENIRIS_SYSTEM, XEYES_SYSTEM
 
 EYES = ("left", "right")
 TRACES = ("left", "right", "conjunction")
@@ -35,9 +35,9 @@ MAINS_HASHES = {
 
 def ohdpi_defaults() -> dict[str, dict]:
     """OpenIris's default paramset dicts by name, as this branch builds them."""
-    from wl_xpreproc.eye.detect.registry import DETECTORS
-    from wl_xpreproc.eye.detect.validity import DEFAULT_VALIDITY_PARAMS
-    from wl_xpreproc.schema.detect import _eye_detection_params, default_detection_params, default_validity_params
+    from wl_xsavefile.eye.detect.registry import DETECTORS
+    from wl_xsavefile.eye.detect.validity import DEFAULT_VALIDITY_PARAMS
+    from wl_xsavefile.schema.detect import _eye_detection_params, default_detection_params, default_validity_params
 
     assert default_validity_params() == default_validity_params(OPENIRIS_SYSTEM) == asdict(DEFAULT_VALIDITY_PARAMS)
     for detector in DETECTORS.values():
@@ -47,15 +47,15 @@ def ohdpi_defaults() -> dict[str, dict]:
 
 
 def test_openiris_default_paramset_hashes_are_unchanged():
-    from wl_xpreproc.schema.paramset import content_hash
+    from wl_xsavefile.schema.paramset import content_hash
 
     assert {name: content_hash(params) for name, params in ohdpi_defaults().items()} == MAINS_HASHES
 
 
 def test_wl_xeyes_defaults_are_openiris_in_ms():
-    from wl_xpreproc.eye.detect.durations import for_xeyes
-    from wl_xpreproc.eye.detect.registry import DETECTORS
-    from wl_xpreproc.schema.detect import default_detection_params, default_validity_params
+    from wl_xsavefile.eye.detect.durations import for_xeyes
+    from wl_xsavefile.eye.detect.registry import DETECTORS
+    from wl_xsavefile.schema.detect import default_detection_params, default_validity_params
 
     assert default_validity_params(XEYES_SYSTEM) == for_xeyes(default_validity_params(OPENIRIS_SYSTEM))
     for detector in DETECTORS.values():
@@ -71,8 +71,8 @@ class _Spies:
         self.network_rates, self.masks, self.tolerances = [], [], []
 
     def install(self, patch):
-        from wl_xpreproc.eye.detect import uneye, validity
-        from wl_xpreproc.schema import consensus
+        from wl_xsavefile.eye.detect import uneye, validity
+        from wl_xsavefile.schema import consensus
 
         network, labels, tolerance = uneye._network, validity.validity_labels, consensus.event_f1_tolerance_samples
 
@@ -105,10 +105,10 @@ def sessions(dj_conn, prefix, tmp_path_factory):
     - `openiris`: OpenIris's recipe with the same seed, gaze and dots."""
     from tests.identities import new_animal
     from tests.schema.test_eye_populate import _land
-    from wl_xpreproc import daemon
-    from wl_xpreproc.schema import pipeline
-    from wl_xpreproc.synth.recipe import RECIPES
-    from wl_xpreproc.synth.session import generate_session
+    from wl_xsavefile import daemon
+    from wl_xsavefile.schema import pipeline
+    from wl_xsavefile.synth.recipe import RECIPES
+    from wl_xsavefile.synth.session import generate_session
 
     daemon.activate_all(prefix=prefix)
     targets = [_true(hold) for hold in HOLDS_PX]
@@ -137,7 +137,7 @@ def _eye_errors(report: dict) -> list[str]:
 
 
 def _params(paramset_type: str, idx: int) -> dict:
-    from wl_xpreproc.schema import paramset
+    from wl_xsavefile.schema import paramset
 
     return (paramset.ParamSet & {"paramset_type": paramset_type, "paramset_idx": idx}).fetch1("params")
 
@@ -147,9 +147,9 @@ def test_the_pass_has_no_eye_error(sessions):
 
 
 def test_the_daemon_registers_both_systems_defaults(sessions):
-    from wl_xpreproc.eye.detect.durations import paramset_eye_system
-    from wl_xpreproc.eye.detect.registry import running_detectors
-    from wl_xpreproc.schema import paramset
+    from wl_xsavefile.eye.detect.durations import paramset_eye_system
+    from wl_xsavefile.eye.detect.registry import running_detectors
+    from wl_xsavefile.schema import paramset
 
     for paramset_type, count in (("eye_validity", 1), ("eye_detection", len(running_detectors()))):
         systems = [paramset_eye_system(params) for params in
@@ -160,8 +160,8 @@ def test_the_daemon_registers_both_systems_defaults(sessions):
 
 @pytest.mark.parametrize("name", ["xeyes", "xeyes-1000"])
 def test_an_xeyes_session_gets_the_ms_paramsets(sessions, name):
-    from wl_xpreproc.eye.detect.registry import running_detectors
-    from wl_xpreproc.schema import detect
+    from wl_xsavefile.eye.detect.registry import running_detectors
+    from wl_xsavefile.schema import detect
 
     key = sessions[name]
     rows = (detect.EyeValidity & key).to_dicts()
@@ -181,7 +181,7 @@ def test_coarse_validity_gets_the_ms_paramsets_at_rate(sessions):
     """`CoarseValidity` pairs an xeyes session with wl-xeyes' paramsets alone, never OpenIris's in samples, and
     every mask the pass made counted the durations at the piece's own rate: 10 and 20 ms are 5 and 10 samples at
     500 a second, and 10 and 20 at 1000."""
-    from wl_xpreproc.schema import detect
+    from wl_xsavefile.schema import detect
 
     for name in ("xeyes", "xeyes-1000"):
         rows = (detect.CoarseValidity & sessions[name]).to_dicts()
@@ -199,7 +199,7 @@ def test_coarse_validity_gets_the_ms_paramsets_at_rate(sessions):
 def test_an_openiris_session_gets_only_its_own_paramsets(sessions):
     """OpenIris's rows are paired with the paramsets `main` registered, by hash, and with no paramset of
     wl-xeyes'."""
-    from wl_xpreproc.schema import detect, paramset
+    from wl_xsavefile.schema import detect, paramset
 
     key = sessions["openiris"]
     main = set(MAINS_HASHES.values())
@@ -218,7 +218,7 @@ def test_an_openiris_session_gets_only_its_own_paramsets(sessions):
 def test_uneye_never_sees_1000_and_runs_on_both_rates(sessions):
     """The pass built U'n'Eye's network at 500 a second and at the synthetic OpenIris recipe's rate, never at
     1000, and the 1000 a second session's U'n'Eye traces were computed."""
-    from wl_xpreproc.schema import detect
+    from wl_xsavefile.schema import detect
 
     rates = sessions["spies"].network_rates
     assert rates and not [rate for rate in rates if abs(rate - 1000.0) < 1.0]
@@ -231,7 +231,7 @@ def test_uneye_never_sees_1000_and_runs_on_both_rates(sessions):
 def test_the_event_tolerance_is_20_ms_at_each_sessions_rate(sessions):
     """`DetectorAgreement` matched events within 10 samples on OpenIris, as today, and within 20 ms on wl-xeyes:
     10 samples at 500 a second and 20 at 1000."""
-    from wl_xpreproc.schema import consensus
+    from wl_xsavefile.schema import consensus
 
     asked = {(system, round(fs_hz) if system == XEYES_SYSTEM else None, answer)
              for system, fs_hz, answer in sessions["spies"].tolerances}
@@ -243,7 +243,7 @@ def test_the_event_tolerance_is_20_ms_at_each_sessions_rate(sessions):
 
 def test_an_xeyes_session_is_scored_by_every_detector(sessions):
     """`DetectionQuality` blends the detectors of each session's own eye system's defaults."""
-    from wl_xpreproc.schema import consensus
+    from wl_xsavefile.schema import consensus
 
     for name in ("xeyes", "xeyes-1000", "openiris"):
         assert consensus.DetectionQuality & sessions[name], name
@@ -253,8 +253,8 @@ def test_an_xeyes_session_is_scored_by_every_detector(sessions):
 
 def test_the_nwb_file_reads_each_sessions_own_paramsets(sessions):
     """`nwb/gather.py::_paramsets` picks a session's paramsets as the stages do."""
-    from wl_xpreproc.nwb import gather
-    from wl_xpreproc.schema import detect
+    from wl_xsavefile.nwb import gather
+    from wl_xsavefile.schema import detect
 
     for name, system in (("xeyes", XEYES_SYSTEM), ("xeyes-1000", XEYES_SYSTEM), ("openiris", OPENIRIS_SYSTEM)):
         assert detect.segment_eye_system(sessions[name]) == system
@@ -267,9 +267,9 @@ def test_the_nwb_file_reads_each_sessions_own_paramsets(sessions):
 def test_uneye_at_750_is_refused_with_its_reason(sessions, monkeypatch):
     """Last here: it recomputes U'n'Eye's rows of `xeyes` as though its piece were at 750 a second. Each trace is
     refused, with the reason, and nothing is run."""
-    from wl_xpreproc.eye.detect import uneye as uneye_module
-    from wl_xpreproc.eye.xeyes import XeyesPiece
-    from wl_xpreproc.schema import detect
+    from wl_xsavefile.eye.detect import uneye as uneye_module
+    from wl_xsavefile.eye.xeyes import XeyesPiece
+    from wl_xsavefile.schema import detect
 
     key = sessions["xeyes"]
     uneye = {"paramset_idx": detect.register_default_paramsets(XEYES_SYSTEM)["uneye"]}

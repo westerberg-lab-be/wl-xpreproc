@@ -11,11 +11,11 @@ import pytest
 from tests.listing.test_entry import _facts
 from tests.schema.test_xeyes_timing import _write_xeyes_session  # noqa: F401
 from tests.schema.test_xeyes_timing import landed  # noqa: F401
-from wl_xpreproc.contracts.paths import OPENIRIS_SYSTEM, XEYES_SYSTEM
+from wl_xsavefile.contracts.paths import OPENIRIS_SYSTEM, XEYES_SYSTEM
 
 
 def _dumped(entry: dict) -> dict:
-    from wl_xpreproc.contracts.protocol import SessionListing
+    from wl_xsavefile.contracts.protocol import SessionListing
 
     (back,) = SessionListing.model_validate({"cursor": 1, "sessions": [entry]}).model_dump(mode="json")["sessions"]
     return back
@@ -26,7 +26,7 @@ def _eye_flags(entry: dict) -> list[dict]:
 
 
 def test_an_openiris_session_names_ohdpi():
-    from wl_xpreproc.listing.entry import build_entry
+    from wl_xsavefile.listing.entry import build_entry
 
     entry = build_entry(_facts(eye_system=OPENIRIS_SYSTEM))
     assert entry["eye_system"] == OPENIRIS_SYSTEM
@@ -34,7 +34,7 @@ def test_an_openiris_session_names_ohdpi():
 
 
 def test_an_xeyes_session_names_xeyes_and_its_warnings():
-    from wl_xpreproc.listing.entry import build_entry
+    from wl_xsavefile.listing.entry import build_entry
 
     notes = [{"code": "not_closed", "where": "recording 2", "text": "not closed: the recording stopped"},
              {"code": "rows_lost", "where": "1/0", "text": "lost while recording: 3 rows"}]
@@ -51,7 +51,7 @@ def test_an_xeyes_session_names_xeyes_and_its_warnings():
 
 
 def test_a_session_without_an_eye_tracker_has_no_eye_system_key():
-    from wl_xpreproc.listing.entry import build_entry
+    from wl_xsavefile.listing.entry import build_entry
 
     entry = build_entry(_facts())
     assert "eye_system" not in entry and _eye_flags(entry) == []
@@ -61,7 +61,7 @@ def test_a_session_without_an_eye_tracker_has_no_eye_system_key():
 def test_an_eye_fault_is_one_flag_and_no_eye_system():
     """A session whose stored rows name both trackers is listed, with a flag of its own that names the systems and
     no path."""
-    from wl_xpreproc.listing.entry import build_entry
+    from wl_xsavefile.listing.entry import build_entry
 
     entry = build_entry(_facts(eye_fault=f"{OPENIRIS_SYSTEM}, {XEYES_SYSTEM}"))
     assert "eye_system" not in entry
@@ -70,7 +70,7 @@ def test_an_eye_fault_is_one_flag_and_no_eye_system():
 
 
 def test_a_note_without_a_place_renders_cleanly():
-    from wl_xpreproc.listing.entry import build_entry
+    from wl_xsavefile.listing.entry import build_entry
 
     entry = build_entry(_facts(eye_system=XEYES_SYSTEM, eye_notes=[
         {"code": "rate_off", "where": "", "text": "the fitted rate is off"}]))
@@ -79,7 +79,7 @@ def test_a_note_without_a_place_renders_cleanly():
 
 
 def test_the_kiosk_and_eye_system_fields_are_each_dropped_when_absent():
-    from wl_xpreproc.listing.entry import build_entry
+    from wl_xsavefile.listing.entry import build_entry
 
     both = build_entry(_facts(eye_system=XEYES_SYSTEM, kiosk={"session_id": "s", "lab_day": "2024-03-10",
                                                               "others": []}))
@@ -88,7 +88,7 @@ def test_the_kiosk_and_eye_system_fields_are_each_dropped_when_absent():
 
 
 def test_an_xeyes_session_is_listed_with_its_tracker_and_a_recordings_note(landed):  # noqa: F811
-    from wl_xpreproc.listing.entry import session_entry
+    from wl_xsavefile.listing.entry import session_entry
 
     plain = session_entry(landed.key("xeyes"))
     assert plain["eye_system"] == XEYES_SYSTEM
@@ -108,12 +108,12 @@ def test_the_tracker_is_named_from_stored_rows_never_the_disk(dj_conn, prefix, t
 
     from tests.identities import new_animal
     from tests.schema.test_eye_populate import _land
-    from wl_xpreproc import daemon
-    from wl_xpreproc.listing.entry import session_entry
-    from wl_xpreproc.listing.stage import digest
-    from wl_xpreproc.schema import core, pipeline
-    from wl_xpreproc.synth.recipe import RECIPES
-    from wl_xpreproc.synth.session import generate_session
+    from wl_xsavefile import daemon
+    from wl_xsavefile.listing.entry import session_entry
+    from wl_xsavefile.listing.stage import digest
+    from wl_xsavefile.schema import core, pipeline
+    from wl_xsavefile.synth.recipe import RECIPES
+    from wl_xsavefile.synth.session import generate_session
 
     daemon.activate_all(prefix=prefix)
     keys, dirs = {}, {}
@@ -162,7 +162,7 @@ def test_each_waiver_in_force_is_a_flag_with_no_name():
     never who waived it, nor their reason."""
     import datetime
 
-    from wl_xpreproc.listing.entry import build_entry
+    from wl_xsavefile.listing.entry import build_entry
 
     given = {"recorded_at": datetime.datetime(2026, 12, 23, 10), "actor": "Waiving Person", "reason": "typed by hand"}
     rejected = [{"system": XEYES_SYSTEM, "file_path": "1/1", "reason": "too_short"}]

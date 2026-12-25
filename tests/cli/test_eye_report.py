@@ -1,7 +1,7 @@
 # tests/cli/test_eye_report.py
 """The Eye section of the daily report.
 
-Task 10 populates `EyeCalibration`/`EyeQuality` (`wl_xpreproc/schema/eye.py`).
+Task 10 populates `EyeCalibration`/`EyeQuality` (`wl_xsavefile/schema/eye.py`).
 This file is only about `build_report`'s OWN rendering of rows already
 sitting in those two tables -- never about how they got there. Task 10's own
 `tests/schema/test_eye_populate.py` already covers `make()` end to end,
@@ -32,7 +32,7 @@ import re
 import pytest
 
 from tests.identities import new_animal
-from wl_xpreproc.cli.report import build_report
+from wl_xsavefile.cli.report import build_report
 
 
 def _section(body: str, heading: str) -> str:
@@ -147,7 +147,7 @@ def eye_schema(dj_conn, prefix):
     module, the same idempotent-activation contract every `activate()` in
     this codebase carries.
     """
-    from wl_xpreproc.schema import eye, ingest, timebase
+    from wl_xsavefile.schema import eye, ingest, timebase
 
     eye.activate(prefix=prefix)
     ingest.activate(prefix=prefix)
@@ -215,7 +215,7 @@ def _land_session(
     what makes a bare session look like one the daemon has already finished
     with, instead of one still outstanding and unreachable.
     """
-    from wl_xpreproc.schema import ingest, pipeline, timebase
+    from wl_xsavefile.schema import ingest, pipeline, timebase
 
     pipeline.lab.Lab.insert1(
         {"lab": "wl", "lab_name": "Westerberg", "address": "y", "time_zone": "UTC"},

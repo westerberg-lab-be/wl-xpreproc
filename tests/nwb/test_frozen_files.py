@@ -30,8 +30,8 @@ def _expected(case: str) -> dict:
 
 @pytest.mark.parametrize("case", CASES)
 def test_each_frozen_file_reads_as_expected(case):
-    from wl_xpreproc.nwb.read import layout_of, read_session
-    from wl_xpreproc.nwb.read_layouts.expected import compare, summary
+    from wl_xsavefile.nwb.read import layout_of, read_session
+    from wl_xsavefile.nwb.read_layouts.expected import compare, summary
 
     got, expected = summary(read_session(_nwb(case))), _expected(case)
     everything = {"identity", *got["rows"], *expected["rows"]}
@@ -43,13 +43,13 @@ def test_each_frozen_file_reads_as_expected(case):
 
 @pytest.mark.parametrize("case", CASES)
 def test_each_frozen_file_matches_its_layout(case):
-    from wl_xpreproc.nwb.read_layouts.declared import findings, load
+    from wl_xsavefile.nwb.read_layouts.declared import findings, load
 
     assert findings(_nwb(case), load(_layout(case))) == []
 
 
 def test_every_layout_the_reader_reads_has_a_frozen_file():
-    from wl_xpreproc.nwb.read import _BRANCHES
+    from wl_xsavefile.nwb.read import _BRANCHES
 
     assert {_layout(case) for case in CASES} == set(_BRANCHES)
 

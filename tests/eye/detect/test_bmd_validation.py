@@ -1,10 +1,10 @@
 """BMD on the lab's reference recording and on the paper's simulated data
 (design spec `2026-09-27-bmd-design.md` sections 5.1, 5.3-5.5).
 
-The recording is gated on `WLXPP_OHDPI_REFERENCE` and never committed. The
-comparisons against the authors' code are gated on `WLXPP_BMD_REFERENCE` too.
+The recording is gated on `WLXSF_OHDPI_REFERENCE` and never committed. The
+comparisons against the authors' code are gated on `WLXSF_BMD_REFERENCE` too.
 The paper's simulated data are this repository's own simulator. Imports
-nothing from `wl_xpreproc.schema`."""
+nothing from `wl_xsavefile.schema`."""
 
 from __future__ import annotations
 
@@ -15,13 +15,13 @@ import numpy as np
 import pytest
 
 from tests.eye.detect._bmd_traces import simulate
-from wl_xpreproc.eye.detect import bmd
-from wl_xpreproc.eye.detect.bmd_table import compute_table
-from wl_xpreproc.eye.detect.consensus import cohen_kappa
-from wl_xpreproc.eye.detect.engbert_kliegl import DEFAULT_EK_PARAMS, detect_engbert_kliegl
-from wl_xpreproc.eye.detect.geometry import PER_AXIS
-from wl_xpreproc.eye.detect.labels import Label
-from wl_xpreproc.eye.detect.velocity import velocity
+from wl_xsavefile.eye.detect import bmd
+from wl_xsavefile.eye.detect.bmd_table import compute_table
+from wl_xsavefile.eye.detect.consensus import cohen_kappa
+from wl_xsavefile.eye.detect.engbert_kliegl import DEFAULT_EK_PARAMS, detect_engbert_kliegl
+from wl_xsavefile.eye.detect.geometry import PER_AXIS
+from wl_xsavefile.eye.detect.labels import Label
+from wl_xsavefile.eye.detect.velocity import velocity
 from tests.eye.detect._offered import offered
 
 COMPARISON_SAMPLES = 120_000
@@ -31,19 +31,19 @@ _SCALE_P99_AT_DEG = 15.0
 
 def _scaled_affine_map(scale: float):
     """Restated from `test_remodnav_validation.py`, not imported."""
-    from wl_xpreproc.eye.calibration import CalibrationMap, CalibrationModel
+    from wl_xsavefile.eye.calibration import CalibrationMap, CalibrationModel
 
     return CalibrationMap(model=CalibrationModel.AFFINE, x=(0.0, scale, 0.0), y=(0.0, 0.0, scale))
 
 
 @pytest.fixture(scope="module")
 def recording():
-    sample = os.environ.get("WLXPP_OHDPI_REFERENCE")
+    sample = os.environ.get("WLXSF_OHDPI_REFERENCE")
     if not sample:
-        pytest.skip("WLXPP_OHDPI_REFERENCE is not set -- see test_nystrom_holmqvist_validation.py")
-    from wl_xpreproc.eye.calibration import apply_map
-    from wl_xpreproc.eye.gaze import purkinje_vector
-    from wl_xpreproc.eye.ohdpi import read_ohdpi, read_tracker_loss
+        pytest.skip("WLXSF_OHDPI_REFERENCE is not set -- see test_nystrom_holmqvist_validation.py")
+    from wl_xsavefile.eye.calibration import apply_map
+    from wl_xsavefile.eye.gaze import purkinje_vector
+    from wl_xsavefile.eye.ohdpi import read_ohdpi, read_tracker_loss
 
     rec = read_ohdpi(sample)
     raw = {"left": purkinje_vector(sample, "Left"), "right": purkinje_vector(sample, "Right")}
@@ -181,7 +181,7 @@ def test_bmds_own_events_on_the_recording_are_split_at_the_cut(recording, eye, c
     gate missed. Each of BMD's own events is now `microsaccade` below
     `microsaccade_max_deg` and `saccade` at or above it, by the amplitude
     stored for it, measured from its take-off sample."""
-    from wl_xpreproc.eye.detect.measure import measure_event_run
+    from wl_xsavefile.eye.detect.measure import measure_event_run
 
     rec, eyes = recording
     gaze, v, mask = (a[:COMPARISON_SAMPLES] for a in eyes[eye])

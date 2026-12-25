@@ -3,7 +3,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from wl_xpreproc.eye.ohdpi import (
+from wl_xsavefile.eye.ohdpi import (
     SYNC_BIT_INDEX,
     SYNC_WORD_COLUMN,
     FrameGap,
@@ -238,7 +238,7 @@ def test_the_barcode_extractor_reconstructs_a_gapped_recording(tmp_path):
     and the sample indices the true frame positions. This way, edges are
     timed correctly and can be decoded, rather than silently wrong.
     """
-    from wl_xpreproc.timebase.extract import extract_ohdpi
+    from wl_xsavefile.timebase.extract import extract_ohdpi
 
     path = tmp_path / "gapped_for_barcode.txt"
     path.write_text(_minimal_rows([100, 101, 103, 104, 105, 106]), encoding="utf-8")
@@ -256,7 +256,7 @@ def test_the_barcode_extractor_reconstructs_a_gapped_recording(tmp_path):
 
 
 def _counting_parses(monkeypatch):
-    from wl_xpreproc.eye import ohdpi
+    from wl_xsavefile.eye import ohdpi
 
     passes = []
     parse = ohdpi._parse_columns
@@ -271,9 +271,9 @@ def test_every_stages_columns_come_from_one_pass_over_the_file(tmp_path, monkeyp
     The first pass now reads every column a stage reads (`STAGE_COLUMNS`)."""
     import shutil
 
-    from wl_xpreproc.eye.gaze import purkinje_vector
-    from wl_xpreproc.eye.ohdpi import read_ohdpi, read_tracker_loss
-    from wl_xpreproc.nwb.eye import PUPIL_COLUMNS
+    from wl_xsavefile.eye.gaze import purkinje_vector
+    from wl_xsavefile.eye.ohdpi import read_ohdpi, read_tracker_loss
+    from wl_xsavefile.nwb.eye import PUPIL_COLUMNS
 
     path = tmp_path / "fresh.txt"
     shutil.copyfile(FIXTURE, path)
@@ -304,7 +304,7 @@ def test_a_column_the_file_lacks_is_not_prefetched_and_a_requested_one_is_still_
 
 
 def test_the_stage_columns_hold_every_column_the_nwb_pupils_read():
-    from wl_xpreproc.eye.ohdpi import STAGE_COLUMNS
-    from wl_xpreproc.nwb.eye import PUPIL_COLUMNS
+    from wl_xsavefile.eye.ohdpi import STAGE_COLUMNS
+    from wl_xsavefile.nwb.eye import PUPIL_COLUMNS
 
     assert {f"{eye}{name}" for eye in ("Left", "Right") for name in PUPIL_COLUMNS} <= set(STAGE_COLUMNS)

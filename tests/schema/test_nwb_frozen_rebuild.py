@@ -15,6 +15,8 @@ from pathlib import Path
 
 import pytest
 
+from wl_xsavefile.nwb.layout import LAYOUT
+
 SETS = Path(__file__).resolve().parents[2] / "docs" / "fixtures" / "nwb"
 #: Each frozen case's folder; a case is frozen under one layout only.
 FOLDERS = {path.name: path for path in sorted(SETS.glob("v*/*")) if path.is_dir()}
@@ -25,7 +27,7 @@ RECORD_TABLES = {"runs", "blocks", "trials", "conditions", "task_events", "contr
 
 @pytest.fixture(scope="module")
 def daemon_module(dj_conn, prefix):
-    from wl_xpreproc import daemon
+    from wl_xsavefile import daemon
 
     daemon.activate_all(prefix=prefix)
     return daemon
@@ -43,16 +45,32 @@ def rebuilt(daemon_module, prefix, tmp_path_factory):
                        lambda case: FOLDERS[case] / "inputs" / "xcon")
 
 
+def _naming_no_one(case: str, texts):
+    """Why each run stopped (`runs.stopped_because`) as a file names it since layout 5: wl-xcon's sentence says who
+    (`stopped by {by}`), and each person of the case's own record is their actor's kind (design spec
+    `2026-12-24-rewards-and-tokens-design.md`, goal 1). The frozen files of layouts 1 to 4 keep the name typed at
+    the synthetic rig; nothing else in them is read otherwise, so any other text that moved is still seen."""
+    import numpy as np
+
+    from tests.schema.frozen_cases import CASES as SPECS
+    from wl_xsavefile.events.rigrecords import session_people, without_people
+
+    # A replacement's inputs are those of the case it is of.
+    who = session_people(FOLDERS[SPECS[case].get("of", case)] / "inputs")
+    said = [without_people(text.decode() if isinstance(text, bytes) else text, who) for text in texts]
+    return np.asarray([text.encode() if isinstance(was, bytes) else text for was, text in zip(texts, said)],
+                      dtype=np.asarray(texts).dtype)
+
+
 def test_there_are_frozen_files():
     assert CASES
 
 
 @pytest.mark.parametrize("case", CASES)
 def test_the_writer_still_means_what_it_meant(rebuilt, case):
-    from wl_xpreproc.nwb.layout import LAYOUT
-    from wl_xpreproc.nwb.read import read_session
-    from wl_xpreproc.nwb.read_layouts.declared import findings, load
-    from wl_xpreproc.nwb.read_layouts.expected import compare, differences, summary
+    from wl_xsavefile.nwb.read import read_session
+    from wl_xsavefile.nwb.read_layouts.declared import findings, load
+    from wl_xsavefile.nwb.read_layouts.expected import compare, differences, summary
 
     result, _activation = rebuilt[case]
     assert result.status == "written", (result.reason, result.findings)
@@ -61,7 +79,9 @@ def test_the_writer_still_means_what_it_meant(rebuilt, case):
     now = read_session(result.path)
     assert now.layout == LAYOUT
     expected["identity"]["layout"] = LAYOUT
-    moved = compare(expected, summary(now), {"identity"}) + differences(read_session(frozen), now, RECORD_TABLES)
+    was = read_session(frozen)
+    was.runs["stopped_because"] = _naming_no_one(case, was.runs["stopped_because"])
+    moved = compare(expected, summary(now), {"identity"}) + differences(was, now, RECORD_TABLES)
 
     assert not moved, [f"the writer changed what layout {LAYOUT} means for {line}: a new layout is needed (spec §6)"
                        for line in moved]
@@ -109,7 +129,7 @@ def test_the_agreement_rows_are_read_in_the_keys_order(rebuilt, monkeypatch):
     one run of several (2026-12-23), so the file's rows came in another order. The file's order is the key's."""
     import datajoint as dj
 
-    from wl_xpreproc.nwb.gather import gather
+    from wl_xsavefile.nwb.gather import gather
 
     _result, activation = rebuilt["eye"]
     asked = []
@@ -132,8 +152,8 @@ def test_the_published_eye_data_is_what_was_frozen(rebuilt, case):
     layout, as any meaning does."""
     import numpy as np
 
-    from wl_xpreproc.nwb.read import read_session
-    from wl_xpreproc.nwb.read_layouts.expected import differences, summary
+    from wl_xsavefile.nwb.read import read_session
+    from wl_xsavefile.nwb.read_layouts.expected import differences, summary
 
     result, _activation = rebuilt[case]
     assert result.status == "written", (result.reason, result.findings)
@@ -207,6 +227,12 @@ LAYOUT_2_REWORDED = frozenset({"intervals/trials/rig_outcome@description",
                                "processing/behavior/conditions/n_trials@description"})
 
 
+#: What layout 5 reworded in a file whose rig kept a record: the record's module (what each trial paid), the
+#: controls table, which names the rig's token rows, and that table's kinds.
+LAYOUT_5_REWORDED = frozenset({"processing/rig_record@description", "processing/rig_record/controls@description",
+                               "processing/rig_record/controls/kind@description"})
+
+
 def _same(value, now) -> bool:
     import numpy as np
 
@@ -251,6 +277,47 @@ def _as_frozen_serials(old: dict, new: dict) -> dict:
     return {read(name): read(value) if isinstance(value, str) else value for name, value in new.items()}
 
 
+#: The label layouts 1 to 3 keep the identity under, and layout 4's (the rename of 2026-12-24).
+OLD_LABEL, NEW_LABEL = "processing/wl_xpreproc", "processing/wl_xsavefile"
+#: The texts in a file that name this package, by their place in a layout 4 file.
+NAMING_TEXTS = frozenset({"session_description", f"{NEW_LABEL}@description"})
+
+
+def _in_layout_4_words(old: dict) -> dict:
+    """An earlier layout's file as layout 4 says the same: its identity under the new label, and this package's
+    name in the texts that give it. Nothing else, so any other text that changed is still seen."""
+    if not any(name.startswith(OLD_LABEL) for name in old):
+        return dict(old)  # a file of layout 4 says it so already
+    out = {}
+    for name, value in old.items():
+        if name.startswith(OLD_LABEL):
+            name = NEW_LABEL + name.removeprefix(OLD_LABEL)
+        if name in NAMING_TEXTS:
+            text = value.decode() if isinstance(value, bytes) else value
+            assert "wl-xpreproc" in text, name
+            text = text.replace("wl-xpreproc", "wl-xsavefile")
+            value = text.encode() if isinstance(value, bytes) else text
+        out[name] = value
+    return out
+
+
+def test_a_layout_4_file_is_its_layout_3_twin_but_for_the_name():
+    """The two frozen files of one session and one activation, `xeyes` in layout 3 and `xeyes-relabelled` in layout
+    4: the label, the layout number and the texts that name the package, and nothing else, floats and all."""
+    (old_path,), (new_path,) = (FOLDERS[case].glob("*.nwb") for case in ("xeyes", "xeyes-relabelled"))
+    old, new = _every_value(old_path), _every_value(new_path)
+    layout = f"{NEW_LABEL}/file_identity/layout"
+
+    assert old_path.name == new_path.name
+    assert not any(name.startswith(NEW_LABEL) for name in old) and not any(name.startswith(OLD_LABEL) for name in new)
+    said = _in_layout_4_words(old)
+    assert sorted(said) == sorted(new)
+    assert _moved(said, new) == [layout]
+    assert (said[layout].tolist(), new[layout].tolist()) == ([3], [4])
+    # Without that reading, what moved is exactly the texts named here: the comparison is not blind to them.
+    assert _moved(old, new) == ["session_description"]
+
+
 def test_the_stable_comparison_sees_a_changed_description(tmp_path):
     """The review of task 14 (I1): a description, a unit, colnames and neurodata_type are attributes, so a
     comparison of datasets alone would let an OpenIris file's meaning move unseen."""
@@ -269,20 +336,24 @@ def test_the_stable_comparison_sees_a_changed_description(tmp_path):
     assert _moved(_every_value(frozen), _every_value(copy)) == [f"{pupil}/data@unit", f"{pupil}@description"]
 
 
-@pytest.mark.parametrize("case", [case for case in CASES if FOLDERS[case].parent.name != "v3"])
-def test_an_openiris_file_is_byte_stable_but_for_layout(rebuilt, case):
-    """Design spec `2026-12-19-xeyes-reader-design.md` section 9: a file of a session with no wl-xeyes recording
-    -- OpenIris's, or none -- changes in nothing but its layout number. Every dataset and every attribute of
+@pytest.mark.parametrize("case", [case for case in CASES if FOLDERS[case].parent.name != f"v{LAYOUT}"])
+def test_an_earlier_file_is_byte_stable_but_for_layout(rebuilt, case):
+    """Design spec `2026-12-19-xeyes-reader-design.md` section 9, and the rename of 2026-12-24: a file of an earlier
+    layout, built today, changes in nothing but its layout number, what layout 4 renamed in every file, the
+    identity's label and the texts that name this package (`_in_layout_4_words`), and what layout 5 reworded
+    (`LAYOUT_5_REWORDED`) and names by kind (`_naming_no_one`). Every dataset and every attribute of
     the rebuild is the frozen file's, floats to a tolerance (Linux rounds a fit otherwise in its last digits),
     and only the identity's layout has moved. A layout 1 file gains only what layout 2 added to every file: the
     identity's two kiosk columns ('' for a rig's session), their attributes, and their two names at the end of
     the identity's colnames."""
-    from wl_xpreproc.nwb.layout import IDENTITY_PATH, LAYOUT
+    from wl_xsavefile.nwb.layout import IDENTITY_PATH
 
     result, _activation = rebuilt[case]
     assert result.status == "written", (result.reason, result.findings)
     (frozen,) = FOLDERS[case].glob("*.nwb")
-    old = _every_value(frozen)
+    old = _in_layout_4_words(_every_value(frozen))
+    why = "intervals/runs/stopped_because"
+    old[why] = _naming_no_one(case, old[why])
     new = _as_frozen_serials(old, _every_value(result.path))
     identity = IDENTITY_PATH.lstrip("/")
     layout = f"{identity}/layout"
@@ -303,9 +374,15 @@ def test_an_openiris_file_is_byte_stable_but_for_layout(rebuilt, case):
         # Layout 2 reworded these two in every file, for the kiosk's two outcomes and its trials of no
         # condition: each must now read as the layout 2 frozen file does, so nothing since has moved them.
         (layout_2,) = FOLDERS["kiosk-day"].glob("*.nwb")
-        reworded = _every_value(layout_2)
+        reworded = _in_layout_4_words(_every_value(layout_2))
         for name in LAYOUT_2_REWORDED:
             assert new[name] == reworded[name], name
         skip |= LAYOUT_2_REWORDED
+    # Layout 5's words must be the ones its own frozen file has, so nothing since has moved them.
+    (layout_5,) = FOLDERS["rewards"].glob("*.nwb")
+    said = _every_value(layout_5)
+    for name in LAYOUT_5_REWORDED & set(new):
+        assert new[name] == said[name], name
+    skip |= LAYOUT_5_REWORDED
     assert _moved(old, new, skip=frozenset(skip)) == []
     assert sum("@" in name for name in old) > 100, "the attributes are compared"

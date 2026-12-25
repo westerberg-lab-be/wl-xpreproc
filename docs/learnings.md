@@ -1,6 +1,7 @@
 # What this repository paid to learn
 
 Lessons other lab sessions would otherwise pay for again. Each names what it cost and how it was found.
+Entries written before 2026-12-24 call this package wl-xpreproc and its command `wlxpp`: today wl-xsavefile and `wlxsf`.
 
 ## `ps` cuts command lines to `$COLUMNS` on Linux
 
@@ -317,3 +318,42 @@ having none.
 - **Cost:** found by the NI checks' whole-branch review (2026-12-23), run on a folder made by hand.
 - **Rule:** before acting on an absence, look for what the reader passed over (`ProbeCensus.Unmatched`), and test with
   a folder that is damaged, not only one that is empty.
+
+## A rename must not touch the words inside a quotation
+
+The rename of 2026-12-06 changed this package's name everywhere by rule, quotations included. Nine passages then said
+that another repository's document or commit title read "wl-xpreproc ...", where it had said "wl-preproc ...".
+
+- **Cost:** nine false quotations on `main` for 18 days, found while checking the next rename (2026-12-24).
+- **Rule:** after a rename by script, list the changed lines that hold a quotation mark and read each: text quoted from
+  elsewhere keeps the name it had. So does a path or a command given for an old commit.
+
+## An import alias does not cover everything another repository does with a name
+
+A renamed package kept its old name as an import alias, handing back the same modules. wl-xcon's tests still failed on the
+branch: some read the package's source by its folder, and some put stand-ins in `sys.modules` under the old name, which
+the real modules never look up.
+
+- **Cost:** none on `main`: wl-xcon ran its tests on the branch before the merge (2026-12-24), and this package's own
+  suite could not have shown it.
+- **Rule:** before landing a rename, have every repository that uses the package run its tests on the branch. Search
+  them for the name as text (paths, `sys.modules`, `monkeypatch`), not only for imports.
+
+## A name is also in the sentences
+
+The NWB file names no one who acted, by a rule from 2026-10: each actor's mapping was cut to its kind. wl-xcon also writes
+who acted into sentences: a run's `stopped_because` is "stopped by <name>", and a pay-out's `reason` "paid out by
+<name>". The runs table and wl.works' listing published the first. The tests that search a built file for its actors'
+names passed: no actor of theirs had stopped a run.
+
+- **Cost:** a name in every file whose run a person stopped; only synthetic and demo files existed (found 2026-12-24,
+  while adding pay-outs).
+- **Rule:** to keep a name out, collect the names from the record and search every text of the built file for them
+  (`tests/schema/test_nwb_rewards.py`), with a session where each writer that puts a name in a sentence has run. Search
+  the writer's source for `{by}`, not only its fields.
+- **The person may be in none of the session's records.** A color added at a console says who added it in its set's
+  `source`, and every later session carries that. Collecting names from the record missed it, and so did the search,
+  whose names came from the same record. Read the writer's own sentence, and put someone in the test session whom no
+  other row names (the branch's review, 2026-12-24).
+- **Do not clean fields that hold the task's own words.** A box name typed as `easy` turned the reward size `easy` into
+  `box`, with nothing said.

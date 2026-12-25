@@ -22,7 +22,7 @@ def _nwb():
 
 
 def _log(tmp_path):
-    from wl_xpreproc.events.eyemaps import read_eye_maps
+    from wl_xsavefile.events.eyemaps import read_eye_maps
 
     (tmp_path / "xcon").mkdir()
     shutil.copyfile(EXAMPLE, tmp_path / "xcon" / "eye_maps.jsonl")
@@ -30,7 +30,7 @@ def _log(tmp_path):
 
 
 def _calibration(eye, number=1, start_s=None, source="fitted"):
-    from wl_xpreproc.nwb.eye import CALIBRATION_FIELDS
+    from wl_xsavefile.nwb.eye import CALIBRATION_FIELDS
 
     return {"eye": eye, "map_number": number, "start_s": start_s,
             **{field: 1.0 for field in CALIBRATION_FIELDS}, "n_points": 9,
@@ -39,7 +39,7 @@ def _calibration(eye, number=1, start_s=None, source="fitted"):
 
 def test_each_trial_carries_its_map_version_and_whether_it_was_a_rerun():
     from tests.nwb.test_trial_record import _rig, _trials
-    from wl_xpreproc.nwb.trial_record import record_columns
+    from wl_xsavefile.nwb.trial_record import record_columns
 
     matched = {1: _rig(1, 0, mapping_version=1),
                2: _rig(2, -1, mapping_version=1, interlude="eye_calibration"),
@@ -52,7 +52,7 @@ def test_each_trial_carries_its_map_version_and_whether_it_was_a_rerun():
 
 
 def test_one_map_is_written_as_layout_1_wrote_it():
-    from wl_xpreproc.nwb.eye import CALIBRATION_FIELDS, add_eye_tables
+    from wl_xsavefile.nwb.eye import CALIBRATION_FIELDS, add_eye_tables
 
     nwb = _nwb()
     add_eye_tables(nwb, [_calibration("right"), _calibration("left")], {}, {})
@@ -62,7 +62,7 @@ def test_one_map_is_written_as_layout_1_wrote_it():
 
 
 def test_each_later_map_is_a_row_with_its_number_and_start():
-    from wl_xpreproc.nwb.eye import add_eye_tables
+    from wl_xsavefile.nwb.eye import add_eye_tables
 
     nwb = _nwb()
     add_eye_tables(nwb, [_calibration("left", 2, 54.0), _calibration("right"), _calibration("left"),
@@ -74,7 +74,7 @@ def test_each_later_map_is_a_row_with_its_number_and_start():
 
 
 def test_the_rigs_map_rows_are_written_whole_without_a_name(tmp_path):
-    from wl_xpreproc.nwb.rig_record import add_rig_tables, eye_map_rows
+    from wl_xsavefile.nwb.rig_record import add_rig_tables, eye_map_rows
 
     log = _log(tmp_path)
     rows = eye_map_rows(log)
@@ -92,8 +92,8 @@ def test_the_rigs_map_rows_are_written_whole_without_a_name(tmp_path):
 
 
 def test_a_field_the_row_lacks_is_empty():
-    from wl_xpreproc.events.eyemaps import EyeMapLog, MapRow
-    from wl_xpreproc.nwb.rig_record import eye_map_rows
+    from wl_xsavefile.events.eyemaps import EyeMapLog, MapRow
+    from wl_xsavefile.nwb.rig_record import eye_map_rows
 
     (row,) = eye_map_rows(EyeMapLog(rows=(MapRow(row="setting", version=1, was=1, at=None, trial_number=None,
                                                 by_kind=None, why=None, choice=None, left=None, right=None,
@@ -103,7 +103,7 @@ def test_a_field_the_row_lacks_is_empty():
 
 
 def test_the_notes_say_when_there_is_more_than_one_map():
-    from wl_xpreproc.nwb.eye import map_notes
+    from wl_xsavefile.nwb.eye import map_notes
 
     assert map_notes([_calibration("left"), _calibration("right")]) == []
     (note,) = map_notes([_calibration("left"), _calibration("left", 2, 54.0), _calibration("right"),
@@ -112,18 +112,21 @@ def test_the_notes_say_when_there_is_more_than_one_map():
     assert "left fitted" in note and "right refused" in note
 
 
-def test_layout_3_only_adds_to_layout_2():
-    """Layout 3 is the kiosk's layout 2 with the eye maps' additions: it
-    keeps every object, column and meaning layout 2 declares."""
-    from wl_xpreproc.nwb.read_layouts.declared import load
+def test_layout_6_only_adds_to_layout_5():
+    """Layout 6 is layout 5 with the eye maps' additions: it keeps every
+    object, column and meaning layout 5 declares."""
+    from wl_xsavefile.nwb.read_layouts.declared import load
 
-    two, three = load(2)["objects"], load(3)["objects"]
-    assert set(three) - set(two) == {"/processing/rig_record/eye_map_log"}
-    assert set(two) <= set(three)
-    changed = {key for key in two if two[key] != three[key]}
-    assert changed == {"/intervals/trials", "/processing/behavior/eye_calibration"}
+    five, six = load(5)["objects"], load(6)["objects"]
+    assert set(six) - set(five) == {"/processing/rig_record/eye_map_log"}
+    assert set(five) <= set(six)
+    tables = {"/processing/behavior/eye_calibration", "/processing/behavior/calibration_coarse"}
+    changed = {key for key in five if five[key] != six[key]}
+    assert changed == {"/intervals/trials", *tables}
     for key in changed:
-        assert two[key]["required"] == three[key]["required"]
-        assert two[key]["optional"].items() <= three[key]["optional"].items()
-    assert set(three["/intervals/trials"]["optional"]) - set(two["/intervals/trials"]["optional"]) == {
+        assert five[key]["required"] == six[key]["required"]
+        assert five[key]["optional"].items() <= six[key]["optional"].items()
+    assert set(six["/intervals/trials"]["optional"]) - set(five["/intervals/trials"]["optional"]) == {
         "mapping_version", "interlude"}
+    for key in tables:
+        assert set(six[key]["optional"]) == {"map_number", "start_time"}
