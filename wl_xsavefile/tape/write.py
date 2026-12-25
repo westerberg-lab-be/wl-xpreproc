@@ -14,6 +14,8 @@ section 6).
 from __future__ import annotations
 
 import os
+import re
+import shutil
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -71,6 +73,11 @@ def entries_of(source: Source) -> tuple[FileEntry, ...]:
 def cause(error: OSError) -> str:
     """What went wrong, without the path: this text goes on cartridges, and a
     path can hold a person's name."""
+    if isinstance(error, shutil.Error) and error.args and isinstance(error.args[0], list) and error.args[0]:
+        # A tree's copy collects (from, to, text), the text as "[Errno 28] ...:
+        # 'path'".
+        number = re.match(r"\[Errno (\d+)\]", str(error.args[0][0][-1]))
+        return os.strerror(int(number[1])) if number else type(error).__name__
     return error.strerror or type(error).__name__
 
 

@@ -311,12 +311,29 @@ def _largest(record: Record, pair: int) -> int:
     return min(c.usable_bytes for c in record.live(pair))
 
 
+_WHEN = {"no_room": " when the NAS has room", "nas_failed": " when the NAS can take it",
+         "no_place": " when its place on the NAS is known"}
+
+
+def restore_step(record: Record, asked: Iterable) -> str | None:
+    """What to do for those who wait (`restore.py::State`), one that nothing
+    but its cartridge holds up before the others."""
+    for one in sorted(asked, key=lambda one: one.code in _WHEN):
+        return (f"{_load(record, one.label)}, and run `wlxsf tape restore`{_WHEN.get(one.code, '')}: "
+                f"{one.key[0]} {one.key[1]} was asked for")
+    return None
+
+
 def wants(record: Record, waiting: list[Waiting], asked: Iterable = ()) -> str | None:
-    """What a person should do next. None only when all that waits is on
-    tape, and every present version that was begun has its two copies.
-    `asked` is what somebody waits for (`restore.py::State`): it goes first."""
-    for one in asked:
-        return f"{_load(record, one.label)}, and run `wlxsf tape restore`: {one.key[0]} {one.key[1]} was asked for"
+    """What a person should do next: first for those who wait, then for the
+    writing, which goes on meanwhile. None only when nobody waits, all that
+    waits is on tape, and every present version that was begun has its two
+    copies."""
+    restoring, writing = restore_step(record, asked), _writing_step(record, waiting)
+    return f"{restoring}. For writing: {writing}" if restoring and writing else restoring or writing
+
+
+def _writing_step(record: Record, waiting: list[Waiting]) -> str | None:
     keys = {one.key for one in waiting}
     live = sorted(label for label, row in record.cartridges.items() if row.state in LIVE)
     for label in live:

@@ -14,6 +14,10 @@ carries, not data) and `/file_create_date` (when it was written)."""
 from __future__ import annotations
 
 import hashlib
+import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import h5py
@@ -63,3 +67,34 @@ def dataset_checksums(path: Path, only: frozenset[str] | set[str] | None = None)
                 "paired_with": paired if paired in present else "",
             })
     return rows
+
+
+class NotReadable(Exception):
+    """HDF5 cannot read the file: it is damaged."""
+
+
+class NotReadInTime(Exception):
+    """The file could not be read in the time allowed. It may be damaged, or
+    the disk slow: nothing is known about it."""
+
+
+# What a file is allowed: a fixed time, and more for each byte.
+READ_SECONDS = 300.0
+READ_BYTES_PER_SECOND = 10_000_000
+
+
+def checksums_of_a_doubtful_file(path: Path) -> list[dict]:
+    """`dataset_checksums`, read by a process of its own. HDF5 can fail in
+    any way on a damaged file, and can also never return."""
+    limit = READ_SECONDS + Path(path).stat().st_size / READ_BYTES_PER_SECOND
+    try:
+        done = subprocess.run(
+            [sys.executable, "-c", "import json, sys; from wl_xsavefile.nwb.checksums import dataset_checksums; "
+             "print(json.dumps(dataset_checksums(sys.argv[1])))", str(path)],
+            capture_output=True, text=True, timeout=limit,
+            env={**os.environ, "PYTHONPATH": os.pathsep.join(part for part in sys.path if part)})
+    except subprocess.TimeoutExpired:
+        raise NotReadInTime(f"it could not be read in {limit:.0f} s") from None
+    if done.returncode:
+        raise NotReadable((done.stderr.strip().splitlines() or [f"exit code {done.returncode}"])[-1])
+    return json.loads(done.stdout.splitlines()[-1])

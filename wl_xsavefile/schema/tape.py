@@ -153,8 +153,8 @@ class RestoreEvent(dj.Manual):
     -> RestoreRequest
     happened_at : datetime(6)
     ---
-    what : enum('begun','restored','waits','failed')
-    code = '' : enum('','no_room','nas_failed','overtaken')
+    what : enum('begun','restored','waits','failed','withdrawn')
+    code = '' : enum('','no_room','nas_failed','no_place','changed','overtaken')
     label = null : char(7)       # the cartridge it was read from
     keep_until = null : datetime # it stays on the NAS at least so long
     """

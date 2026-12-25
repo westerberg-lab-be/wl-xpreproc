@@ -45,18 +45,18 @@ def _archive(kind: str, owner: str, row: dict, nas_root: Path, recorded_at: date
 
 @dataclass(frozen=True, slots=True)
 class Place:
-    """Where a set belongs on the NAS."""
+    """Where a set belongs on the NAS, by the database: no file is read."""
 
-    root: Path  # the archive's own folder, or the folder a file lies in
-    whole_folder: bool  # the set is all of `root`, and has a sentinel
-    share_problem: str | None
-    overtaken: bool = False  # another version belongs there now
+    root: Path  # the archive's own folder, or the folder the file lies in
+    problem: str | None  # why nothing can be put there now
+    version: str | None = None  # the archive recorded there now
+    file: str | None = None  # an NWB file's name; None: the set is all of `root`
+    activation: tuple = ()  # that file's key, as `dict` takes it
 
 
-def place_of(kind: str, owner: str, version: str, nas_root: Path, nwb_shares: dict[str, Path], *,
-             prefix: str = DEFAULT_PREFIX) -> Place | None:
-    """Where this set belongs, None when nothing is recorded there any more,
-    or its share was not named."""
+def place_of(kind: str, owner: str, nas_root: Path, nwb_shares: dict[str, Path], *,
+             prefix: str = DEFAULT_PREFIX) -> Place | str:
+    """Where this set belongs, or why that is not known."""
     from wl_xsavefile.archive.stage import share_unreachable
     from wl_xsavefile.nwb.publish import Share, key_of, placement_history
     from wl_xsavefile.schema import archive
@@ -65,29 +65,29 @@ def place_of(kind: str, owner: str, version: str, nas_root: Path, nwb_shares: di
     archive.activate(prefix=prefix)
     if kind == "nwb":
         nwb_schema.activate(prefix=prefix)
-        history = next((rows for name, rows in placement_history().items()
-                        if "/".join(str(part) for part in name) == owner), None)
-        if not history or history[-1]["share"] not in nwb_shares:
-            return None
-        last = history[-1]
-        mount = nwb_shares[last["share"]]
-        path = mount / last["path"]
-        # A file that is there and as published, with other content than the
-        # one asked for, was annotated since: that one is newer.
+        subject, moment, montage, activation = owner.rsplit("/", 3)
+        history = list(placement_history([{
+            "subject": subject, "session_datetime": datetime.datetime.fromisoformat(moment),
+            "montage_id": int(montage), "activation_id": int(activation)}]).values())
+        if not history:
+            return "no published file is recorded for it"
+        last = history[0][-1]
+        if last["share"] not in nwb_shares:
+            return f"it belongs on the share {last['share']!r}, which --nwb-share does not name"
+        mount, key = nwb_shares[last["share"]], key_of(last)
         problem = Share("slow", mount, last["host"], last["share"]).unreachable()
-        if nwb_schema.NwbCorrecting & key_of(last):
+        if nwb_schema.NwbCorrecting & key:
             problem = "it is being corrected: the next run looks again"
-        there = path.exists() and _nwb_proof(key_of(last), path) is None
-        return Place(path.parent, False, problem,
-                     overtaken=there and _present_digest(path) != version)
+        path = mount / last["path"]
+        return Place(path.parent, problem, file=path.name, activation=tuple(key.items()))
     if kind == "archive":
-        rows = [row for row in archive.ArchiveArtifact.to_dicts() if archive_owner(row) == owner]
+        rows = [row for row in (archive.ArchiveArtifact & {"subject": owner.rsplit(" @ ", 1)[0]}).to_dicts()
+                if archive_owner(row) == owner]
     else:
         rows = (archive.KioskLeftoverArtifact & {"kiosk_session": owner}).to_dicts()
     if not rows:
-        return None
-    return Place(nas_root / rows[0]["archive_path"], True, share_unreachable(nas_root),
-                 overtaken=rows[0]["manifest_digest"] != version)
+        return "no archive is recorded for it now. If it is being archived again, the next run finds it"
+    return Place(nas_root / rows[0]["archive_path"], share_unreachable(nas_root), version=rows[0]["manifest_digest"])
 
 
 def archive_owner(row: dict) -> str:
@@ -102,20 +102,26 @@ def _names(path: Path) -> tuple[str, ...]:
     return (path.name, described.name) if described.exists() else (path.name,)
 
 
-def _present_digest(path: Path) -> str:
-    return digest_of(entries_of(Source(kind="nwb", owner="", version="", root=path.parent, files=_names(path))))
-
-
-def _nwb_proof(key: dict, path: Path) -> str | None:
+def nwb_mismatches(key: dict, path: Path) -> list[str]:
+    """The datasets of the file that are not as recorded. Raises
+    `NotReadable`, `NotReadInTime`, or `OSError`."""
+    from wl_xsavefile.nwb.checksums import checksums_of_a_doubtful_file
     from wl_xsavefile.nwb.publish import mismatches
     from wl_xsavefile.schema import nwb as nwb_schema
 
     checksums = (nwb_schema.NwbFile.Dataset & key).to_dicts()
     if not checksums:
-        return f"{path}: no checksums are recorded for it"
+        return ["no checksums are recorded for it"]
+    return mismatches(path, checksums, read=checksums_of_a_doubtful_file)
+
+
+def _nwb_proof(key: dict, path: Path) -> str | None:
+    from wl_xsavefile.nwb.checksums import NotReadable, NotReadInTime
+    from wl_xsavefile.schema import nwb as nwb_schema
+
     try:
-        bad = mismatches(path, checksums)
-    except OSError as error:
+        bad = nwb_mismatches(key, path)
+    except (OSError, NotReadable, NotReadInTime) as error:
         return f"{path} cannot be read: {error}"
     if bad:
         return f"{path}: {len(bad)} dataset(s) are not as recorded, first {bad[0]}"

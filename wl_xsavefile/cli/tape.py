@@ -67,6 +67,8 @@ def add_parser(subparsers, absolute_path: Callable[[str], Path]) -> None:
     asked.add_argument("--kiosk", default=None, metavar="ID", help="a kiosk session's leftovers instead")
     asked.add_argument("--nwb", default=None, metavar="MONTAGE/ACTIVATION",
                        help="an NWB file of the session instead of its raw data, such as 0/0")
+    withdrawn = action("withdraw", "end a request that is still open")
+    withdrawn.add_argument("request_id", help="as `status` names it")
     action("restore", "put back on the NAS what was asked for and is on the loaded cartridge", drive=True, nas=True)
     action("status", "what waits, which cartridge to load, and every cartridge", nas=True)
     marked = action("mark", "record what happened to a cartridge")
@@ -87,7 +89,7 @@ def _only_one(folder: Path):
 
 def _status(args) -> int:
     from wl_xsavefile.tape.record import Record
-    from wl_xsavefile.tape.restore import DONE, states
+    from wl_xsavefile.tape.restore import DONE, KEEP_DAYS, states
     from wl_xsavefile.tape.run import now_utc, wants
     from wl_xsavefile.tape.sources import sources
 
@@ -112,9 +114,14 @@ def _status(args) -> int:
         print(f"fewer than two good copies: {row.kind} {row.owner}, on {held}{nas}")
     asked = states(record, prefix=args.prefix)
     for one in asked:
-        if one.state != "restored" or one.keep_until >= now_utc():
-            print(f"asked for: {one.key[0]} {one.key[1]}: {one.state.replace('_', ' ')}"
-                  + (f" {one.label}" if one.state == "waiting_for_cartridge" else "")
+        # What ended is shown for two weeks. A session with no copy left stays
+        # until a person withdraws the request.
+        ended = one.state in DONE and one.code != "no_copy"
+        if not ended or (one.state != "withdrawn"
+                         and one.changed_at >= now_utc() - datetime.timedelta(days=KEEP_DAYS)):
+            print(f"asked for, as {one.request_id}: {one.key[0]} {one.key[1]}: "
+                  + {"restoring": "begun and not finished,"}.get(one.state, one.state.replace("_", " "))
+                  + (f" {one.label}" if one.state in ("waiting_for_cartridge", "restoring") else "")
                   + (f" ({one.code})" if one.code else "")
                   + (f", kept until {one.keep_until:%Y-%m-%d}" if one.keep_until else ""))
     wanted = wants(record, waiting, [one for one in asked if one.state not in DONE])
@@ -125,12 +132,15 @@ def _status(args) -> int:
 
 
 def _ask(args) -> int:
+    from wl_xsavefile.ingest.landing import to_naive_utc
     from wl_xsavefile.tape.record import Record
     from wl_xsavefile.tape.restore import NotOnTape, ask, states, version_on_tape
 
     if (args.kiosk is None) == (args.session_datetime is None) or (args.kiosk and args.nwb):
         print("refused: give a session's subject and start, or --kiosk")
         return FAILED
+    if args.session_datetime is not None and args.session_datetime.tzinfo is not None:
+        args.session_datetime = to_naive_utc(args.session_datetime)
     if args.kiosk:
         kind, owner = "kiosk_leftovers", args.kiosk
     elif args.nwb:
@@ -168,13 +178,21 @@ def _rebuild(drive, prefix: str) -> int:
 def run(args) -> int:
     from wl_xsavefile.tape.cartridge import ForeignCartridge
     from wl_xsavefile.tape.drive import DriveError, FolderDrive
-    from wl_xsavefile.tape.restore import restore_loaded
+    from wl_xsavefile.tape.restore import restore_loaded, withdraw
     from wl_xsavefile.tape.run import WrongCartridge, check_loaded, mark, new_pair, replace_partner, write_loaded
 
     if args.action == "status":
         return _status(args)
     if args.action == "ask":
         return _ask(args)
+    if args.action == "withdraw":
+        try:
+            withdraw(args.request_id, prefix=args.prefix)
+        except ValueError as error:
+            print(f"refused: {error}")
+            return FAILED
+        print(f"withdrawn: {args.request_id}")
+        return OK
     if args.action == "restore" and args.nas_root is None:
         print("not checked: no --nas-root given, so nothing was restored")
         return NOT_CHECKED
