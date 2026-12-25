@@ -1,22 +1,18 @@
 # Where this build actually is
 
-**Last updated 2026-12-24**, describing `main` at `7c171fe0`: the merges of `feat/rename-xsavefile` and
-`feat/rewards-and-tokens`.
-- **wl-xpreproc is wl-xsavefile** (`25d6a425`; `handoffs/2026-12-24-rename-xsavefile.md`), the repository on GitHub
-  too. The label inside an NWB file changed with it, which is layout 4. Both older import names still work, until nobody
-  uses them.
-- **Rewards and tokens are in the NWB file, layout 5** (`7c171fe0`; spec `2026-12-24-rewards-and-tokens-design.md`): what
-  each trial paid and why, and its token balance. No person's name is in any text the file or the listing publishes.
-- CI is green on `25d6a425` (`gh run view 51692001617`: 5279 passed, 43 skipped, 1 xfailed), and on `92e204f8`, whose
-  files `7c171fe0` has unchanged (`gh run view 51692097025`: 5337 passed, 43 skipped, 1 xfailed).
+**Last updated 2026-12-25**, describing `main` at `59cdf7fe`: the merge of `feat/eye-maps-layout-6`.
+- **Each time the eyes are calibrated in a session has its own map, NWB layout 6** (spec
+  `2026-12-13-eye-maps-per-rerun-design.md`, amendments 1 to 4; `handoffs/2026-12-13-eye-maps.md`). A new map applies from
+  the first task trial the rig ran on it, fitted from its own dots. The rig's drift shifts are recorded, not applied.
+- CI is green on `cf79c334`, whose files `59cdf7fe` has unchanged (`gh run view 51756984661`: 5447 passed, 43 skipped,
+  1 xfailed). The tests that need the reference recordings passed on `597e6a08` (806 passed, 1 xfailed); after it only
+  a test file, `docs/learnings.md` and `wl.yaml` changed.
 - Next, in order:
-  1. One eye map for each time the calibration dots are run, as NWB layout 6: built on `feat/eye-maps-layout-6`, in
-     review.
-  2. The change to wl-xeval's new name, wl-xgameover, when its own is on its `main`.
-  3. **The raw-data storage and tape design**, for the owner's choices: what is bought depends on it.
-  4. **The half of Phase 2b that needs no GPU: recording readers, filtering, LFP and multiunit activity.** A design
+  1. The change to wl-xeval's new name, wl-xgameover, when its own is on its `main`.
+  2. **The raw-data storage and tape design**, for the owner's choices: what is bought depends on it.
+  3. **The half of Phase 2b that needs no GPU: recording readers, filtering, LFP and multiunit activity.** A design
      comes first; packaging the stages in containers waits for the server.
-  5. The kiosk end-to-end test, on wl-xcon's sample.
+  4. The kiosk end-to-end test, on wl-xcon's sample.
 - Not placed in that order yet:
   - A nidq file that arrives after its session landed (below, under `edc8b584`).
   - **Trim-and-export (24b, for DANDI):** Phase 3 of the 2026-08-12 design (its section 12.1), not built.
@@ -30,6 +26,15 @@
 
 **The entries below name this package as it was when each was written**: wl-xpreproc (`wl_xpreproc`, `wlxpp`) until
 2026-12-24, and wl-preproc (`wl_preproc`, `wlpp`) until 2026-12-06.
+
+**Before that, `7c171fe0`**: the merges of `feat/rename-xsavefile` and `feat/rewards-and-tokens`.
+- **wl-xpreproc is wl-xsavefile** (`25d6a425`; `handoffs/2026-12-24-rename-xsavefile.md`), the repository on GitHub
+  too. The label inside an NWB file changed with it, which is layout 4. Both older import names still work, until nobody
+  uses them.
+- **Rewards and tokens are in the NWB file, layout 5** (`7c171fe0`; spec `2026-12-24-rewards-and-tokens-design.md`): what
+  each trial paid and why, and its token balance. No person's name is in any text the file or the listing publishes.
+- CI is green on `25d6a425` (`gh run view 51692001617`: 5279 passed, 43 skipped, 1 xfailed), and on `92e204f8`, whose
+  files `7c171fe0` has unchanged (`gh run view 51692097025`: 5337 passed, 43 skipped, 1 xfailed).
 
 **Before that, `edc8b584`**: the merges of `feat/eye-waiver` and `feat/ni-checks`.
 - **A person can publish a session without its refused eye recording** (`b740d947`; spec
