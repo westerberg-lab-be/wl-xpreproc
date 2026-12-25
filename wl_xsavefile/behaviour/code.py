@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -60,11 +61,20 @@ def _run(argv: list[str], *, what: str, cwd: Path | None = None) -> str:
 
 
 def uv_env(env: Path, xgameover: Path, source: Path) -> Path:
-    """An environment at `env` holding the wl-xgameover checkout `xgameover` and the
-    wl-xsavefile source `source`, built by `uv`. Returns its `wlxgo`."""
+    """An environment at `env` holding the wl-xgameover checkout `xgameover`
+    and the wl-xsavefile source `source`, built by `uv`. Returns its `wlxgo`.
+
+    Built from clones made for it and thrown away: setuptools leaves
+    `build/` in the folder it is given. In this host's own source that is an
+    uncommitted change, for which `xsavefile_commit` refuses every later job;
+    in the kept clone, the next commit's build would take up its old files."""
     _run(["uv", "venv", str(env)], what=f"building the environment {env.name}")
-    _run(["uv", "pip", "install", "--python", str(env / "bin" / "python"), str(xgameover), str(source)],
-         what=f"installing wl-xgameover and wl-xsavefile into {env.name}")
+    with tempfile.TemporaryDirectory(prefix="wlxsf-build-") as scratch:
+        copies = [Path(scratch) / name for name in ("wl-xgameover", "wl-xsavefile")]
+        for original, copy in zip((xgameover, source), copies, strict=True):
+            _run(["git", "clone", "--quiet", "--shared", str(original), str(copy)], what=f"copying {copy.name}")
+        _run(["uv", "pip", "install", "--python", str(env / "bin" / "python"), *map(str, copies)],
+             what=f"installing wl-xgameover and wl-xsavefile into {env.name}")
     return env / "bin" / "wlxgo"
 
 

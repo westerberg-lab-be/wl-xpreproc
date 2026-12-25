@@ -62,7 +62,7 @@
           ],
           "title": "Wl Xgameover"
         },
-        "wl_xpreproc": {
+        "wl_xsavefile": {
           "anyOf": [
             {
               "type": "string"
@@ -71,7 +71,7 @@
               "type": "null"
             }
           ],
-          "title": "Wl Xpreproc"
+          "title": "Wl Xsavefile"
         },
         "wl_xtasks": {
           "anyOf": [
@@ -89,7 +89,7 @@
         "wl_xgameover",
         "wl_xtasks",
         "wl_xcon",
-        "wl_xpreproc"
+        "wl_xsavefile"
       ],
       "title": "BehaviourCommits",
       "type": "object"

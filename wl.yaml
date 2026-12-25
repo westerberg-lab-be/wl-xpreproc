@@ -463,7 +463,9 @@ learnings:
       branch added fields to, failing at merge with no conflict to show it;
       and BMD's random chain turning a last-digit difference between macOS
       and Linux into other events, found by building the case in a Linux
-      container and comparing the two files.
+      container and comparing the two files; and uv or pip installing a
+      setuptools package from its folder leaving build/ there, which made
+      the behaviour job's clean-tree check refuse every job after the first.
 
 tools:
   - name: kiosk-lane-whole-lines

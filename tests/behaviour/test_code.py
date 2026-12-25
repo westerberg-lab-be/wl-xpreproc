@@ -130,3 +130,22 @@ def test_a_failed_fetch_keeps_the_commits_before_it(tmp_path):
         resolve(config)
     assert set(caught.value.commits) == {"wl_xgameover", "wl_xtasks"}
     assert all(len(sha) == 40 for sha in caught.value.commits.values())
+
+
+def test_building_an_environment_leaves_both_sources_as_they_were(tmp_path, monkeypatch):
+    """setuptools builds inside the folder it is given and leaves `build/`
+    there: untracked, so the next job's clean-tree check refused this host's
+    own source, and every job after the first was an error."""
+    from wl_xsavefile.behaviour.code import uv_env
+
+    sources = [_remote(tmp_path, name)[1] for name in ("wl-xgameover", "wl-xsavefile")]
+    # `uv`, as far as it matters: it is given folders, and builds in them.
+    uv = tmp_path / "bin" / "uv"
+    uv.parent.mkdir()
+    uv.write_text('#!/bin/sh\n[ "$1" = pip ] || exit 0\nshift 4\n'
+                  f'for d in "$@"; do mkdir "$d/build" && touch "$d/build/lib" && cat "$d/README" >> "{tmp_path}/built"; done\n')
+    uv.chmod(0o755)
+    monkeypatch.setenv("PATH", str(uv.parent), prepend=":")
+    uv_env(tmp_path / "env", *sources)
+    assert (tmp_path / "built").read_text() == "wl-xgameoverwl-xsavefile"
+    assert [xsavefile_commit(source) for source in sources]
