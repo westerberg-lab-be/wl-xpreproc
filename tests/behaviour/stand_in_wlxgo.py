@@ -6,7 +6,7 @@ link_identifier, link_task. The
 file's subject, identifier and tasks come from `<xtasks>/stand_in_identity.json`
 (the real `wlxgo` reads them from the NWB file). It records its argv in
 `<reports>/argv.json` and writes the report tree as wl-xgameover lays it out
-(`wl_xgameover/report.py` at wl-xgameover `ea73276`):
+(`wl_xgameover/report.py` at wl-xgameover `566a455`):
 
     <reports>/<subject>/<identifier>/manifest.json
     <reports>/<subject>/<identifier>/<task>/report.json

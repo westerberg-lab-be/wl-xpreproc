@@ -382,5 +382,6 @@ from the old `build/lib` that the package no longer has.
 - **Cost:** none on a live host, by luck. The behaviour job would have refused every job after its first. The unit tests
   replaced the build by a stand-in, so only a rehearsal with the real `uv` and the real wl-xgameover showed it
   (2026-12-25). The first test written for it passed without the fix, because git does not see an empty folder.
-- **Rule:** install from a clone made for the build and thrown away (`behaviour/code.py::uv_env`), and rehearse a job once
-  with the real tools before a host runs it.
+- **Rule:** install from a copy made for the build and thrown away, by `git archive` of the commit that is recorded
+  (`behaviour/code.py::uv_env`); `git clone` of a source that another user owns wants one more `safe.directory`. And
+  rehearse a job once with the real tools before a host runs it.

@@ -78,7 +78,7 @@ def test_a_dirty_source_is_refused(tmp_path):
 def test_an_env_is_built_once_per_pair(tmp_path):
     built = []
 
-    def build_env(env: Path, xgameover: Path, source: Path) -> Path:
+    def build_env(env: Path, sources: dict) -> Path:
         built.append(env.name)
         wlxgo = env / "bin" / "wlxgo"
         wlxgo.parent.mkdir(parents=True)
@@ -103,7 +103,7 @@ def test_an_unfinished_environment_is_built_again(tmp_path):
     finished; a failed or interrupted one is removed and built again."""
     built = []
 
-    def build_env(env: Path, xgameover: Path, source: Path) -> Path:
+    def build_env(env: Path, sources: dict) -> Path:
         built.append(env.name)
         wlxgo = env / "bin" / "wlxgo"
         wlxgo.parent.mkdir(parents=True, exist_ok=True)
@@ -138,14 +138,24 @@ def test_building_an_environment_leaves_both_sources_as_they_were(tmp_path, monk
     own source, and every job after the first was an error."""
     from wl_xsavefile.behaviour.code import uv_env
 
-    sources = [_remote(tmp_path, name)[1] for name in ("wl-xgameover", "wl-xsavefile")]
+    works = {name: _remote(tmp_path, name)[1] for name in ("wl-xgameover", "wl-xsavefile")}
+    sources = {name: (work, xsavefile_commit(work)) for name, work in works.items()}
+    # Somebody pulls meanwhile: what is installed is still the commit named.
+    _push_another(works["wl-xsavefile"])
     # `uv`, as far as it matters: it is given folders, and builds in them.
     uv = tmp_path / "bin" / "uv"
     uv.parent.mkdir()
     uv.write_text('#!/bin/sh\n[ "$1" = pip ] || exit 0\nshift 4\n'
-                  f'for d in "$@"; do mkdir "$d/build" && touch "$d/build/lib" && cat "$d/README" >> "{tmp_path}/built"; done\n')
+                  'for d in "$@"; do mkdir "$d/build" && touch "$d/build/lib" && '
+                  f'cat "$d/README" >> "{tmp_path}/built"; done\n')
     uv.chmod(0o755)
     monkeypatch.setenv("PATH", str(uv.parent), prepend=":")
-    uv_env(tmp_path / "env", *sources)
+    env = tmp_path / "env"
+    assert uv_env(env, sources) == env / "bin" / "wlxgo"
     assert (tmp_path / "built").read_text() == "wl-xgameoverwl-xsavefile"
-    assert [xsavefile_commit(source) for source in sources]
+    assert all(xsavefile_commit(work) for work in works.values())
+
+
+def test_the_repositories_are_the_labs_own():
+    assert BehaviourConfig(root=Path("/x")).remotes == {
+        name: f"https://github.com/westerberg-lab-be/{name}.git" for name in ("wl-xgameover", "wl-xtasks", "wl-xcon")}

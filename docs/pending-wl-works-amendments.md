@@ -165,9 +165,8 @@ wl.works' three asks for Plan 18's 18b and wl-xeval's P3. **Shipped at that merg
   while a job for them waits or runs joins it; after it finished, a new key re-runs it. A request naming only some of
   the task's runs is analysed apart (`tree: "side"`).
 - **Results this host starts itself** (`origin: "auto"`, empty `idempotency_keys`) are in the same log, once the
-  requester turns `--auto-analyse` on after P1. Whether 18b's go-live adopts them is wl.works' to decide.
-- **Until wl-xeval's ask P1 merges, every real file's result is an `error` naming P1.** Until wl-xtasks declares a
-  task's analysis, a result that runs is `not_analysed` with status `no_declaration`.
+  requester turns `--auto-analyse` on. Whether 18b's go-live adopts them is wl.works' to decide.
+- Until wl-xtasks declares a task's analysis, a result that runs is `not_analysed` with status `no_declaration`.
 - **Refused with a `422`:** a file not written on this host, a derivative's, a demo's, run numbers the session lacks,
   a body with `metadata`, and an unknown `domain`.
 - **The `behaviour` action** is published only by a responder started with `--behaviour-root`.

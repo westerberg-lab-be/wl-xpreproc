@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import tarfile
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -60,21 +61,33 @@ def _run(argv: list[str], *, what: str, cwd: Path | None = None) -> str:
         raise CodeUnavailable(f"{what}: {detail.strip()}") from exc
 
 
-def uv_env(env: Path, xgameover: Path, source: Path) -> Path:
-    """An environment at `env` holding the wl-xgameover checkout `xgameover`
-    and the wl-xsavefile source `source`, built by `uv`. Returns its `wlxgo`.
+def _unpack(source: Path, commit: str, target: Path) -> None:
+    """The files of `source` as `commit` has them, at `target`."""
+    packed = target.with_suffix(".tar")
+    _run(["git", "archive", "--format=tar", f"--output={packed}", commit], what=f"unpacking {target.name}", cwd=source)
+    with tarfile.open(packed) as tar:
+        tar.extractall(target, filter="data")
 
-    Built from clones made for it and thrown away: setuptools leaves
-    `build/` in the folder it is given. In this host's own source that is an
-    uncommitted change, for which `xsavefile_commit` refuses every later job;
-    in the kept clone, the next commit's build would take up its old files."""
+
+def uv_env(env: Path, sources: dict[str, tuple[Path, str]]) -> Path:
+    """An environment at `env` holding wl-xgameover and wl-xsavefile, each
+    given by `sources` as its checkout and the commit to take from it, built
+    by `uv`. Returns its `wlxgo`.
+
+    Built from copies thrown away afterwards: setuptools leaves `build/` in
+    the folder it is given. In this host's own source that is an uncommitted
+    change, for which `xsavefile_commit` refuses every later job; in the kept
+    clone, the next commit's build would take up its old files. By `git
+    archive`, so that the commit a result names is the one installed, and
+    because `git clone` wants a `safe.directory` of its own for a source that
+    another user owns."""
     _run(["uv", "venv", str(env)], what=f"building the environment {env.name}")
     with tempfile.TemporaryDirectory(prefix="wlxsf-build-") as scratch:
-        copies = [Path(scratch) / name for name in ("wl-xgameover", "wl-xsavefile")]
-        for original, copy in zip((xgameover, source), copies, strict=True):
-            _run(["git", "clone", "--quiet", "--shared", str(original), str(copy)], what=f"copying {copy.name}")
-        _run(["uv", "pip", "install", "--python", str(env / "bin" / "python"), *map(str, copies)],
-             what=f"installing wl-xgameover and wl-xsavefile into {env.name}")
+        copies = {name: Path(scratch) / name for name in sources}
+        for name, (source, commit) in sources.items():
+            _unpack(source, commit, copies[name])
+        _run(["uv", "pip", "install", "--python", str(env / "bin" / "python"), *map(str, copies.values())],
+             what=f"installing {' and '.join(copies)} into {env.name}")
     return env / "bin" / "wlxgo"
 
 
@@ -93,7 +106,7 @@ class BehaviourConfig:
     xsavefile_source: Path = field(default_factory=_default_source)
     slow: Share | None = None
     fast: Share | None = None
-    build_env: Callable[[Path, Path, Path], Path] = uv_env
+    build_env: Callable[[Path, dict[str, tuple[Path, str]]], Path] = uv_env
 
 
 @dataclass(frozen=True)
@@ -159,7 +172,8 @@ def _code(config: BehaviourConfig, checkouts: dict[str, tuple[Path, str]], xsave
         # removed and built again, never reused (the final review's I3). A
         # venv is built where it stays, since its scripts name their path.
         shutil.rmtree(env, ignore_errors=True)
-        wlxgo = config.build_env(env, xgameover_clone, Path(config.xsavefile_source))
+        wlxgo = config.build_env(env, {"wl-xgameover": (xgameover_clone, xgameover),
+                                       "wl-xsavefile": (Path(config.xsavefile_source), xsavefile)})
         built.write_text(f"wl-xgameover {xgameover}\nwl-xsavefile {xsavefile}\n")
     return Code(wlxgo=wlxgo, xtasks=checkouts["wl-xtasks"][0], library=checkouts["wl-xcon"][0] / _LIBRARY,
                 xgameover=xgameover_clone,

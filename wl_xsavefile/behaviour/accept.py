@@ -24,14 +24,14 @@ _ORIGIN = "wl_works"
 
 # wl-xcon's one name rule for paradigms, tasks and configs, as wl-xgameover reads
 # it (`wl_xgameover/session.py` `NAME_RULE`, `NAME_MIN`, `NAME_MAX` at wl-xgameover
-# `ea73276`, its `build-1`).
+# `566a455`, its `build-1`).
 _NAME_RULE = re.compile(r"^[a-z][a-z0-9]*(_[a-z0-9]+)*$")
 _NAME_MIN, _NAME_MAX = 2, 48
 
 
 def _declared_task(task: str | None, task_file: str | None) -> str | None:
     """A run's task as its declared name, as wl-xgameover reads it
-    (`wl_xgameover/session.py::task_name` at wl-xgameover `ea73276`): a `task` that
+    (`wl_xgameover/session.py::task_name` at wl-xgameover `566a455`): a `task` that
     keeps the name rule is itself; any other is the stem of its `task_file`,
     or of `task` itself, as an older record's path is. None where the run
     names neither. Used only to tell a side request from a live one: what a
