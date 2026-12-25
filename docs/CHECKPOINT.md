@@ -1,15 +1,16 @@
 # Where this build actually is
 
-**Last updated 2026-12-25**, describing `main` at `59cdf7fe`: the merge of `feat/eye-maps-layout-6`.
-- **Each time the eyes are calibrated in a session has its own map, NWB layout 6** (spec
-  `2026-12-13-eye-maps-per-rerun-design.md`, amendments 1 to 4; `handoffs/2026-12-13-eye-maps.md`). A new map applies from
-  the first task trial the rig ran on it, fitted from its own dots. The rig's drift shifts are recorded, not applied.
-- CI is green on `cf79c334`, whose files `59cdf7fe` has unchanged (`gh run view 51756984661`: 5447 passed, 43 skipped,
-  1 xfailed). The tests that need the reference recordings passed on `597e6a08` (806 passed, 1 xfailed); after it only
-  a test file, `docs/learnings.md` and `wl.yaml` changed.
+**Last updated 2026-12-25**, describing `main` at `88af14a9`: the merge of `feat/xgameover-names`.
+- **The behavior job calls wl-xeval by its new name, wl-xgameover**, and its command `wlxgo`. A result's commit fields have
+  the new names too, which are final (`docs/pending-wl-works-amendments.md`). A job installs exactly the commit its result
+  names.
+- CI is green on `229167b5`, whose files `88af14a9` has unchanged (`gh run view 51827375555`: 5448 passed, 43 skipped,
+  1 xfailed). It changed nothing the reference recordings test: those passed on `597e6a08` (below).
 - Next, in order:
-  1. The change to wl-xeval's new name, wl-xgameover, when its own is on its `main`.
-  2. **The raw-data storage and tape design**, for the owner's choices: what is bought depends on it.
+  1. **The raw-data storage and tape** (design approved 2026-12-25, eight parts). The design and part 1, the tape record,
+     are on `feat/tape-record`; part 2, restoring, on `feat/tape-restore`. All deleting stays off until the owner
+     switches it on.
+  2. NWB layout 7, on a branch: the program that ran each run, and the rig's own reaction time.
   3. **The half of Phase 2b that needs no GPU: recording readers, filtering, LFP and multiunit activity.** A design
      comes first; packaging the stages in containers waits for the server.
   4. The kiosk end-to-end test, on wl-xcon's sample.
@@ -21,11 +22,18 @@
   - The kiosk camera's picture logs: the clock fit and the join to camera frames. A design comes first.
   - Lab time: comparing each computer's with the sync box, each device's delay for tier L (wl-time's design, sections
     5.3 and 5.4), and calling a start `lab_time` only where the clock was checked. Our own design comes first.
-- Waiting on others: the behaviour job needs wl-xeval's build on its `main`. Sorting and everything after it need the
-  server.
+- Waiting on others: sorting and everything after it need the server.
 
 **The entries below name this package as it was when each was written**: wl-xpreproc (`wl_xpreproc`, `wlxpp`) until
 2026-12-24, and wl-preproc (`wl_preproc`, `wlpp`) until 2026-12-06.
+
+**Before that, `59cdf7fe`**: the merge of `feat/eye-maps-layout-6`.
+- **Each time the eyes are calibrated in a session has its own map, NWB layout 6** (spec
+  `2026-12-13-eye-maps-per-rerun-design.md`, amendments 1 to 4; `handoffs/2026-12-13-eye-maps.md`). A new map applies from
+  the first task trial the rig ran on it, fitted from its own dots. The rig's drift shifts are recorded, not applied.
+- CI is green on `cf79c334`, whose files `59cdf7fe` has unchanged (`gh run view 51756984661`: 5447 passed, 43 skipped,
+  1 xfailed). The tests that need the reference recordings passed on `597e6a08` (806 passed, 1 xfailed); after it only
+  a test file, `docs/learnings.md` and `wl.yaml` changed.
 
 **Before that, `7c171fe0`**: the merges of `feat/rename-xsavefile` and `feat/rewards-and-tokens`.
 - **wl-xpreproc is wl-xsavefile** (`25d6a425`; `handoffs/2026-12-24-rename-xsavefile.md`), the repository on GitHub

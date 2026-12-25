@@ -1,6 +1,6 @@
-"""One behaviour job: `wlxe` in its own process, its outcomes, the frozen copy
+"""One behaviour job: `wlxgo` in its own process, its outcomes, the frozen copy
 (design spec `2026-12-07-behaviour-job-design.md` sections 5.3, 5.4 and 6),
-with `stand_in_wlxe.py` in place of wl-xeval."""
+with `stand_in_wlxgo.py` in place of wl-xgameover."""
 
 from __future__ import annotations
 
@@ -16,30 +16,29 @@ import pytest
 
 from tests.behaviour.helpers import NOW, placed_canonical
 
-STAND_IN = Path(__file__).with_name("stand_in_wlxe.py")
-P1 = "wl-xeval cannot read this file: wl-xsavefile publishes no NWB reader yet (wl-xeval's ask P1)"
+STAND_IN = Path(__file__).with_name("stand_in_wlxgo.py")
 
 
 @pytest.fixture
 def setting(tmp_path):
     """`(config, code, xtasks)`: a root, the slow and fast shares, and a
-    `Code` whose `wlxe` is the stand-in, launched by this interpreter."""
+    `Code` whose `wlxgo` is the stand-in, launched by this interpreter."""
     from wl_xsavefile.behaviour.code import BehaviourConfig, Code
     from wl_xsavefile.nwb.publish import Share
 
-    wlxe = tmp_path / "bin" / "wlxe"
-    wlxe.parent.mkdir()
-    wlxe.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{STAND_IN}" "$@"\n')
-    wlxe.chmod(0o755)
-    xtasks, xeval = tmp_path / "xtasks", tmp_path / "xeval"
+    wlxgo = tmp_path / "bin" / "wlxgo"
+    wlxgo.parent.mkdir()
+    wlxgo.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{STAND_IN}" "$@"\n')
+    wlxgo.chmod(0o755)
+    xtasks, xgameover = tmp_path / "xtasks", tmp_path / "xgameover"
     xtasks.mkdir()
-    (xeval / "docs" / "schemas").mkdir(parents=True)
-    (xeval / "docs" / "schemas" / "block_numbers.json").write_text(json.dumps({"x-max-bytes": 1000}))
+    (xgameover / "docs" / "schemas").mkdir(parents=True)
+    (xgameover / "docs" / "schemas" / "block_numbers.json").write_text(json.dumps({"x-max-bytes": 1000}))
     config = BehaviourConfig(root=tmp_path / "root", timeout_s=30.0,
                              slow=Share("slow", tmp_path / "slow", "nas", "slow"),
                              fast=Share("fast", tmp_path / "fast", "nas", "fast"))
-    code = Code(wlxe=wlxe, xtasks=xtasks, library=tmp_path / "library.bib", xeval=xeval,
-                commits={"wl_xeval": "e" * 40, "wl_xtasks": "t" * 40, "wl_xcon": "c" * 40, "wl_xpreproc": "p" * 40})
+    code = Code(wlxgo=wlxgo, xtasks=xtasks, library=tmp_path / "library.bib", xgameover=xgameover,
+                commits={"wl_xgameover": "e" * 40, "wl_xtasks": "t" * 40, "wl_xcon": "c" * 40, "wl_xsavefile": "p" * 40})
     return config, code, xtasks
 
 
@@ -96,7 +95,7 @@ def test_ok_freezes_each_task_with_its_hashes(dj_conn, prefix, setting):
     assert run_job(job, config, code, prefix=prefix) == 1
     [result] = _results(job)
     assert result["outcome"] == "ok" and result["task"] == "popout"
-    assert result["commit_wl_xeval"] == "e" * 40 and result["commit_wl_xpreproc"] == "p" * 40
+    assert result["commit_wl_xgameover"] == "e" * 40 and result["commit_wl_xsavefile"] == "p" * 40
     files = _files(result)
     assert set(files) == {"manifest.json", "popout/report.json", "popout/behavior_summary/numbers.json",
                           "popout/behavior_summary/rate.png"}
@@ -121,18 +120,6 @@ def test_no_declaration_is_not_analysed_with_its_status(dj_conn, prefix, setting
     assert _files(results[0]) == {}
 
 
-def test_exit_3_names_p1(dj_conn, prefix, setting):
-    from wl_xsavefile.behaviour.run import run_job
-
-    config, code, xtasks = setting
-    key = _placed("bhvrun3", prefix, config)
-    _stand_in(xtasks, "exit3", key)
-    job = _job(key)
-    run_job(job, config, code, prefix=prefix)
-    [result] = _results(job)
-    assert (result["outcome"], result["reason"], result["task"]) == ("error", P1, None)
-
-
 def test_a_refused_file_is_recorded_in_the_readers_words(dj_conn, prefix, setting):
     from wl_xsavefile.behaviour.run import REFUSED_EXIT, run_job
 
@@ -145,7 +132,7 @@ def test_a_refused_file_is_recorded_in_the_readers_words(dj_conn, prefix, settin
 
     assert REFUSED_EXIT == 5
     assert (result["outcome"], result["reason"], result["task"]) == (
-        "error", "wl-xeval's reader refused this file: LayoutUnknown: /x/y.nwb carries layout 99", None)
+        "error", "wl-xgameover's reader refused this file: LayoutUnknown: /x/y.nwb carries layout 99", None)
 
 
 def test_exit_5_without_its_line_keeps_stderr(dj_conn, prefix, setting):
@@ -158,7 +145,7 @@ def test_exit_5_without_its_line_keeps_stderr(dj_conn, prefix, setting):
     run_job(job, config, code, prefix=prefix)
     [result] = _results(job)
 
-    assert result["reason"] == "wlxe exited 5 (the reader refused the file)\nsomething else went wrong"
+    assert result["reason"] == "wlxgo exited 5 (the reader refused the file)\nsomething else went wrong"
 
 
 def test_other_exits_carry_the_stderr_tail(dj_conn, prefix, setting):
@@ -170,7 +157,7 @@ def test_other_exits_carry_the_stderr_tail(dj_conn, prefix, setting):
     job = _job(key)
     run_job(job, config, code, prefix=prefix)
     [result] = _results(job)
-    assert result["outcome"] == "error" and result["reason"].startswith("wlxe exited 1")
+    assert result["outcome"] == "error" and result["reason"].startswith("wlxgo exited 1")
     assert result["reason"].rstrip().endswith("THE-LAST-LINE")
     assert len(result["reason"].encode()) <= 65536 + 200
 
@@ -197,7 +184,7 @@ def test_a_hang_is_killed_with_its_children(dj_conn, prefix, setting):
             break
         time.sleep(0.1)
     else:
-        pytest.fail(f"wlxe's child {child} outlived the kill")
+        pytest.fail(f"wlxgo's child {child} outlived the kill")
 
 
 @pytest.mark.parametrize("mode", ["oversize", "bad_png"])
@@ -274,8 +261,8 @@ def test_a_second_run_leaves_the_first_copy_unchanged(dj_conn, prefix, setting):
         assert (config.root / "results" / str(first["result_id"]) / path).read_bytes() == content
 
 
-def test_a_task_the_file_does_not_record_is_wlxes_own_error(dj_conn, prefix, setting):
-    """Minor 11: wl-xeval refuses a task the file does not record (exit 1,
+def test_a_task_the_file_does_not_record_is_wlxgos_own_error(dj_conn, prefix, setting):
+    """Minor 11: wl-xgameover refuses a task the file does not record (exit 1,
     its own words last on stderr); the stand-in does the same."""
     from wl_xsavefile.behaviour.run import run_job
 
@@ -286,7 +273,7 @@ def test_a_task_the_file_does_not_record_is_wlxes_own_error(dj_conn, prefix, set
     run_job(job, config, code, prefix=prefix)
     [result] = _results(job)
     assert result["outcome"] == "error" and result["task"] is None
-    assert result["reason"].startswith("wlxe exited 1\n")
+    assert result["reason"].startswith("wlxgo exited 1\n")
     assert result["reason"].endswith("the file records no task 'search'; it records popout")
 
 
@@ -295,7 +282,7 @@ def _identifier_folder(config, key) -> Path:
 
 
 def test_rows_an_earlier_run_left_are_not_this_runs(dj_conn, prefix, setting):
-    """Minor 1: wl-xeval keeps the rows of tasks it did not run this time;
+    """Minor 1: wl-xgameover keeps the rows of tasks it did not run this time;
     only rows stamped with this run's `created_at` become results."""
     from wl_xsavefile.behaviour.run import run_job
 
@@ -313,7 +300,7 @@ def test_rows_an_earlier_run_left_are_not_this_runs(dj_conn, prefix, setting):
 
 
 def test_a_manifest_with_no_run_stamps_is_one_error(dj_conn, prefix, setting, monkeypatch):
-    """Review Focus 1: a manifest from a wl-xeval that stamps no run has no
+    """Review Focus 1: a manifest from a wl-xgameover that stamps no run has no
     row of this run's: one error, never a crash."""
     from wl_xsavefile.behaviour import run
 
@@ -326,12 +313,12 @@ def test_a_manifest_with_no_run_stamps_is_one_error(dj_conn, prefix, setting, mo
         (folder / "manifest.json").write_text(json.dumps({"tasks": [{"task": "popout", "status": "analyzed"}]}))
         return 0, ""
 
-    monkeypatch.setattr(run, "_run_wlxe", unstamped)
+    monkeypatch.setattr(run, "_run_wlxgo", unstamped)
     job = _job(key, origin="auto")
     run.run_job(job, config, code, prefix=prefix)
     [result] = _results(job)
     assert result["outcome"] == "error"
-    assert result["reason"] == "wlxe wrote no task's report: the file records no task wl-xeval reads"
+    assert result["reason"] == "wlxgo wrote no task's report: the file records no task wl-xgameover reads"
 
 
 def test_an_unplaced_file_waits(dj_conn, prefix, setting):
@@ -362,7 +349,7 @@ def test_run_job_finishes_the_job_with_its_results(dj_conn, prefix, setting):
 
 
 def test_a_file_with_no_tasks_is_one_error(dj_conn, prefix, setting):
-    """The review's I1: wlxe exits 0 with a manifest of no rows."""
+    """The review's I1: wlxgo exits 0 with a manifest of no rows."""
     from wl_xsavefile.behaviour.run import run_job
 
     config, code, xtasks = setting
@@ -372,7 +359,7 @@ def test_a_file_with_no_tasks_is_one_error(dj_conn, prefix, setting):
     assert run_job(job, config, code, prefix=prefix) == 1
     [result] = _results(job)
     assert (result["outcome"], result["task"]) == ("error", None)
-    assert result["reason"] == "wlxe wrote no task's report: the file records no task wl-xeval reads"
+    assert result["reason"] == "wlxgo wrote no task's report: the file records no task wl-xgameover reads"
     assert _state(job) == "finished"
 
 
@@ -399,12 +386,12 @@ def test_a_failure_while_recording_leaves_one_error_and_no_copies(dj_conn, prefi
     assert run.run_job(job, config, code, prefix=prefix) == 1
     [result] = _results(job)
     assert (result["outcome"], result["task"]) == ("error", None)
-    assert result["reason"] == "recording wlxe's results failed: OSError: the disk went away"
+    assert result["reason"] == "recording wlxgo's results failed: OSError: the disk went away"
     assert _state(job) == "finished"
     assert sorted(p.name for p in (config.root / "results").iterdir()) == []
 
 
-def test_a_wlxe_that_cannot_start_is_an_error(dj_conn, prefix, setting):
+def test_a_wlxgo_that_cannot_start_is_an_error(dj_conn, prefix, setting):
     import dataclasses
 
     from wl_xsavefile.behaviour.run import run_job
@@ -413,13 +400,13 @@ def test_a_wlxe_that_cannot_start_is_an_error(dj_conn, prefix, setting):
     key = _placed("bhvrn14", prefix, config)
     _stand_in(xtasks, "ok", key)
     job = _job(key)
-    run_job(job, config, dataclasses.replace(code, wlxe=config.root / "no-such-wlxe"), prefix=prefix)
+    run_job(job, config, dataclasses.replace(code, wlxgo=config.root / "no-such-wlxgo"), prefix=prefix)
     [result] = _results(job)
-    assert result["outcome"] == "error" and result["reason"].startswith("wlxe could not be started: ")
+    assert result["outcome"] == "error" and result["reason"].startswith("wlxgo could not be started: ")
     assert _state(job) == "finished"
 
 
-def test_wlxe_runs_away_from_the_daemons_home_and_folder(dj_conn, prefix, setting):
+def test_wlxgo_runs_away_from_the_daemons_home_and_folder(dj_conn, prefix, setting):
     """Spec section 5.3: it has no credentials, so it reads no config file
     from the daemon's home or working folder."""
     import os
@@ -454,12 +441,12 @@ def test_a_child_left_after_a_normal_exit_is_killed(dj_conn, prefix, setting):
             break
         time.sleep(0.1)
     else:
-        pytest.fail(f"wlxe's child {child} outlived wlxe")
+        pytest.fail(f"wlxgo's child {child} outlived wlxgo")
 
 
 def test_the_manifest_is_read_under_the_lock(dj_conn, prefix, setting, monkeypatch):
     """Minor 2: the manifest that decides the outcomes is read under
-    wl-xeval's identifier lock, so a wlxe holding it is waited for."""
+    wl-xgameover's identifier lock, so a wlxgo holding it is waited for."""
     import fcntl
     import threading
 
@@ -468,7 +455,7 @@ def test_the_manifest_is_read_under_the_lock(dj_conn, prefix, setting, monkeypat
     config, code, xtasks = setting
     key = _placed("bhvrn16", prefix, config)
     _stand_in(xtasks, "ok", key)
-    real = run._run_wlxe
+    real = run._run_wlxgo
     held = threading.Event()
 
     def rewrite_under_the_lock():
@@ -489,7 +476,7 @@ def test_the_manifest_is_read_under_the_lock(dj_conn, prefix, setting, monkeypat
         held.wait(10)
         return out
 
-    monkeypatch.setattr(run, "_run_wlxe", run_then_hold)
+    monkeypatch.setattr(run, "_run_wlxgo", run_then_hold)
     job = _job(key, origin="auto")
     run.run_job(job, config, code, prefix=prefix)
     [result] = _results(job)
@@ -565,8 +552,8 @@ def test_a_side_job_starts_from_an_empty_tree(dj_conn, prefix, setting):
     assert not (side / "stale.txt").exists()
 
 
-def test_the_running_wlxe_is_named_by_a_pid_file(dj_conn, prefix, setting):
-    """Minor 7: while wlxe runs, `<root>/running/<job_id>.pid` names its
+def test_the_running_wlxgo_is_named_by_a_pid_file(dj_conn, prefix, setting):
+    """Minor 7: while wlxgo runs, `<root>/running/<job_id>.pid` names its
     process group; it is gone once the job is done."""
     import dataclasses
     import threading
@@ -598,22 +585,22 @@ def test_the_running_wlxe_is_named_by_a_pid_file(dj_conn, prefix, setting):
     finally:
         done.set()
         watcher.join()
-    assert "pid" in seen and "wlxe" in seen["command"]
+    assert "pid" in seen and "wlxgo" in seen["command"]
     assert not pidfile.exists()
 
 
-def _after_wlxe(monkeypatch, then):
-    """`run._run_wlxe` runs the stand-in, then `then()`, before the job reads."""
+def _after_wlxgo(monkeypatch, then):
+    """`run._run_wlxgo` runs the stand-in, then `then()`, before the job reads."""
     from wl_xsavefile.behaviour import run
 
-    real = run._run_wlxe
+    real = run._run_wlxgo
 
     def run_then(*args, **kwargs):
         out = real(*args, **kwargs)
         then()
         return out
 
-    monkeypatch.setattr(run, "_run_wlxe", run_then)
+    monkeypatch.setattr(run, "_run_wlxgo", run_then)
 
 
 def test_a_manifest_of_the_wrong_shape_is_one_error(dj_conn, prefix, setting, monkeypatch):
@@ -625,7 +612,7 @@ def test_a_manifest_of_the_wrong_shape_is_one_error(dj_conn, prefix, setting, mo
     key = _placed("bhvrn22", prefix, config)
     _stand_in(xtasks, "ok", key)
     folder = _identifier_folder(config, key)
-    _after_wlxe(monkeypatch, lambda: (folder / "manifest.json").write_text(
+    _after_wlxgo(monkeypatch, lambda: (folder / "manifest.json").write_text(
         json.dumps({"created_at": "x", "tasks": ["popout"]})))
     job = _job(key, origin="auto")
     run_job(job, config, code, prefix=prefix)
@@ -665,8 +652,8 @@ def _dead(pid: int) -> bool:
     return state == "" or state.startswith("Z")
 
 
-def test_wlxe_is_killed_when_its_pid_file_cannot_be_written(dj_conn, prefix, setting, monkeypatch):
-    """The final review's minor 3: no wlxe runs unrecorded."""
+def test_wlxgo_is_killed_when_its_pid_file_cannot_be_written(dj_conn, prefix, setting, monkeypatch):
+    """The final review's minor 3: no wlxgo runs unrecorded."""
     import subprocess
 
     from wl_xsavefile.behaviour import run
@@ -725,7 +712,7 @@ def test_a_dangling_subject_link_is_one_error(dj_conn, prefix, setting, monkeypa
         shutil.rmtree(subject)
         subject.symlink_to(subject.parent / "nowhere")
 
-    _after_wlxe(monkeypatch, dangle)
+    _after_wlxgo(monkeypatch, dangle)
     job = _job(key, origin="auto")
     run_job(job, config, code, prefix=prefix)
     [result] = _results(job)
@@ -747,7 +734,7 @@ def test_a_linked_manifest_is_one_error(dj_conn, prefix, setting, monkeypatch):
         manifest.rename(moved)
         manifest.symlink_to(moved)
 
-    _after_wlxe(monkeypatch, link)
+    _after_wlxgo(monkeypatch, link)
     job = _job(key, origin="auto")
     run_job(job, config, code, prefix=prefix)
     [result] = _results(job)

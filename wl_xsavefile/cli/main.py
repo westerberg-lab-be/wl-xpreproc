@@ -311,7 +311,7 @@ def main(argv: list[str] | None = None) -> int:
     daemon_p.add_argument("--auto-analyse", action="store_true",
                           help="queue a behaviour job for every written, placed canonical file")
     daemon_p.add_argument("--behaviour-timeout", type=float, default=1800.0,
-                          help="seconds wlxe may run before it is killed (default 1800)")
+                          help="seconds wlxgo may run before it is killed (default 1800)")
     # Optional like `--nas-root`: absent, the NWB builder stage is skipped
     # and says so (design spec `2026-09-28-nwb-builder-design.md` section 2).
     daemon_p.add_argument("--nwb-root", type=absolute_path, default=None)

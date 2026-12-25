@@ -7,7 +7,7 @@ a second identity. The finder below answers each `wl_preproc.` import by
 importing the `wl_xsavefile.` module and handing that object back.
 
 Who still uses it, on their mains on 2026-12-24: wl-xcon (its tests and
-tools), and wl-xeval's tests, which find this package by that folder's name.
+tools), and wl-xgameover's tests, which find this package by that folder's name.
 It goes when wl-orchestrator says it goes, and each user is told first.
 `wl_xpreproc` is this package's other alias. Neither imports the other, so
 importing one never warns about the other, and each goes by deleting its own

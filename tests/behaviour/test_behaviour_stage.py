@@ -15,7 +15,7 @@ import pytest
 
 from tests.behaviour.helpers import placed_canonical
 
-COMMITS = {"wl_xeval": "e" * 40, "wl_xtasks": "t" * 40, "wl_xcon": "c" * 40, "wl_xpreproc": "p" * 40}
+COMMITS = {"wl_xgameover": "e" * 40, "wl_xtasks": "t" * 40, "wl_xcon": "c" * 40, "wl_xsavefile": "p" * 40}
 
 
 @pytest.fixture
@@ -27,7 +27,7 @@ def stage_setting(tmp_path, monkeypatch):
     from wl_xsavefile.nwb.publish import Share
 
     ran: list[str] = []
-    code = Code(wlxe=tmp_path / "wlxe", xtasks=tmp_path, library=tmp_path / "library.bib", commits=COMMITS)
+    code = Code(wlxgo=tmp_path / "wlxgo", xtasks=tmp_path, library=tmp_path / "library.bib", commits=COMMITS)
     monkeypatch.setattr(stage, "resolve", lambda config: code)
 
     def run_job(job, config, code, prefix):
@@ -221,19 +221,19 @@ def test_the_daily_report_names_results_and_errors(dj_conn, prefix, stage_settin
     key = _placed("bhvstgp", prefix, config)
     finished_result(key, root=tmp_path, files={"manifest.json": b"{}"})
     error_id = finished_result(key, root=tmp_path, files={}, outcome="error", task=None)
-    behaviour.BehaviourResult.update1({"result_id": error_id, "reason": "wlxe exited 1\nTraceback\nboom"})
+    behaviour.BehaviourResult.update1({"result_id": error_id, "reason": "wlxgo exited 1\nTraceback\nboom"})
     lines = _behaviour_lines(NOW + datetime.timedelta(hours=1), prefix=prefix)
     text = "\n".join(lines)
     assert lines[0].startswith("## Behaviour (24 h) — ")
     assert "ok 1" in text and "error 1" in text
-    assert f"result {error_id}" in text and "bhvstgp_2027-01-05_01_m1_a1" in text and "wlxe exited 1" in text
+    assert f"result {error_id}" in text and "bhvstgp_2027-01-05_01_m1_a1" in text and "wlxgo exited 1" in text
     assert "boom" not in text
     assert not any("bhvstgp" in line for line in _behaviour_lines(NOW + datetime.timedelta(days=2), prefix=prefix))
 
 
 def test_a_file_with_no_tasks_runs_once_with_the_real_runner(dj_conn, prefix, tmp_path, monkeypatch):
     """The review's I1, through the stage with the real `run_job` and the
-    stand-in wlxe: the job finishes with one error and is not run again."""
+    stand-in wlxgo: the job finishes with one error and is not run again."""
     import json
     import sys
     from pathlib import Path
@@ -243,13 +243,13 @@ def test_a_file_with_no_tasks_runs_once_with_the_real_runner(dj_conn, prefix, tm
     from wl_xsavefile.nwb.publish import Share
     from wl_xsavefile.schema import behaviour
 
-    stand_in = Path(__file__).with_name("stand_in_wlxe.py")
-    wlxe = tmp_path / "wlxe"
-    wlxe.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{stand_in}" "$@"\n')
-    wlxe.chmod(0o755)
+    stand_in = Path(__file__).with_name("stand_in_wlxgo.py")
+    wlxgo = tmp_path / "wlxgo"
+    wlxgo.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{stand_in}" "$@"\n')
+    wlxgo.chmod(0o755)
     xtasks = tmp_path / "xtasks"
     xtasks.mkdir()
-    code = Code(wlxe=wlxe, xtasks=xtasks, library=tmp_path / "library.bib", commits=COMMITS)
+    code = Code(wlxgo=wlxgo, xtasks=xtasks, library=tmp_path / "library.bib", commits=COMMITS)
     monkeypatch.setattr(stage, "resolve", lambda config: code)
     config = BehaviourConfig(root=tmp_path / "root", slow=Share("slow", tmp_path / "slow", "nas", "slow"))
     key = _placed("bhvstgn", prefix, config)
@@ -295,9 +295,9 @@ def _left_running(subject, prefix, config) -> tuple[dict, "Path"]:
     return job, pidfile
 
 
-def test_a_crashed_daemons_wlxe_is_killed_before_the_job_runs_again(dj_conn, prefix, stage_setting, tmp_path,
+def test_a_crashed_daemons_wlxgo_is_killed_before_the_job_runs_again(dj_conn, prefix, stage_setting, tmp_path,
                                                                     monkeypatch):
-    """Minor 7: a daemon killed outright leaves wlxe running in its own
+    """Minor 7: a daemon killed outright leaves wlxgo running in its own
     group; the next pass kills that group before running the job again."""
     import subprocess
 
@@ -305,14 +305,14 @@ def test_a_crashed_daemons_wlxe_is_killed_before_the_job_runs_again(dj_conn, pre
 
     config, ran = stage_setting
     # A narrow terminal: Linux's ps cuts its lines to $COLUMNS unless told
-    # not to, and a real wlxe's command line is long (CI run 48017936435).
+    # not to, and a real wlxgo's command line is long (CI run 48017936435).
     monkeypatch.setenv("COLUMNS", "40")
     job, pidfile = _left_running("bhvstgk", prefix, config)
-    wlxe = tmp_path / "bin" / "wlxe"
-    wlxe.parent.mkdir()
-    wlxe.write_text("#!/bin/sh\nsleep 600\n")
-    wlxe.chmod(0o755)
-    process = subprocess.Popen([str(wlxe), "run"], start_new_session=True)
+    wlxgo = tmp_path / "bin" / "wlxgo"
+    wlxgo.parent.mkdir()
+    wlxgo.write_text("#!/bin/sh\nsleep 600\n")
+    wlxgo.chmod(0o755)
+    process = subprocess.Popen([str(wlxgo), "run"], start_new_session=True)
     try:
         pidfile.write_text(str(process.pid))
         time.sleep(0.2)
@@ -353,7 +353,7 @@ def test_code_unavailable_records_its_commits(dj_conn, prefix, stage_setting, mo
     config, _ran = stage_setting
 
     def unavailable(config):
-        raise CodeUnavailable("fetching wl-xcon: could not resolve host", commits={"wl_xeval": "e" * 40})
+        raise CodeUnavailable("fetching wl-xcon: could not resolve host", commits={"wl_xgameover": "e" * 40})
 
     monkeypatch.setattr(stage, "resolve", unavailable)
     _placed("bhvstgm", prefix, config)
@@ -361,7 +361,7 @@ def test_code_unavailable_records_its_commits(dj_conn, prefix, stage_setting, mo
     stage.run_stage(config, prefix=prefix)
     [job] = _jobs(["bhvstgm"])
     [result] = (behaviour.BehaviourResult & {"job_id": job["job_id"]}).to_dicts()
-    assert result["commit_wl_xeval"] == "e" * 40 and result["commit_wl_xcon"] is None
+    assert result["commit_wl_xgameover"] == "e" * 40 and result["commit_wl_xcon"] is None
 
 
 def test_one_file_failing_to_queue_stops_no_other(dj_conn, prefix, stage_setting, monkeypatch):

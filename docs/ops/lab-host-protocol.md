@@ -1262,7 +1262,7 @@ built keep the value they were built with** (their `quality.reference_source` an
 
 ## Behaviour (since 2026-12-07)
 
-The behaviour job runs wl-xeval's `wlxe run` on a canonical NWB file and serves what it wrote, frozen, back over this
+The behaviour job runs wl-xgameover's `wlxgo run` on a canonical NWB file and serves what it wrote, frozen, back over this
 link (design spec `docs/superpowers/specs/2026-12-07-behaviour-job-design.md`). It answers only when the responder is
 started with `--behaviour-root`; the `behaviour` action is published then, and only once that root's `results/`
 exists, so the button never appears on a host that cannot run it.
@@ -1285,7 +1285,7 @@ exists, so the button never appears on a host that cannot run it.
 
 - **No `metadata`, so no experimenter**: a body carrying it is a `422`. The file's metadata was frozen when it was
   written.
-- `task` is the task's declared name, as wl-xeval names it; `run_numbers` are the file's runs of it, at least one.
+- `task` is the task's declared name, as wl-xgameover names it; `run_numbers` are the file's runs of it, at least one.
 - **Refused with a `422`, before anything is written:** an activation with no NWB file on this host, or one not
   `written`; a derivative's file; a wl-xcon demo's file; run numbers the session does not hold. A file written but not
   yet placed on a share is accepted, and its job waits until it is placed.
@@ -1307,17 +1307,15 @@ in the answer. A result is listed once it is finished and never changes after. I
   every wl.works key the job answers, empty for `auto`.
 - `activation` and `identifier`: the file. `task` (null for an error before any task was read), `run_numbers` (null
   for `auto`), `tree`.
-- `outcome`: `ok`, `not_analysed` (wl-xeval wrote no report for the task; `status` is its manifest's, such as
-  `no_declaration`, with its `reason`), or `error` (with a `reason`: wl-xeval's exit and the last part of its stderr,
+- `outcome`: `ok`, `not_analysed` (wl-xgameover wrote no report for the task; `status` is its manifest's, such as
+  `no_declaration`, with its `reason`), or `error` (with a `reason`: wl-xgameover's exit and the last part of its stderr,
   the time limit, a fetch that failed, or a task the file does not record).
-- `commits`: the wl-xeval, wl-xtasks, wl-xcon and wl-xsavefile commits that made it. This package's key is still
-  `wl_xpreproc`, its name until 2026-12-24.
+- `commits`: the wl-xgameover, wl-xtasks, wl-xcon and wl-xsavefile commits that made it. The keys are those
+  names with underscores; until wl-xgameover's rename they were `wl_xeval` and `wl_xpreproc`.
 - `files`: each frozen file's `path`, `n_bytes` and `sha256`. `refused`: each file kept back whole, with its size, its
-  bound and why (over wl-xeval's own byte bound for it, a PNG that is not one, or a link). Nothing is ever cut.
+  bound and why (over wl-xgameover's own byte bound for it, a PNG that is not one, or a link). Nothing is ever cut.
 
-**Until wl-xeval's ask P1, this repository's NWB reader, merges, every real file's result is an `error`** whose reason
-is `wl-xeval cannot read this file: wl-xsavefile publishes no NWB reader yet (wl-xeval's ask P1)`. And until wl-xtasks
-declares a task's analysis, a result that runs is `not_analysed` with status `no_declaration`.
+Until wl-xtasks declares a task's analysis, a result that runs is `not_analysed` with status `no_declaration`.
 
 ### `GET /behaviour/results/<result_id>/<path>`
 

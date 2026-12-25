@@ -1,4 +1,4 @@
-"""Freeze the newest layout's test files for wl-xeval (design spec
+"""Freeze the newest layout's test files for wl-xgameover (design spec
 `docs/superpowers/specs/2026-12-08-nwb-reader-design.md` section 7).
 
     python tools/freeze_nwb_fixtures.py [OUT]

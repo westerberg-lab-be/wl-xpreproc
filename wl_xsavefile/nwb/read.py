@@ -1,4 +1,4 @@
-"""wl-xeval's reader of wl-xsavefile's NWB files (design spec
+"""wl-xgameover's reader of wl-xsavefile's NWB files (design spec
 `2026-12-08-nwb-reader-design.md` section 5).
 
 A file says which layout it was written in (its `file_identity` table, under
@@ -10,7 +10,7 @@ one with no layout number, or a number it has no branch for; a table its layout
 requires that is missing; a column its layout does not list; a column of the
 wrong kind.
 
-Imports only the standard library, NumPy and h5py: wl-xeval imports it on
+Imports only the standard library, NumPy and h5py: wl-xgameover imports it on
 every job. Every call opens the file read-only and closes it before it
 returns."""
 
@@ -104,7 +104,7 @@ class Series:
 
 @dataclasses.dataclass(frozen=True)
 class NwbSession:
-    """Every table wl-xeval reads, as plain data. A table the file may lack
+    """Every table wl-xgameover reads, as plain data. A table the file may lack
     is None where it does; detections are keyed by (detector, trace)."""
 
     layout: int
@@ -206,7 +206,7 @@ def read_identity(path: Path) -> FileIdentity:
 
 
 def read_session(path: Path) -> NwbSession:
-    """Every table wl-xeval reads, and the sample series' shapes, but no samples."""
+    """Every table wl-xgameover reads, and the sample series' shapes, but no samples."""
     handle, named, _number, branch = _open(path)
     with handle:
         return branch.read_session(handle, named)

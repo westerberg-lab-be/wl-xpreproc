@@ -173,11 +173,9 @@ status:
     2026-12-24 (import wl_xsavefile, command wlxsf, prefix wlxsf_; the
     imports wl_preproc and wl_xpreproc stay as aliases until wl-orchestrator
     says they go; docs/handoffs/2026-12-24-rename-xsavefile.md).
-    The behaviour job runs wl-xeval's wlxe on canonical NWB files and serves
+    The behaviour job runs wl-xgameover's wlxgo on canonical NWB files and serves
     the frozen results to wl.works (POST /jobs with domain behaviour, GET
-    /behaviour/results); until wl-xeval's ask P1, this repository's NWB
-    reader, every real job's result is an error naming P1
-    (docs/handoffs/2026-12-07-behaviour-job.md).
+    /behaviour/results; docs/handoffs/2026-12-07-behaviour-job.md).
     Fine-tuning U'n'Eye waits for hand-labelled lab data.
     Done: the behaviour job. Before it,
     automatic reclamation (d0cb211). Before it,
@@ -400,8 +398,9 @@ status:
   # Was `6bdcef4` until the eye waiver's and NI checks' merges `edc8b584` on 2026-12-24.
   # Was `edc8b584` until the rename's and rewards and tokens' merges `7c171fe0` on 2026-12-24.
   # Was `7c171fe0` until the eye maps' merge `59cdf7fe` on 2026-12-25.
+  # Was `59cdf7fe` until the merge of wl-xgameover's name `88af14a9` on 2026-12-25.
   # Quoted: an all-digit SHA is otherwise read by YAML as an integer.
-  describes: "59cdf7fe"
+  describes: "88af14a9"
 
 learnings:
   - at: docs/learnings.md
@@ -474,7 +473,9 @@ learnings:
       RuntimeError or never returning on a damaged file, so read a doubtful
       one in a process of its own with a time limit; and
       code that reads a whole table meeting every earlier test's rows, so its
-      fixture empties the table first.
+      fixture empties the table first; and uv or pip installing
+      a setuptools package from its folder leaving build/ there, which made
+      the behaviour job's clean-tree check refuse every job after the first.
 
 tools:
   - name: kiosk-lane-whole-lines
@@ -763,7 +764,7 @@ third_party:
     constraint: ">=3.16"
     why: >-
       wl_xsavefile/nwb/checksums.py and correct.py read and rewrite NWB files
-      with it directly, and the published reader (nwb/read.py, for wl-xeval)
+      with it directly, and the published reader (nwb/read.py, for wl-xgameover)
       reads with it alone. It arrived only through pynwb, so `wlo stack` named it
       nowhere. The floor is the version the suite runs on; no ceiling.
   - name: hdmf
@@ -824,15 +825,15 @@ third_party:
       remodnav and kilosort before.
   - name: git
     why: >-
-      The behaviour job fetches wl-xeval, wl-xtasks and wl-xcon at their main
+      The behaviour job fetches wl-xgameover, wl-xtasks and wl-xcon at their main
       branch for every job and records the commit each result was made by
       (wl_xsavefile/behaviour/code.py; design spec
       2026-12-07-behaviour-job-design.md section 5.2). Needed only where the
       daemon is given --behaviour-root.
   - name: uv
     why: >-
-      Builds the environment wl-xeval runs in, one per (wl-xeval commit,
-      wl-xsavefile commit), apart from this package's own, so wl-xeval's
+      Builds the environment wl-xgameover runs in, one per (wl-xgameover commit,
+      wl-xsavefile commit), apart from this package's own, so wl-xgameover's
       dependencies never enter the daemon's (wl_xsavefile/behaviour/code.py).
       Needed only where the daemon is given --behaviour-root.
 
@@ -986,7 +987,7 @@ publishes:
       /processing/wl_xpreproc, which only this repository's frozen samples
       and synthetic files carry). layout-6.json declares every object
       layout 6 writes, with a meaning for each column; the parts it
-      marks covered are what wl-xeval's ask P1 reads. Layout 2 is layout 1
+      marks covered are what wl-xgameover's ask P1 reads. Layout 2 is layout 1
       with a group-cage kiosk animal's lab day: three columns of trials
       (trial_in_animal, identity_source, lab_day), rig_outcome's left and
       animal_changed (in no condition's count), and the identity's
@@ -1024,7 +1025,7 @@ publishes:
       written, each through its own frozen branch, and refuses a file that
       carries no layout stamp, a layout it has no branch for, or a part or
       column its layout does not declare (ReadRefused and its subclasses).
-      wl-xeval's ask P1.
+      wl-xgameover's ask P1.
 
   - name: nwb-test-files
     kind: test-fixture
@@ -1039,7 +1040,7 @@ publishes:
       file as layout 4 writes it; v5/: a session that paid rewards and
       tokens; v6/: a session with two eye maps), each with expected.json, what the
       reader returned when it was frozen, and inputs.json, how it was built.
-      wl-xeval's ask P2. Versioned, and never edited once published.
+      wl-xgameover's ask P2. Versioned, and never edited once published.
 
 # The artifacts this package builds on. These are the three the `requires` entry
 # above names in prose — written here as the artifact names wl-sync owns, so the
@@ -1056,19 +1057,19 @@ consumes:
   - name: barcode-codec
     why: >-
       Alignment onto one clock is decoded from the barcodes the sync box emits.
-  - name: wlxe-run
+  - name: wlxgo-run
     why: >-
-      The behaviour job runs `wlxe run` from a fetch of wl-xeval at main, for
+      The behaviour job runs `wlxgo run` from a fetch of wl-xgameover at main, for
       each job, in a uv environment of its own; each result records the
       commit it used, so nothing is pinned. It passes a wl-xtasks checkout as
       --xtasks and wl-xcon's docs/references/library.bib as --library. Not a
-      `requires`: wl-xeval already requires this package for its NWB readers,
+      `requires`: wl-xgameover already requires this package for its NWB readers,
       and the edge back would close a cycle (wl-orchestrator, 2026-12-07, the
-      lab owner's decision). wl-xtasks and wl-xcon are wl-xeval's inputs,
+      lab owner's decision). wl-xtasks and wl-xcon are wl-xgameover's inputs,
       declared there.
   - name: analysis-report-tree
     why: >-
-      The behaviour job freezes the tree wlxe writes, file by file, and reads
+      The behaviour job freezes the tree wlxgo writes, file by file, and reads
       each file's byte bound from its schema's x-max-bytes; a file over it is
       refused, never cut.
   - name: task-event-vocabulary

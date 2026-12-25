@@ -63,6 +63,6 @@ def test_a_results_page_validates():
         "result_id": 3, "job_id": 1, "origin": "auto", "idempotency_keys": [],
         "activation": _BODY["activation"], "identifier": "s_2027-01-05_01_m1_a2", "task": None,
         "run_numbers": None, "tree": "live", "outcome": "error", "status": None, "reason": "why",
-        "commits": {"wl_xeval": None, "wl_xtasks": None, "wl_xcon": None, "wl_xpreproc": "abc"},
+        "commits": {"wl_xgameover": None, "wl_xtasks": None, "wl_xcon": None, "wl_xsavefile": "abc"},
         "started_at": None, "finished_at": "2027-01-05T11:00:00", "files": [], "refused": []}]}
     assert BehaviourResults.model_validate(page).results[0].outcome == "error"

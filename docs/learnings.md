@@ -418,3 +418,16 @@ for a cartridge. The same run found the new `tape` database missing from `system
 - **Rule:** when code reads a table without naming a session, its fixture empties that table first (`tests/tape/conftest.py`),
   and its tests are run once behind a module that fills it (`tests/schema/test_nwb_correct.py`) before the push. A new
   schema module also needs `tests/schema/test_systems_enum.py` run.
+
+## Installing a package from its folder leaves `build/` in it
+
+`uv pip install <folder>` and `pip install <folder>` build a setuptools package inside that folder and leave `build/`
+there. Where a clean-tree check follows, the first install makes every later one refuse; and the next build takes up files
+from the old `build/lib` that the package no longer has.
+
+- **Cost:** none on a live host, by luck. The behaviour job would have refused every job after its first. The unit tests
+  replaced the build by a stand-in, so only a rehearsal with the real `uv` and the real wl-xgameover showed it
+  (2026-12-25). The first test written for it passed without the fix, because git does not see an empty folder.
+- **Rule:** install from a copy made for the build and thrown away, by `git archive` of the commit that is recorded
+  (`behaviour/code.py::uv_env`); `git clone` of a source that another user owns wants one more `safe.directory`. And
+  rehearse a job once with the real tools before a host runs it.
