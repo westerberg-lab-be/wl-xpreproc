@@ -40,6 +40,9 @@ differ in nothing else (`tests/schema/test_nwb_frozen_rebuild.py`).
 
 ## The aliases
 
+**Both were removed on 2026-12-25**, when wl-orchestrator said that no project's `main` used either. What follows was true
+until then.
+
 `wl_xpreproc` and `wl_preproc` are packages of one file each. Each warns once, about itself, and hands back
 `wl_xsavefile`'s own modules, never a second copy (`tests/test_rename_shim.py`). An alias goes when wl-orchestrator says
 so. The command, the prefix, the environment and the markers have none.
