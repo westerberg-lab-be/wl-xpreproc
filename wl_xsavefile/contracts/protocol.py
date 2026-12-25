@@ -396,7 +396,7 @@ class ActivationKey(BaseModel):
 
 
 class BehaviourRequest(BaseModel):
-    """`POST /jobs`, `domain: "behaviour"`: run wl-xeval on one task of one
+    """`POST /jobs`, `domain: "behaviour"`: run wl-xgameover on one task of one
     canonical file. It carries no `metadata`, so no person's name (wl.works'
     ask 2): the file exists, and its metadata was frozen when it was
     written."""
@@ -417,11 +417,10 @@ class BehaviourCommits(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    wl_xeval: str | None
+    wl_xgameover: str | None
     wl_xtasks: str | None
     wl_xcon: str | None
-    # This package, by its name until 2026-12-24: the field changes once, together with wl-xgameover's.
-    wl_xpreproc: str | None
+    wl_xsavefile: str | None
 
 
 class ResultFile(BaseModel):
@@ -435,7 +434,7 @@ class ResultFile(BaseModel):
 
 
 class RefusedFile(BaseModel):
-    """A file wl-xeval wrote that the copy refused whole: over its bound, a
+    """A file wl-xgameover wrote that the copy refused whole: over its bound, a
     PNG without its signature, or a link."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -463,7 +462,7 @@ class BehaviourResultEntry(BaseModel):
     run_numbers: list[int] | None
     tree: Literal["live", "side"]
     outcome: Literal["ok", "not_analysed", "error"]
-    # wl-xeval's manifest status for "not_analysed"; null otherwise.
+    # wl-xgameover's manifest status for "not_analysed"; null otherwise.
     status: str | None
     reason: str
     commits: BehaviourCommits

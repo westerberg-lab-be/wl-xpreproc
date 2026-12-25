@@ -94,7 +94,7 @@ def placed_canonical(
         relative = f"nwb/{subject}/{identifier}.nwb"
         target = Path(share_root) / relative
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(b"not an nwb file; the stand-in wlxe never opens it")
+        target.write_bytes(b"not an nwb file; the stand-in wlxgo never opens it")
         insert_change(key, "published", {"tier": "slow", "host": "nas", "share": "slow", "path": relative,
                                          "n_bytes": target.stat().st_size})
     return key
@@ -119,7 +119,7 @@ def finished_result(key: dict, *, root: Path, files: dict[str, bytes], refused: 
                                  "payload": {}, "requested_at": NOW}, skip_duplicates=True)
         behaviour.BehaviourJob.Key.insert1({"job_id": job_id, "idempotency_key": idempotency_key})
     behaviour.BehaviourResult.insert1({"job_id": job_id, "task": task, "outcome": outcome, "reason": "",
-                                       "commit_wl_xpreproc": "abc", "finished_at": NOW})
+                                       "commit_wl_xsavefile": "abc", "finished_at": NOW})
     result_id = int(dj.conn().query("SELECT LAST_INSERT_ID()").fetchone()[0])
     for path, content in files.items():
         target = Path(root) / "results" / str(result_id) / path

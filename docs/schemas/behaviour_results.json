@@ -51,7 +51,7 @@
           ],
           "title": "Wl Xcon"
         },
-        "wl_xeval": {
+        "wl_xgameover": {
           "anyOf": [
             {
               "type": "string"
@@ -60,9 +60,9 @@
               "type": "null"
             }
           ],
-          "title": "Wl Xeval"
+          "title": "Wl Xgameover"
         },
-        "wl_xpreproc": {
+        "wl_xsavefile": {
           "anyOf": [
             {
               "type": "string"
@@ -71,7 +71,7 @@
               "type": "null"
             }
           ],
-          "title": "Wl Xpreproc"
+          "title": "Wl Xsavefile"
         },
         "wl_xtasks": {
           "anyOf": [
@@ -86,10 +86,10 @@
         }
       },
       "required": [
-        "wl_xeval",
+        "wl_xgameover",
         "wl_xtasks",
         "wl_xcon",
-        "wl_xpreproc"
+        "wl_xsavefile"
       ],
       "title": "BehaviourCommits",
       "type": "object"
@@ -244,7 +244,7 @@
     },
     "RefusedFile": {
       "additionalProperties": false,
-      "description": "A file wl-xeval wrote that the copy refused whole: over its bound, a\nPNG without its signature, or a link.",
+      "description": "A file wl-xgameover wrote that the copy refused whole: over its bound, a\nPNG without its signature, or a link.",
       "properties": {
         "bound": {
           "title": "Bound",
