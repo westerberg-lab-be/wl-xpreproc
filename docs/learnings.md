@@ -374,6 +374,9 @@ gave the same rows.
   `tests/schema/test_nwb_frozen_rebuild.py`); compare the rest. To find where two platforms part, build the case in a
   Linux container (`docker run --platform linux/amd64`, the Docker socket mounted for the suite's MySQL, 2 minutes) and
   compare the two files value by value.
+- **An allowance in one test must move with the case.** The next layout made that file "an earlier file", which another
+  test compares, without the allowance: a second red run of 3 hours, the same day. On every new layout, run
+  `tests/schema/test_nwb_frozen_rebuild.py` in the Linux container before the push.
 - **A watcher that waits on two runs in a loop ends with the last command's exit code.** This one ended 0 with a failed
   run in it. Read each run's conclusion.
 
