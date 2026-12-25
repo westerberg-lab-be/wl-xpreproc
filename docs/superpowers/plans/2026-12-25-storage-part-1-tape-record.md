@@ -23,8 +23,8 @@ from the NAS or reads the video setting: those are parts 3 and 7.
 - **A copy is of one exact version**, named by its digest. No tape table references `ArchiveArtifact` or `NwbPlacement`:
   both rows are replaced by a new version, and deleting one must not take the tape's record with it.
 - **An unknown or foreign cartridge is never written.** So is one whose label and partner disagree with the record.
-- **No person's name** in any table, index or message. A cartridge's place is free text of at most 64 characters, and
-  the command's help says not to put a name in it.
+- **No person's name** in any table, index or message. Reasons and places are codes, never free text: what is on a cartridge
+  cannot be cleaned.
 - **No stored verdict** ("on tape", "safe"): computed from the rows, as `schema/archive.py` says.
 - `tests/schema/test_guardrails.py` is in every task's covering run. Database tests set `TC_MAX_TRIES=600`.
 - `wlxsf tape-manifest` stays until part 8 brings the real drive.
@@ -56,16 +56,16 @@ tables:
 | Table | Key | Other columns |
 |---|---|---|
 | `Cartridge` | `label : char(7)` | `pair : int unsigned`, `side : enum('A','B')`, `kind : varchar(16)`, `capacity_bytes : bigint unsigned`, `made_at : datetime`, `ours : tinyint` |
-| `CartridgeChange` | `-> Cartridge`, `changed_at : datetime(6)` | `state : enum('open','full','lost','damaged','retired')`, `place : varchar(64)`, `reason : varchar(255)`, `request_id = '' : varchar(64)` |
+| `CartridgeChange` | `-> Cartridge`, `changed_at : datetime(6)` | `state : enum('open','full','lost','damaged','retired')`, `place : enum('lab','offsite','elsewhere')`, `reason : enum('made','no_room','moved','missing','found','unreadable','replaced','worn')`, `request_id = '' : varchar(64)` |
 | `TapeSet` | `set_id : int unsigned auto_increment` | `kind : enum('archive','kiosk_leftovers','nwb')`, `owner : varchar(255)`, `version : varchar(64)`, `digest : varchar(64)`, `n_bytes : bigint unsigned`, `n_files : int unsigned`, `pair : int unsigned`, `chosen_at : datetime` |
 | `TapeSet.File` (part) | `-> master`, `relative_path : varchar(512)` | `n_bytes : bigint unsigned`, `blake3 : char(64)` |
 | `TapeCopy` | `-> TapeSet`, `-> Cartridge`, `attempt : tinyint unsigned` | `written_at : datetime`, `folder : varchar(64)` |
-| `TapeCheck` | `-> TapeCopy`, `checked_at : datetime(6)` | `good : tinyint`, `reason = '' : varchar(255)` |
+| `TapeCheck` | `-> TapeCopy`, `checked_at : datetime(6)` | `good : tinyint`, `reason = '' : varchar(255)` (which file and what was wrong, written by the code only) |
 
 `owner` is `subject @ session_datetime` for an archive, the kiosk folder's session id for its leftovers, and the
 activation's four key values joined by `/` for an NWB file. It is text, not a foreign key, for the constraint above.
 
-- [ ] **Failing tests:** each table is made; `CartridgeChange` without a `reason` is refused (`DataJointError`); deleting an
+- [ ] **Failing tests:** each table is made; `CartridgeChange` with a sentence for its `reason` is refused; deleting an
   `ArchiveArtifact` row leaves a `TapeSet` for the same owner in place; the schema sweep in `test_guardrails.py` finds
   `wl_xsavefile.schema.tape`.
 - [ ] **Run:** `pytest tests/schema/test_tape_tables.py tests/schema/test_guardrails.py -q`. Expected: fails, no module.
@@ -185,7 +185,7 @@ def choose_pair(n_bytes: int) -> int | None     # the open pair if the set fits 
 ```
 Room on a pair is counted from the record, for the side with less: `capacity_bytes` less 2% for the medium's own use,
 less every attempt written. A set is chosen onto a pair once (`TapeSet`), and that never changes. A waiting set that does
-not fit closes the pair (`CartridgeChange` `full` for both, reason `next set does not fit`) only when no smaller waiting set
+not fit closes the pair (`CartridgeChange` `full` for both, reason `no_room`) only when no smaller waiting set
 fits either.
 
 - [ ] **Failing tests:** a new version of the same owner is a new set, and `on_tape` is False until both sides have it; A
@@ -206,7 +206,7 @@ fits either.
 - `wlxsf tape write --nas-root P --nwb-share NAME=PATH ...`: writes and checks all that waits for the loaded cartridge, then
   writes its index, then the records. One at a time on a machine, by a lock file as the behavior job's.
 - `wlxsf tape status`: what waits, how much, which cartridge to load, every pair with its room and place.
-- `wlxsf tape mark LABEL STATE --reason TEXT [--place TEXT]`.
+- `wlxsf tape mark LABEL STATE --reason CODE [--place CODE]`, the codes of Task 1.
 - `tape/run.py::write_loaded(drive, prefix, nas_root, nwb_shares, now) -> RunResult(written, failed, wants: str | None)`.
 
 Exit codes: 0 done or nothing waits; 1 a set failed its proof or check, named; 3 another cartridge is wanted, named.
@@ -229,7 +229,8 @@ index is written after the last set and also counts as unwritten until it reads 
 
 **Interfaces (produces):**
 - `wlxsf tape rebuild`: reads the loaded cartridge's latest index into empty tables. Into tables with rows it adds what is
-  missing, and refuses, changing nothing, when a row it holds disagrees.
+  missing, and refuses, changing nothing, when a row it holds disagrees. It says that part 3's switch must be looked at; part 3
+  makes a rebuild turn that switch off.
 - `wlxsf tape copy LABEL`: with `LABEL` loaded and then a blank one, makes LABEL's new partner; the old partner must be marked
   `lost`, `damaged` or `retired` first. With one drive, the sets pass through a staging folder (`--staging DIR`), one at a time,
   each checked there against its checksums. The new cartridge takes the old label with a letter after it (`WL0001A` becomes

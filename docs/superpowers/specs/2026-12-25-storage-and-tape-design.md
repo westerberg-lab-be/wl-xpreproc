@@ -152,7 +152,8 @@ declined. Waiting, and no outcome at all, both keep the originals. A session ope
   late file), the new version is written too, and until then the session counts as not on tape. The tape record does not
   hang on the archive's row, which a new archive replaces.
 - **Each cartridge carries its own index**: its label, its partner, every session and file on it with checksum, the same
-  for all earlier cartridges, and every deletion and video setting recorded so far.
+  for all earlier cartridges, and everything recorded so far that decides a deletion: deletions, video settings and
+  raises, suggestions' outcomes, holds and releases.
 - **Labels**: `WL0001A` and `WL0001B`, printed and checked against the one stored on the tape when loaded. An unknown
   or foreign tape is refused, never written. Tapes made elsewhere can be entered by hand, marked "not written by us".
 - **What may go to tape first:** a session whose archive is verified (`archive/reclaim.py`). Tape does not wait for the
@@ -231,15 +232,28 @@ New tables, all here. No name of a person in any of them: a request carries wl.w
 | `RestoreRequest` | id, session, set, state, code, until when |
 | `VideoLevel` | the setting as read, where from, a later raise, and the suggestion's outcome |
 | `NasRelease` | which line a person released, for which set |
+| holds | today's `ReclamationHold`, read for the NAS too |
 
-- **The record survives** the NAS and the database: on every cartridge (section 6), and in wl.works' dated copy.
-  `wlxsf tape rebuild` makes the tables again from cartridges, and takes what is newer than the last cartridge from
-  wl.works' copy. What neither holds is "unknown", never "not kept by choice".
+- **The record survives** the NAS and the database: on every cartridge (section 6). `wlxsf tape rebuild` makes the tables
+  again from cartridges. What is newer than the last cartridge may be missing, so a rebuild **switches all leaving of the
+  NAS off** until a person has looked at the holds and switches it on again. What no cartridge holds is "unknown", never
+  "not kept by choice". wl.works' copy could fill the gap later, if its owner approves a design there that keeps every row;
+  until then nothing here counts on it.
+- **Reasons are codes**, never sentences, here and in the commands: a sentence can hold a name, and a cartridge cannot be
+  cleaned. wl.works keeps the words beside its request id. A cartridge's place is a code too.
 - **wl.works reads** through the listing, with a change cursor as `GET /nwb` has. For each session, raw data and video
   apart: on the NAS only; on the NAS and tape; tape only; asked; waiting for a cartridge; restoring; restored until;
   failed; **unknown**, which is a state of its own. Also: each copy, why it left, and what is on each cartridge.
+- **It also reads** what leaves in the coming week and on which day, the holds in force, and which line keeps a stuck
+  session. A kiosk folder has its own kind of key. Every page carries an id of the record that changes when the tables are
+  made again, so that a rebuilt list is read from its start.
 - **wl.works writes** four things: a restore request with its own id, so that a repeated one is not a second; a hold; a
   release; and a cartridge's change of place or state, with a reason.
+- **A write says what the page showed**: a release, a lifted hold and a cartridge's change carry the version of the row
+  that was seen, and are refused if it has changed since.
+- **Not settled: who may** release a session, lift somebody else's hold, move a cartridge or call it lost or good again,
+  and where a full-quality session is confirmed. wl.works holds the permissions and asks the owner. No agent may release:
+  at `small` it deletes the only full-quality images. Part 4 waits for those answers.
 - **An activation** waiting for data on tape says so.
 - **This replaces, in wl.works' Plan 25** (never built, approved by the owner as D14): that a person moves the data and
   gives a reason (its section 2), that wl.works never asks for data back (5), and that video is not archived (11).
@@ -296,7 +310,8 @@ rating). A crash loses up to 30 seconds of images, not of measurements.
 - **Every condition of section 7, alone, blocks a deletion**, one test each; also a missing, damaged and unknown
   setting, a marker whose product has changed, and a partner that fails its check.
 - **End to end**, on synthetic sessions: to both tapes, off the NAS, asked for, back, byte for byte the same.
-- **The record rebuilt** from cartridges equals the one that was lost.
+- **The record rebuilt** from cartridges equals the one that was lost, and nothing leaves the NAS after it until a person
+  switches that on.
 - **On the real drive**, before any deletion is switched on: one session through all of it, and a cartridge read on
   another machine without this software.
 - **Deleting is off until switched on**, for each kind of data apart, as freeing scratch was.
