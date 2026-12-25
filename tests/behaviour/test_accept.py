@@ -110,7 +110,7 @@ def test_a_subset_of_the_tasks_runs_is_a_side_job(dj_conn, prefix, tmp_path):
     assert trees == {side["job"]: "side", live["job"]: "live"}
 
 
-def test_a_task_no_run_records_is_live_and_left_to_wl_xeval(dj_conn, prefix, tmp_path):
+def test_a_task_no_run_records_is_live_and_left_to_wl_xgameover(dj_conn, prefix, tmp_path):
     from wl_xsavefile.behaviour.accept import accept_behaviour
 
     key = placed_canonical("bhvacc6", prefix=prefix, share_root=tmp_path, runs=_RUNS)

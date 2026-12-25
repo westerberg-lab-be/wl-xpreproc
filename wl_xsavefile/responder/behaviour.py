@@ -68,7 +68,7 @@ def list_results(since: int | None, limit: int | None = None, prefix: str = DEFA
             "task": row["task"],
             "run_numbers": None if job["run_numbers"] is None else json.loads(job["run_numbers"]),
             "tree": job["tree"], "outcome": row["outcome"], "status": row["status"], "reason": row["reason"],
-            "commits": {name: row[f"commit_{name}"] for name in ("wl_xeval", "wl_xtasks", "wl_xcon", "wl_xpreproc")},
+            "commits": {name: row[f"commit_{name}"] for name in ("wl_xgameover", "wl_xtasks", "wl_xcon", "wl_xsavefile")},
             "started_at": _iso(job["started_at"]), "finished_at": _iso(row["finished_at"]),
             "files": files.get(row["result_id"], []), "refused": refused.get(row["result_id"], []),
         })

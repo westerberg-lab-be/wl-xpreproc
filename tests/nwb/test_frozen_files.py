@@ -55,7 +55,7 @@ def test_every_layout_the_reader_reads_has_a_frozen_file():
 
 
 def test_the_set_covers_p2():
-    """wl-xeval's P2: a demo, a replacement, two montages of one session, and
+    """wl-xgameover's P2: a demo, a replacement, two montages of one session, and
     a file whose eye was detected."""
     identities = [_expected(case)["identity"] for case in CASES]
     by_activation = {(i["subject"], i["session_datetime"], i["montage_id"], i["activation_id"]) for i in identities}
@@ -72,7 +72,7 @@ def test_the_set_covers_p2():
 
 
 def test_every_frozen_file_is_committed():
-    """The frozen set is what wl-xeval tests against, so it must be in git,
+    """The frozen set is what wl-xgameover tests against, so it must be in git,
     not only in a working tree: `.gitignore`'s `*.nwb` once kept every .nwb
     out of the commit while every local run passed (main's CI 48154852358,
     2026-12-08)."""

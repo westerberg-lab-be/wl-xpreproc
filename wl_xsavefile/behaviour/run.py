@@ -1,14 +1,14 @@
-"""One behaviour job: `wlxe run` in its own process, its outcomes, and the
+"""One behaviour job: `wlxgo run` in its own process, its outcomes, and the
 frozen copy of what it wrote (design spec `2026-12-07-behaviour-job-design.md`
 sections 5.3, 5.4 and 6).
 
-`wlxe` runs in its own process group, with only `PATH` and `HOME` from this
+`wlxgo` runs in its own process group, with only `PATH` and `HOME` from this
 host's environment (it has no database credentials and needs none), and is
 killed with its whole group at the time limit. What it wrote is read from the
 tree it was given: `manifest.json`'s row for each task the job covers. A task
 it analysed is frozen: `manifest.json` and every regular file under the task's
 folder are copied into `<root>/results/<result_id>/`, each checked against
-wl-xeval's own bound for it and, for a PNG, its signature, then hashed and
+wl-xgameover's own bound for it and, for a PNG, its signature, then hashed and
 made read-only. A file over its bound, a PNG that is not one, or a link, is
 refused whole and listed with its reason: never cut, never served."""
 
@@ -31,21 +31,19 @@ from wl_xsavefile.behaviour.accept import _NAME_MAX, _NAME_MIN, _NAME_RULE
 from wl_xsavefile.behaviour.code import BehaviourConfig, Code
 from wl_xsavefile.schema import DEFAULT_PREFIX
 
-P1_REASON = "wl-xeval cannot read this file: wl-xsavefile publishes no NWB reader yet (wl-xeval's ask P1)"
-# wl-xeval's XE-018: `wlxe run` exits 5 when our reader refuses the file, with
-# one stderr line `wlxe run: the reader refused <file>: <message>`. Exit 3
-# keeps P1_REASON for a wlxe fetched before that switch.
+# `wlxgo run` exits 5 when our reader refuses the file, with one stderr line
+# `wlxgo run: the reader refused <file>: <message>` (its XE-018).
 REFUSED_EXIT = 5
-REFUSED_LINE = "wlxe run: the reader refused "
-REFUSED_REASON = "wl-xeval's reader refused this file: "
-# The last part of wlxe's stderr kept in an error's reason (spec section 5.3).
+REFUSED_LINE = "wlxgo run: the reader refused "
+REFUSED_REASON = "wl-xgameover's reader refused this file: "
+# The last part of wlxgo's stderr kept in an error's reason (spec section 5.3).
 STDERR_TAIL = 65536
-# wl-xeval's published bounds (`wl_xeval/report.py` `BOUNDS` on its build-1,
+# wl-xgameover's published bounds (`wl_xgameover/report.py` `BOUNDS` on its build-1,
 # each also `x-max-bytes` in `docs/schemas/`), used where a checkout states none.
 DEFAULT_BOUNDS = {"manifest": 262144, "report": 262144, "numbers": 8388608, "png": 2097152}
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 _ACTIVATION = ("subject", "session_datetime", "montage_id", "activation_id")
-_COMMITS = ("wl_xeval", "wl_xtasks", "wl_xcon", "wl_xpreproc")
+_COMMITS = ("wl_xgameover", "wl_xtasks", "wl_xcon", "wl_xsavefile")
 
 
 def _now() -> datetime.datetime:
@@ -58,8 +56,8 @@ def _valid_task(task: object) -> bool:
 
 
 def _this_run(manifest: dict) -> dict[str, dict]:
-    """Task name to row, for the rows this run of wlxe wrote: those whose
-    `run_at` is the manifest's `created_at`. wl-xeval keeps the rows of tasks
+    """Task name to row, for the rows this run of wlxgo wrote: those whose
+    `run_at` is the manifest's `created_at`. wl-xgameover keeps the rows of tasks
     it did not run this time (`merge_manifest`), and stamps both from one
     datetime, so they are compared as written. A manifest without the stamps
     has no row of this run's."""
@@ -67,22 +65,22 @@ def _this_run(manifest: dict) -> dict[str, dict]:
             isinstance(row, dict) for row in manifest["tasks"]):
         # Caught as an unreadable manifest: one error, never a re-run (the
         # final review's Important 1).
-        raise TypeError("it is not shaped as wl-xeval's manifest: an object whose tasks are objects")
+        raise TypeError("it is not shaped as wl-xgameover's manifest: an object whose tasks are objects")
     created = manifest.get("created_at")
     if created is None:
         return {}
     return {row["task"]: row for row in manifest["tasks"] if row.get("run_at") == created}
 
 
-def bounds_for(xeval_checkout: Path | None) -> dict[str, int]:
-    """The byte bound of each kind of file, read from the wl-xeval checkout's
+def bounds_for(xgameover_checkout: Path | None) -> dict[str, int]:
+    """The byte bound of each kind of file, read from the wl-xgameover checkout's
     `docs/schemas/`: each schema's top-level `x-max-bytes`, and the PNG's from
     `task_report.json`'s `FigureEntry`. A file that is missing or unreadable
     keeps its default."""
     bounds = dict(DEFAULT_BOUNDS)
-    if xeval_checkout is None:
+    if xgameover_checkout is None:
         return bounds
-    schemas = Path(xeval_checkout) / "docs" / "schemas"
+    schemas = Path(xgameover_checkout) / "docs" / "schemas"
     for kind, name in (("manifest", "report_manifest.json"), ("report", "task_report.json"),
                        ("numbers", "block_numbers.json")):
         try:
@@ -114,12 +112,12 @@ def _bound(path: str, bounds: dict[str, int]) -> tuple[int, str | None]:
 
 
 def argv(job: dict, config: BehaviourConfig, code: Code, nwb: Path, identity: dict) -> list[str]:
-    """`wlxe run`'s command line for `job` (`identity` is unused by wl-xeval's
+    """`wlxgo run`'s command line for `job` (`identity` is unused by wl-xgameover's
     options and kept for the caller's record)."""
     root = Path(config.root)
     reports = root / "side" / str(job["job_id"]) if job["tree"] == "side" else root / "reports"
-    line = [str(code.wlxe), "run", "--nwb", str(nwb), "--xtasks", str(code.xtasks), "--reports", str(reports),
-            "--library", str(code.library), "--commit", code.commits["wl_xeval"] or "",
+    line = [str(code.wlxgo), "run", "--nwb", str(nwb), "--xtasks", str(code.xtasks), "--reports", str(reports),
+            "--library", str(code.library), "--commit", code.commits["wl_xgameover"] or "",
             "--xtasks-commit", code.commits["wl_xtasks"] or ""]
     if job["origin"] == "wl_works":
         line += ["--task", job["task"], "--runs", ",".join(str(n) for n in json.loads(job["run_numbers"]))]
@@ -164,13 +162,13 @@ def record_error(job: dict, reason: str, commits: dict, prefix: str = DEFAULT_PR
 
 
 class LockHeld(TimeoutError):
-    """wl-xeval's identifier lock was not free within the time given."""
+    """wl-xgameover's identifier lock was not free within the time given."""
 
 
 @contextlib.contextmanager
 def identifier_lock(tree: Path, subject: str, identifier: str, timeout_s: float) -> Iterator[None]:
-    """Hold wl-xeval's lock for the identifier (`<tree>/<subject>/.<identifier>.lock`,
-    an exclusive `flock`), as `wl_xeval/report.py`'s `locked` takes it.
+    """Hold wl-xgameover's lock for the identifier (`<tree>/<subject>/.<identifier>.lock`,
+    an exclusive `flock`), as `wl_xgameover/report.py`'s `locked` takes it.
     Waited for at most `timeout_s`, then `LockHeld`: a holder that never
     lets go stops one job, never the daemon (the final review's minor 1)."""
     lock = Path(tree) / subject / f".{identifier}.lock"
@@ -183,7 +181,7 @@ def identifier_lock(tree: Path, subject: str, identifier: str, timeout_s: float)
                 break
             except BlockingIOError:
                 if time.monotonic() >= deadline:
-                    raise LockHeld(f"wl-xeval's lock on this file was still held after {timeout_s:g} s, so nothing "
+                    raise LockHeld(f"wl-xgameover's lock on this file was still held after {timeout_s:g} s, so nothing "
                                    "was read") from None
                 time.sleep(0.1)
         try:
@@ -255,12 +253,12 @@ def _refused(stderr: str) -> str:
         _path, sep, message = lines[-1][len(REFUSED_LINE):].partition(": ")
         if sep:
             return REFUSED_REASON + message
-    return f"wlxe exited {REFUSED_EXIT} (the reader refused the file)\n{stderr}".rstrip("\n")
+    return f"wlxgo exited {REFUSED_EXIT} (the reader refused the file)\n{stderr}".rstrip("\n")
 
 
-def _run_wlxe(line: list[str], timeout_s: float, home: Path, pidfile: Path) -> tuple[int | None, str]:
+def _run_wlxgo(line: list[str], timeout_s: float, home: Path, pidfile: Path) -> tuple[int | None, str]:
     """`(exit code, stderr's last part)`; `None` when killed at the limit.
-    `wlxe` runs in `home`, which is also its `HOME`, so it reads no
+    `wlxgo` runs in `home`, which is also its `HOME`, so it reads no
     configuration file of the daemon's (spec section 5.3: it has no
     credentials). Its process group is killed when it ends, so nothing it
     started outlives it. While it runs, `pidfile` names its process group,
@@ -273,7 +271,7 @@ def _run_wlxe(line: list[str], timeout_s: float, home: Path, pidfile: Path) -> t
     try:
         pidfile.write_text(f"{process.pid}\n")
     except OSError:
-        # No wlxe runs unrecorded (the final review's minor 3).
+        # No wlxgo runs unrecorded (the final review's minor 3).
         _kill_group(process.pid)
         process.communicate()
         raise
@@ -290,9 +288,9 @@ def _run_wlxe(line: list[str], timeout_s: float, home: Path, pidfile: Path) -> t
 
 
 def kill_left(root: Path, job_id: int) -> None:
-    """Kill the wlxe a daemon killed outright left running for `job_id`, as
+    """Kill the wlxgo a daemon killed outright left running for `job_id`, as
     `<root>/running/<job_id>.pid` names it, then remove the file. Killed only
-    while that process is alive and its command line names `wlxe`: after a
+    while that process is alive and its command line names `wlxgo`: after a
     reboot the number may be another program's (minor 7)."""
     pidfile = Path(root) / "running" / f"{job_id}.pid"
     try:
@@ -300,10 +298,10 @@ def kill_left(root: Path, job_id: int) -> None:
     except (OSError, ValueError):
         pidfile.unlink(missing_ok=True)
         return
-    # `-ww`: Linux's ps cuts the line to $COLUMNS otherwise, and `wlxe`
+    # `-ww`: Linux's ps cuts the line to $COLUMNS otherwise, and `wlxgo`
     # sits far into a long environment path (CI run 48017936435).
     command = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout
-    if "wlxe" in command:
+    if "wlxgo" in command:
         _kill_group(pid)
     pidfile.unlink(missing_ok=True)
 
@@ -331,7 +329,7 @@ def _record_tasks(job: dict, covered: list[str], rows: dict, *, tree: Path, subj
             for task in covered:
                 row = rows[task]
                 if not _valid_task(task):
-                    raise ValueError(f"wl-xeval's manifest names a task {task!r} that is not a task name")
+                    raise ValueError(f"wl-xgameover's manifest names a task {task!r} that is not a task name")
                 if row.get("status") == "analyzed":
                     result_id = _insert_result(job, task=task, outcome="ok", commits=commits)
                     made.append(root / "results" / str(result_id))
@@ -349,7 +347,7 @@ def _record_tasks(job: dict, covered: list[str], rows: dict, *, tree: Path, subj
     except Exception as exc:  # noqa: BLE001 -- recorded as the job's one error, below
         for folder in made:
             shutil.rmtree(folder, ignore_errors=True)
-        return record_error(job, f"recording wlxe's results failed: {type(exc).__name__}: {exc}", commits, prefix)
+        return record_error(job, f"recording wlxgo's results failed: {type(exc).__name__}: {exc}", commits, prefix)
     return len(covered)
 
 
@@ -387,28 +385,26 @@ def run_job(job: dict, config: BehaviourConfig, code: Code, prefix: str = DEFAUL
     tree.mkdir(parents=True, exist_ok=True)
 
     try:
-        exit_code, stderr = _run_wlxe(argv(job, config, code, nwb, {"subject": subject, "identifier": identifier}),
+        exit_code, stderr = _run_wlxgo(argv(job, config, code, nwb, {"subject": subject, "identifier": identifier}),
                                       config.timeout_s, home, root / "running" / f"{job['job_id']}.pid")
     except OSError as exc:
-        return record_error(job, f"wlxe could not be started: {exc}", commits, prefix)
+        return record_error(job, f"wlxgo could not be started: {exc}", commits, prefix)
     if exit_code is None:
-        reason = f"wlxe was still running after {config.timeout_s:g} s and was killed, with its children"
+        reason = f"wlxgo was still running after {config.timeout_s:g} s and was killed, with its children"
         return record_error(job, f"{reason}\n{stderr}".rstrip("\n"), commits, prefix)
-    if exit_code == 3:
-        return record_error(job, P1_REASON, commits, prefix)
     if exit_code == REFUSED_EXIT:
         return record_error(job, _refused(stderr), commits, prefix)
     if exit_code != 0:
-        return record_error(job, f"wlxe exited {exit_code}\n{stderr}".rstrip("\n"), commits, prefix)
+        return record_error(job, f"wlxgo exited {exit_code}\n{stderr}".rstrip("\n"), commits, prefix)
 
     # Minor 3: nothing is read, nor the lock taken, through a link (the
     # final review's minor 5: a dangling one would raise outside any handler).
     if any(path.is_symlink() for path in (tree / subject, tree / subject / identifier,
                                           tree / subject / identifier / "manifest.json")):
-        return record_error(job, "wlxe's report folder or manifest for this file is a link, so nothing was read "
+        return record_error(job, "wlxgo's report folder or manifest for this file is a link, so nothing was read "
                             "from it", commits, prefix)
     # Minor 2: the manifest that decides the outcomes, and every copy made
-    # from it, are read under one hold of wl-xeval's lock.
+    # from it, are read under one hold of wl-xgameover's lock.
     try:
         with identifier_lock(tree, subject, identifier, config.timeout_s):
             return _read_and_record(job, code, tree=tree, subject=subject, identifier=identifier, root=root,
@@ -426,7 +422,7 @@ def _read_and_record(job: dict, code: Code, *, tree: Path, subject: str, identif
         manifest = json.loads((tree / subject / identifier / "manifest.json").read_text())
         rows = _this_run(manifest)
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        return record_error(job, f"wlxe exited 0 but its manifest.json could not be read: {exc}", commits, prefix)
+        return record_error(job, f"wlxgo exited 0 but its manifest.json could not be read: {exc}", commits, prefix)
     if job["origin"] == "wl_works":
         if job["task"] not in rows:
             return record_error(job, f"task {job['task']!r} is not recorded in this file", commits, prefix,
@@ -437,7 +433,7 @@ def _read_and_record(job: dict, code: Code, *, tree: Path, subject: str, identif
     if not covered:
         # Spec section 4: a job that ends before writing any task folder is
         # one result with no task (the final review's I1).
-        return record_error(job, "wlxe wrote no task's report: the file records no task wl-xeval reads",
+        return record_error(job, "wlxgo wrote no task's report: the file records no task wl-xgameover reads",
                             commits, prefix)
     return _record_tasks(job, covered, rows, tree=tree, subject=subject, identifier=identifier, root=root,
-                         bounds=bounds_for(code.xeval), commits=commits, prefix=prefix)
+                         bounds=bounds_for(code.xgameover), commits=commits, prefix=prefix)

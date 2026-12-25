@@ -1,9 +1,20 @@
 # Amendments to wl-works
 
-**Thirty-one are outstanding: two opened 2026-12-24, two opened 2026-12-23, one opened 2026-12-20, two opened 2026-08-22, one 2026-09-28, one 2026-09-29, two 2026-09-30, one 2026-10-01, one 2026-10-05, one 2026-10-14, one 2026-10-18, one 2026-11-07, one 2026-11-20, two 2026-11-24, two 2026-11-28, one 2026-11-29, one 2026-11-30, one 2026-12-01, one 2026-12-02, two 2026-12-03, two 2026-12-05, one 2026-12-07, one 2026-12-14.** The earlier two
+**Thirty-two are outstanding: one opened 2026-12-25, two opened 2026-12-24, two opened 2026-12-23, one opened 2026-12-20, two opened 2026-08-22, one 2026-09-28, one 2026-09-29, two 2026-09-30, one 2026-10-01, one 2026-10-05, one 2026-10-14, one 2026-10-18, one 2026-11-07, one 2026-11-20, two 2026-11-24, two 2026-11-28, one 2026-11-29, one 2026-11-30, one 2026-12-01, one 2026-12-02, two 2026-12-03, two 2026-12-05, one 2026-12-07, one 2026-12-14.** The earlier two
 batches are closed; their records are kept below, because
 [`specs/2026-08-12-wl-preproc-design.md`](superpowers/specs/2026-08-12-wl-preproc-design.md)
 §14 items 10–11 point at it and a reference that dead-ends teaches nothing.
+
+---
+
+# OPEN — the commits of a behavior result are named by the repositories' new names
+
+**Added by wl-xeval's rename to wl-xgameover (2026-12-25). Ships at that merge**, not before.
+
+- **What changes:** under `commits` in `GET /behaviour/results`, `wl_xeval` is now `wl_xgameover`, and `wl_xpreproc` is
+  `wl_xsavefile`. `wl_xtasks` and `wl_xcon` stay. There is no time with both names. `docs/schemas/behaviour_results.json`
+  has them.
+- **Asked of wl.works:** a reader of this endpoint uses the new names. None existed when they were told (2026-12-25).
 
 ---
 
@@ -154,9 +165,8 @@ wl.works' three asks for Plan 18's 18b and wl-xeval's P3. **Shipped at that merg
   while a job for them waits or runs joins it; after it finished, a new key re-runs it. A request naming only some of
   the task's runs is analysed apart (`tree: "side"`).
 - **Results this host starts itself** (`origin: "auto"`, empty `idempotency_keys`) are in the same log, once the
-  requester turns `--auto-analyse` on after P1. Whether 18b's go-live adopts them is wl.works' to decide.
-- **Until wl-xeval's ask P1 merges, every real file's result is an `error` naming P1.** Until wl-xtasks declares a
-  task's analysis, a result that runs is `not_analysed` with status `no_declaration`.
+  requester turns `--auto-analyse` on. Whether 18b's go-live adopts them is wl.works' to decide.
+- Until wl-xtasks declares a task's analysis, a result that runs is `not_analysed` with status `no_declaration`.
 - **Refused with a `422`:** a file not written on this host, a derivative's, a demo's, run numbers the session lacks,
   a body with `metadata`, and an unknown `domain`.
 - **The `behaviour` action** is published only by a responder started with `--behaviour-root`.
