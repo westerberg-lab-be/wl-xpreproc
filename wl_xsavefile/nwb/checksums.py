@@ -17,8 +17,9 @@ import hashlib
 import json
 import os
 import subprocess
-import sys
 from pathlib import Path
+from sys import argv, executable
+from sys import path as search_path
 
 import h5py
 import numpy as np
@@ -89,12 +90,15 @@ def checksums_of_a_doubtful_file(path: Path) -> list[dict]:
     limit = READ_SECONDS + Path(path).stat().st_size / READ_BYTES_PER_SECOND
     try:
         done = subprocess.run(
-            [sys.executable, "-c", "import json, sys; from wl_xsavefile.nwb.checksums import dataset_checksums; "
-             "print(json.dumps(dataset_checksums(sys.argv[1])))", str(path)],
+            [executable, "-m", "wl_xsavefile.nwb.checksums", str(path)],
             capture_output=True, text=True, timeout=limit,
-            env={**os.environ, "PYTHONPATH": os.pathsep.join(part for part in sys.path if part)})
+            env={**os.environ, "PYTHONPATH": os.pathsep.join(part for part in search_path if part)})
     except subprocess.TimeoutExpired:
         raise NotReadInTime(f"it could not be read in {limit:.0f} s") from None
     if done.returncode:
         raise NotReadable((done.stderr.strip().splitlines() or [f"exit code {done.returncode}"])[-1])
     return json.loads(done.stdout.splitlines()[-1])
+
+
+if __name__ == "__main__":  # the process of its own
+    print(json.dumps(dataset_checksums(Path(argv[1]))))

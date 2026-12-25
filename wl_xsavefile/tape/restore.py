@@ -23,9 +23,9 @@ import datetime
 import json
 import os
 import shutil
-import sys
 from dataclasses import dataclass
 from pathlib import Path
+from sys import exception
 
 from wl_xsavefile.schema import DEFAULT_PREFIX
 from wl_xsavefile.tape import cartridge as cartridges
@@ -380,7 +380,7 @@ class _Restoring:
             for kept in _kept_aside(place, row.set_id):
                 self.result.written.append(f"{name}: what was in its place is kept as {kept}")
             # Not on the way out of a run cut short: the next one does it.
-            if staged.exists() and sys.exception() is None:
+            if staged.exists() and exception() is None:
                 shutil.rmtree(staged, ignore_errors=True)
         return self._restored(requests, f"{name}: back on the NAS", label)
 
