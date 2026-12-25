@@ -468,7 +468,9 @@ learnings:
       container and comparing the two files; and MySQL's default collation
       calling Notes.txt and notes.txt the same key, so number rows and never
       key them on a path; and a cartridge marked found counting as checked
-      without being read, so only a check from after a return counts.
+      without being read, so only a check from after a return counts; and
+      code that reads a whole table meeting every earlier test's rows, so its
+      fixture empties the table first.
 
 tools:
   - name: kiosk-lane-whole-lines
