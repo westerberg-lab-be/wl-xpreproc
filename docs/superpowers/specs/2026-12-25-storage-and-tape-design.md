@@ -51,6 +51,7 @@ enough for measures nobody has thought of yet.
 | D18 | Each eye recording is kept in full for its last 30 seconds, not 2 minutes | 2026-12-25 |
 | D19 | A session never spans cartridges. Tapes are kept forever. Whoever asked loads the tape; for automatic restores, named staff | 2026-12-20 |
 | D20 | Raw data other than video stays on the NAS one month | 2026-12-19 |
+| D21 | A full-quality session also keeps every 4th image unchanged, for the whole session (told to wl-xgaze) | 2026-12-25 |
 
 ## 3. Approaches
 
@@ -107,11 +108,15 @@ Kept forever whatever the setting:
 - **What cannot be recovered**, said once more: with an original gone, pupil size cannot be measured again beyond what
   the small copy allows, and new body points cannot be added to a session recorded at `minimal`.
 
-**Full-quality sessions.** While an animal still works, nobody knows which session is its middle or last. So the
-software suggests as time passes **[my call]**: the first session whose eye data is accepted, one after about six
-months, one each year after that, and the first after a change of eye camera, lens or position. The person running the
-animal confirms, or picks another. For every session the outcome is recorded: not suggested, waiting, confirmed or
-declined. Waiting, and no outcome at all, both keep the originals. A session opened at `original` is not suggested; the daily report repeats the question.
+**Full-quality sessions.** They keep the originals and every 4th image as the camera sent them (D21). The rig clears its
+4th images once the small copy is checked and stored, so this must be chosen **before** a session, or that day at the rig:
+a hold there works until the rig writes its `video.json`. So the software suggests the **next** session, not a past one
+**[my call]**: an animal's first after its eye data has been accepted, one after about six months, one each year after
+that, and the first after a change of eye camera, lens or position. The person running the animal confirms by opening it
+at `original`, or picks another. The daily report repeats a suggestion until a session was opened so, or it was declined.
+A closed session can still be raised while its originals exist, but its other 4th images are gone by then, and the record
+says so. For every session the outcome is recorded: not suggested, waiting, confirmed or declined. Waiting, and no
+outcome at all, both keep the originals. A session opened at `original` is not suggested.
 
 **The small copy is checked twice** (D11):
 - **Once, before the first original is deleted**, on real images of several animals: pupil size and center and both
@@ -148,7 +153,8 @@ declined. Waiting, and no outcome at all, both keep the originals. A session ope
 - **What goes on together:** all kept files of a session, or of a kiosk folder's leftovers, that are ready. Those that
   come later (the offline pass's products, or originals raised to be kept) go on as an addition, on the pair then open.
 - **A session's files are never split across pairs in one writing.** A set larger than a cartridge is refused by name.
-  The largest expected is an 8-hour session kept in full, about 11 TB of 18.
+  The largest expected is an 8-hour session kept in full, about 17 TB: just under an LTO-9 cartridge's 18, before the
+  tracker packs its images. To be measured before the drive is bought.
 - **Checked by reading back.** After writing, the cartridge is unmounted and mounted again, so that nothing is answered
   from memory, and every file is read and compared with its BLAKE3 checksum. Only then is it a copy. A failed check
   marks the copy bad and writes it again.
@@ -282,7 +288,7 @@ $92 to $129 (listings, 2026-12-24).
 | Cost a year | $7,700 to $10,700 | $3,600 to $5,000 |
 | Drive hours a week, writing and checking both, at 300 MB/s | 53 | 25 |
 
-- **Full-quality sessions** add about 4 TB for a 4-hour session to each copy: a quarter of a cartridge.
+- **Full-quality sessions** add about 7 TB for a 4-hour session to each copy: four tenths of a cartridge (D21).
 - **Not in the table:** the unused end of a cartridge when the next session does not fit. Expect some more tapes.
 - **Eye originals are an upper bound**, taken before the tracker packs them without loss. That might halve them, a
   figure from simulated images only.
