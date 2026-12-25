@@ -37,6 +37,7 @@ CASES: dict[str, dict] = {
     # The same session's file as `xeyes`, as layout 4 writes it: beside layout 3's, the two show all that moved.
     "xeyes-relabelled": {"kind": "relabelled", "of": "xeyes", "layout": 4},
     "rewards": {"kind": "rewards", "subject": "frzrew01", "session_id": "2024-02-07_01", "layout": 5},
+    "popout": {"kind": "graft", "source": "popout-sample/2026-12-25_00", "session_id": "2026-12-17_01", "layout": 7},
 }
 
 

@@ -59,7 +59,7 @@ from wl_xsavefile.contracts.animals import same_animal
 from wl_xsavefile.contracts.kiosk import LAB_ZONE, KioskDay, read_kiosk_day
 from wl_xsavefile.contracts.paths import XCON_DIRNAME
 from wl_xsavefile.events.kiosk import day_lines, read_numbered
-from wl_xsavefile.events.rigfields import ANY, BOOLEAN, MAPPING, OBJECTS, TEXT, TEXTS, WHOLE, Fields
+from wl_xsavefile.events.rigfields import ANY, BOOLEAN, MAPPING, OBJECTS, PROGRAM, TEXT, TEXTS, WHOLE, Fields
 from wl_xsavefile.events.rigrecords import color_source, session_people, without_people
 
 RECORD_NAME = "runs.jsonl"
@@ -213,6 +213,11 @@ class RigRun:
     # pop-out revision's XC-543, accepted 2026-11-19). Its keys arrive sorted,
     # as the rig writes every row: the order of the draw is the task's.
     specials: dict | None = None
+    # The program that ran it, `{name, version, commit, clean}`, each None
+    # where the rig could not know it; None for a row from before wl-xcon's
+    # XC-340 (its main from 2026-12-25). It is the run's, not the session's: a
+    # session resumed by another version goes on in a new run.
+    software: dict | None = None
     # What its rows say of its rewards and tokens (`_REWARD_START`,
     # `_REWARD_END`), by the rows' own names: only the keys they carry, each
     # None where unreadable; None for a run whose rows carry none (design spec
@@ -515,9 +520,10 @@ def read_rig_runs(session_dir: Path, subject: str) -> RigRuns | None:
                        start_block=optional.read(row, "start_block", TEXT),
                        left=optional.read(row, "left", MAPPING),
                        color_sets=_color_sets(optional.read(row, "color_sets", MAPPING), who, unsaid),
-                       specials=optional.read(row, "specials", MAPPING))
+                       specials=optional.read(row, "specials", MAPPING),
+                       software=optional.read(row, "software", PROGRAM))
             run["carries"] |= {name for name in ("plan", "plan_form", "seed", "draws", "generated", "directions",
-                                                 "start_block", "left", "color_sets", "specials") if name in row} | ({"task_hash"} if task_hash is not None else set())
+                                                 "start_block", "left", "color_sets", "specials", "software") if name in row} | ({"task_hash"} if task_hash is not None else set())
             if "task_file" in row:
                 run.update(_paradigm_start(row, versions, row["run"], optional, problems))
                 run["carries"] |= PARADIGM_FIELDS

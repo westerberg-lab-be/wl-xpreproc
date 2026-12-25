@@ -272,6 +272,12 @@ LAYOUT_5_REWORDED = frozenset({"processing/rig_record@description", "processing/
 #: What layout 6 reworded in a file whose runs declared color sets: what a set's source says of who added a color.
 LAYOUT_6_REWORDED = "intervals/runs/color_sets@description"
 
+#: What layout 7 says right, by its place in a file, each with its object and column in the declaration: which trials
+#: move a staircase, and what a condition's `wrong` counts.
+LAYOUT_7_REWORDED = {
+    "intervals/trials/stepped@description": ("/intervals/trials", "stepped"),
+    "processing/rig_record/condition_counts/wrong@description": ("/processing/rig_record/condition_counts", "wrong")}
+
 
 def _same(value, now) -> bool:
     import numpy as np
@@ -380,8 +386,8 @@ def test_the_stable_comparison_sees_a_changed_description(tmp_path):
 def test_an_earlier_file_is_byte_stable_but_for_layout(rebuilt, case):
     """Design spec `2026-12-19-xeyes-reader-design.md` section 9, and the rename of 2026-12-24: a file of an earlier
     layout, built today, changes in nothing but its layout number, what layout 4 renamed in every file, the
-    identity's label and the texts that name this package (`_in_layout_4_words`), what layouts 5 and 6 reworded
-    (`LAYOUT_5_REWORDED`, `LAYOUT_6_REWORDED`), and what layout 5 names by kind (`_naming_no_one`). Every dataset and every attribute of
+    identity's label and the texts that name this package (`_in_layout_4_words`), what layouts 5 to 7 reworded
+    (`LAYOUT_5_REWORDED`, `LAYOUT_6_REWORDED`, `LAYOUT_7_REWORDED`), and what layout 5 names by kind (`_naming_no_one`). Every dataset and every attribute of
     the rebuild is the frozen file's, floats to a tolerance (Linux rounds a fit otherwise in its last digits),
     and only the identity's layout has moved. A layout 1 file gains only what layout 2 added to every file: the
     identity's two kiosk columns ('' for a rig's session), their attributes, and their two names at the end of
@@ -432,5 +438,14 @@ def test_an_earlier_file_is_byte_stable_but_for_layout(rebuilt, case):
         assert new[LAYOUT_6_REWORDED] == load(LAYOUT)["objects"]["/intervals/runs"]["optional"]["color_sets"]["means"]
         assert new[LAYOUT_6_REWORDED].startswith(old[LAYOUT_6_REWORDED].removesuffix(end))
         skip.add(LAYOUT_6_REWORDED)
+    # Layout 7's two, in its declaration's words; the first keeps what it said before.
+    for name, (table, column) in LAYOUT_7_REWORDED.items():
+        if name in new:
+            from wl_xsavefile.nwb.read_layouts.declared import load
+
+            declared = load(LAYOUT)["objects"][table]
+            assert new[name] == {**declared["required"], **declared["optional"]}[column]["means"], name
+            assert new[name].startswith(old[name].removesuffix(".")), name
+            skip.add(name)
     assert _moved(old, new, skip=frozenset(skip)) == []
     assert sum("@" in name for name in old) > 100, "the attributes are compared"

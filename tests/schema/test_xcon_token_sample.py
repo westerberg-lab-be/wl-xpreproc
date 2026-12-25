@@ -10,49 +10,21 @@ from __future__ import annotations
 
 import json
 import math
-import shutil
-from pathlib import Path
 
 import pytest
 
-SAMPLE = Path(__file__).resolve().parents[1] / "fixtures" / "xcon" / "token-sample"
-SESSION = "2026-12-25_00"
+from tests.schema.xcon_sample import SAMPLES, built_sample
 
 
 @pytest.fixture(scope="module")
 def expected():
-    return json.loads((SAMPLE / "expected.json").read_text("utf-8"))
+    return json.loads((SAMPLES / "token-sample" / "expected.json").read_text("utf-8"))
 
 
 @pytest.fixture(scope="module")
 def built(dj_conn, prefix, tmp_path_factory):
-    """The folder copied whole into a landing root, scanned, passed, and built
-    over montage 0; deleted when the module ends, so no later module's reads
-    meet it."""
-    from tests.schema.frozen_cases import kiosk_canonical
-    from wl_xsavefile import daemon
-    from wl_xsavefile.contracts.paths import SessionLayout
-    from wl_xsavefile.ingest import watcher
-    from wl_xsavefile.ingest.watcher import Outcome, scan_once
-    from wl_xsavefile.nwb.build import build
-    from wl_xsavefile.schema import ingest, pipeline
-
-    daemon.activate_all(prefix=prefix)
-    root = tmp_path_factory.mktemp("xcon-tokens")
-    shutil.copytree(SAMPLE / SESSION, root / SESSION)
-    layout = SessionLayout(root, SESSION)
-    # As in `test_xcon_manifest_demo.py`: a module fixture runs before the
-    # per-test stand-in for this machine's free space.
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(watcher, "scratch_headroom", lambda path: (4000, True))
-        assert scan_once(root, prefix=prefix).outcomes[str(layout.dir)] is Outcome.INGESTED
-    row = (ingest.Ingestion & {"session_dir": str(layout.dir)}).fetch1()
-    key = {"subject": row["subject"], "session_datetime": row["session_datetime"]}
-    daemon.run_once(prefix=prefix)
-    result = build(kiosk_canonical(daemon, prefix, key, "xcon-token-sample"), tmp_path_factory.mktemp("nwb-tokens"))
-    assert result.status == "written", (result.reason, result.findings)
-    yield key, result
-    (pipeline.Session & key).delete(prompt=False)
+    with built_sample(prefix, tmp_path_factory, "token-sample", "2026-12-25_00") as sample:
+        yield sample
 
 
 @pytest.fixture(scope="module")

@@ -234,7 +234,8 @@ NEW_FIELDS = KIOSK_FIELDS | EYE_MAP_FIELDS
 # Fields the readers gained since the digest was taken (design spec
 # `2026-12-24-rewards-and-tokens-design.md`): left out of it only where they
 # hold None, so a record from before them must still read None in each.
-SINCE = {"reward_sizes", "task_amounts_changed", "pour_wait_s", "run_s", "rewards", "tokens", "reward_record"}
+SINCE = {"reward_sizes", "task_amounts_changed", "pour_wait_s", "run_s", "rewards", "tokens", "reward_record",
+         "rig_rt_s", "software"}
 
 
 def _canonical(value):

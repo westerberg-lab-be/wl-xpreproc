@@ -373,3 +373,14 @@ def test_a_run_whose_rows_say_any_of_its_rewards_or_tokens_has_one_row():
     assert type(first["token_balance"]) is float and (first["reward_rules_from"], first["held_exchange"]) == ("", "")
     assert (third["run_number"], third["rewards"], third["held_exchange"]) == (3, "", '[{"balance": 1}]')
     assert math.isnan(third["token_balance"]) and (third["lost_at_end"], third["tokens_held"]) == (-1, -1)
+
+
+def test_a_run_publishes_the_program_that_ran_it():
+    from wl_xsavefile.nwb.run_record import run_record
+
+    software = {"name": "wl-xcon", "version": "0.0.1", "commit": "c" * 40, "clean": True}
+    runs, blocks = _file(1, 2)
+    said = RigRun(1, "a", "done", "completed", index=0, software=software, carries=frozenset({"software"}))
+    silent = RigRun(2, "a", "done", "completed", index=1)
+    run_record(runs, blocks, RigRuns(runs=(said, silent), problems=()), {})
+    assert [run["record"]["software"] for run in runs] == [json.dumps(software, sort_keys=True), ""]

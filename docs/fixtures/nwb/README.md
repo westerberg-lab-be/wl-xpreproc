@@ -37,6 +37,12 @@ No real session was published before layout 4: only the frozen samples here and 
 The reader looks under both. It refuses a file that has both, or whose number is under the other layouts' label. Read
 files through `wl_xsavefile/nwb/read.py`, not by path.
 
+## v7's case
+
+| case | what it is |
+|---|---|
+| `popout` | wl-xcon's pop-out sample of 2026-12-25, grafted: 100 trials of visual search in two runs, special trials among them, each trial's reaction time as the rig counted it (`rig_rt_s`) and each run's program (`software`). `tests/fixtures/xcon/popout-sample/expected.json` says what every trial was, worked out apart from the record |
+
 ## v6's case
 
 | case | what it is |

@@ -218,3 +218,11 @@ def test_every_column_a_line_gives_is_one_the_trials_table_writes():
     columns, _notes = record_columns(_trials(1), {1: line}, {})
     assert {"tokens_start", "tokens_end", "planned_cycle", "run_s"} <= set(columns)
     assert set(columns) - set(_trial_columns()) == set()
+
+
+def test_the_rigs_reaction_time_is_written_only_where_a_line_carries_it():
+    from wl_xsavefile.nwb.trial_record import record_columns
+
+    columns, _notes = record_columns(_trials(1, 2, 3), {1: _rig(1, 0, rig_rt_s=0.158), 2: _rig(2, 1)}, {})
+    assert columns["rig_rt_s"][0] == 0.158 and all(math.isnan(value) for value in columns["rig_rt_s"][1:])
+    assert "rig_rt_s" not in record_columns(_trials(1), {1: _rig(1, 0, fluid_ml=0.1)}, {})[0]
