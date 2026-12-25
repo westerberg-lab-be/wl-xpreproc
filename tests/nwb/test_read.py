@@ -1,4 +1,4 @@
-"""wl-xeval's reader (design spec `2026-12-08-nwb-reader-design.md` section
+"""wl-xgameover's reader (design spec `2026-12-08-nwb-reader-design.md` section
 5): built files read back as plain data, and a file the reader cannot vouch
 for refused by name. The files are guard test 1's (`tests/schema/
 test_nwb_layout.py`): an eye session with every detector, a session whose rig

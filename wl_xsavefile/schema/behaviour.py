@@ -3,7 +3,7 @@
 
 `dj.Manual`, filled by the daemon's bespoke behaviour stage
 (`behaviour/stage.py`), by `POST /jobs` (`behaviour/accept.py`) and by `wlxsf
-behaviour rerun`: a job runs `wlxe` for up to its time limit under a
+behaviour rerun`: a job runs `wlxgo` for up to its time limit under a
 configured root, which a `dj.Computed.make()` inside populate's transaction
 can neither hold for that long nor be given (spec section 5.1, after
 `schema/nwb.py`'s reason)."""
@@ -20,7 +20,7 @@ schema = dj.Schema()
 @schema
 class BehaviourJob(dj.Manual):
     definition = """
-    # One run of wl-xeval asked for: by wl.works (one task of a file) or by
+    # One run of wl-xgameover asked for: by wl.works (one task of a file) or by
     # this host (every task of a file). Spec sections 3 and 4. Key: (job_id).
     job_id : int unsigned auto_increment
     ---
@@ -56,13 +56,12 @@ class BehaviourResult(dj.Manual):
     -> BehaviourJob
     task = null : varchar(255)
     outcome : enum('ok','not_analysed','error')
-    status = null : varchar(32)          # wl-xeval's manifest status for 'not_analysed'
-    reason : mediumtext   # up to 64 KiB of wlxe's stderr (design spec section 5.3); '' when none
-    commit_wl_xeval = null : varchar(64)
+    status = null : varchar(32)          # wl-xgameover's manifest status for 'not_analysed'
+    reason : mediumtext   # up to 64 KiB of wlxgo's stderr (design spec section 5.3); '' when none
+    commit_wl_xgameover = null : varchar(64)
     commit_wl_xtasks = null : varchar(64)
     commit_wl_xcon = null : varchar(64)
-    # This package's, by its name until 2026-12-24, as `contracts/protocol.py`'s `commits` has it.
-    commit_wl_xpreproc = null : varchar(64)
+    commit_wl_xsavefile = null : varchar(64)
     finished_at : datetime(6)
     """
 

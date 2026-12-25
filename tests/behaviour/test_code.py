@@ -42,17 +42,17 @@ def _push_another(work: Path) -> str:
 
 
 def _config(tmp_path: Path, **changes) -> BehaviourConfig:
-    remotes = {name: str(_remote(tmp_path, name)[0]) for name in ("wl-xeval", "wl-xtasks", "wl-xcon")}
+    remotes = {name: str(_remote(tmp_path, name)[0]) for name in ("wl-xgameover", "wl-xtasks", "wl-xcon")}
     source = _remote(tmp_path, "wl-xsavefile")[1]
     return BehaviourConfig(root=tmp_path / "root", remotes=remotes, xsavefile_source=source, **changes)
 
 
 def test_fetch_clones_once_and_follows_the_branch(tmp_path):
     config = _config(tmp_path)
-    clone, first = fetch(config, "wl-xeval")
-    assert clone == config.root / "clones" / "wl-xeval"
-    second = _push_another(tmp_path / "work" / "wl-xeval")
-    again, sha = fetch(config, "wl-xeval")
+    clone, first = fetch(config, "wl-xgameover")
+    assert clone == config.root / "clones" / "wl-xgameover"
+    second = _push_another(tmp_path / "work" / "wl-xgameover")
+    again, sha = fetch(config, "wl-xgameover")
     assert again == clone and sha == second != first
     assert (clone / "README").read_text() == "two"
 
@@ -78,22 +78,22 @@ def test_a_dirty_source_is_refused(tmp_path):
 def test_an_env_is_built_once_per_pair(tmp_path):
     built = []
 
-    def build_env(env: Path, xeval: Path, source: Path) -> Path:
+    def build_env(env: Path, xgameover: Path, source: Path) -> Path:
         built.append(env.name)
-        wlxe = env / "bin" / "wlxe"
-        wlxe.parent.mkdir(parents=True)
-        wlxe.write_text("#!/bin/sh\n")
-        return wlxe
+        wlxgo = env / "bin" / "wlxgo"
+        wlxgo.parent.mkdir(parents=True)
+        wlxgo.write_text("#!/bin/sh\n")
+        return wlxgo
 
     config = _config(tmp_path, build_env=build_env)
     first = resolve(config)
-    assert first.commits["wl_xpreproc"] == xsavefile_commit(config.xsavefile_source)
+    assert first.commits["wl_xsavefile"] == xsavefile_commit(config.xsavefile_source)
     assert first.library == config.root / "clones" / "wl-xcon" / "docs" / "references" / "library.bib"
-    assert first.xeval == config.root / "clones" / "wl-xeval"
+    assert first.xgameover == config.root / "clones" / "wl-xgameover"
     assert first.xtasks == config.root / "clones" / "wl-xtasks"
     resolve(config)
     assert len(built) == 1
-    _push_another(tmp_path / "work" / "wl-xeval")
+    _push_another(tmp_path / "work" / "wl-xgameover")
     resolve(config)
     assert len(built) == 2 and built[0] != built[1]
 
@@ -103,14 +103,14 @@ def test_an_unfinished_environment_is_built_again(tmp_path):
     finished; a failed or interrupted one is removed and built again."""
     built = []
 
-    def build_env(env: Path, xeval: Path, source: Path) -> Path:
+    def build_env(env: Path, xgameover: Path, source: Path) -> Path:
         built.append(env.name)
-        wlxe = env / "bin" / "wlxe"
-        wlxe.parent.mkdir(parents=True, exist_ok=True)
-        wlxe.write_text("#!/bin/sh\n")
+        wlxgo = env / "bin" / "wlxgo"
+        wlxgo.parent.mkdir(parents=True, exist_ok=True)
+        wlxgo.write_text("#!/bin/sh\n")
         if len(built) == 1:
-            raise CodeUnavailable("installing wl-xeval: the network went away")
-        return wlxe
+            raise CodeUnavailable("installing wl-xgameover: the network went away")
+        return wlxgo
 
     config = _config(tmp_path, build_env=build_env)
     with pytest.raises(CodeUnavailable):
@@ -128,5 +128,5 @@ def test_a_failed_fetch_keeps_the_commits_before_it(tmp_path):
     shutil.rmtree(tmp_path / "remotes" / "wl-xcon.git")
     with pytest.raises(CodeUnavailable) as caught:
         resolve(config)
-    assert set(caught.value.commits) == {"wl_xeval", "wl_xtasks"}
+    assert set(caught.value.commits) == {"wl_xgameover", "wl_xtasks"}
     assert all(len(sha) == 40 for sha in caught.value.commits.values())

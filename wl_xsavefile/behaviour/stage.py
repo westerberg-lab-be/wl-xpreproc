@@ -4,7 +4,7 @@
 One pass takes the host-wide behaviour lock (`<root>/.behaviour.lock`) without
 waiting: a second `wlxsf` process finds it held and runs nothing. It sets back
 to `waiting` any job a crash left `running`, then runs every waiting job whose
-file is placed, oldest session first: fetch the code, run `wlxe`, record the
+file is placed, oldest session first: fetch the code, run `wlxgo`, record the
 results, mark the job finished. A fetch that fails is an `error` result and
 the job is finished; any other failure leaves the job waiting for the next
 pass, named in the pass's errors.
@@ -157,7 +157,7 @@ def _run_waiting(config: BehaviourConfig, prefix: str) -> tuple[int, list[str]]:
     # finished in the same transaction as them, so it is finished, never run
     # twice (the final review's I2).
     for job_id in (behaviour.BehaviourJob & {"state": "running"}).to_arrays("job_id"):
-        # Minor 7: the wlxe a daemon killed outright left behind goes first.
+        # Minor 7: the wlxgo a daemon killed outright left behind goes first.
         kill_left(Path(config.root), int(job_id))
         done = len(behaviour.BehaviourResult & {"job_id": int(job_id)}) > 0
         behaviour.BehaviourJob.update1({"job_id": int(job_id), "state": "finished" if done else "waiting",

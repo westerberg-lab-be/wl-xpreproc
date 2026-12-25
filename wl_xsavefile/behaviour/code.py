@@ -1,11 +1,11 @@
 """The code a behaviour job runs (design spec `2026-12-07-behaviour-job-design.md`
 section 5.2).
 
-Each job fetches the branch (`main`) of wl-xeval, wl-xtasks and wl-xcon into
+Each job fetches the branch (`main`) of wl-xgameover, wl-xtasks and wl-xcon into
 clones this host keeps under `<root>/clones/`, and checks out what it fetched.
 A fetch that fails is `CodeUnavailable`: the old clone is never used in its
-place, because a result must say which code made it. wl-xeval runs in its own
-environment under `<root>/envs/`, one per (wl-xeval commit, wl-xsavefile
+place, because a result must say which code made it. wl-xgameover runs in its own
+environment under `<root>/envs/`, one per (wl-xgameover commit, wl-xsavefile
 commit), built once by `uv` and reused; it holds wl-xsavefile at this host's own
 commit, the reader that reads every file this host has written."""
 
@@ -21,9 +21,9 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from wl_xsavefile.nwb.publish import Share
 
-_REPOSITORIES = ("wl-xeval", "wl-xtasks", "wl-xcon")
+_REPOSITORIES = ("wl-xgameover", "wl-xtasks", "wl-xcon")
 # Where wl-xcon keeps the lab's bibliography (its `docs/references/library.bib`
-# on `main`), passed to `wlxe` as `--library` so a report's citation keys are
+# on `main`), passed to `wlxgo` as `--library` so a report's citation keys are
 # checked.
 _LIBRARY = Path("docs/references/library.bib")
 # Written into an environment once its build finished.
@@ -59,20 +59,20 @@ def _run(argv: list[str], *, what: str, cwd: Path | None = None) -> str:
         raise CodeUnavailable(f"{what}: {detail.strip()}") from exc
 
 
-def uv_env(env: Path, xeval: Path, source: Path) -> Path:
-    """An environment at `env` holding the wl-xeval checkout `xeval` and the
-    wl-xsavefile source `source`, built by `uv`. Returns its `wlxe`."""
+def uv_env(env: Path, xgameover: Path, source: Path) -> Path:
+    """An environment at `env` holding the wl-xgameover checkout `xgameover` and the
+    wl-xsavefile source `source`, built by `uv`. Returns its `wlxgo`."""
     _run(["uv", "venv", str(env)], what=f"building the environment {env.name}")
-    _run(["uv", "pip", "install", "--python", str(env / "bin" / "python"), str(xeval), str(source)],
-         what=f"installing wl-xeval and wl-xsavefile into {env.name}")
-    return env / "bin" / "wlxe"
+    _run(["uv", "pip", "install", "--python", str(env / "bin" / "python"), str(xgameover), str(source)],
+         what=f"installing wl-xgameover and wl-xsavefile into {env.name}")
+    return env / "bin" / "wlxgo"
 
 
 @dataclass(frozen=True)
 class BehaviourConfig:
     """Everything the behaviour stage is given: its root (`reports/`,
     `side/`, `results/`, `clones/`, `envs/`), where the three repositories
-    are fetched from and which branch, `wlxe`'s time limit, this host's
+    are fetched from and which branch, `wlxgo`'s time limit, this host's
     wl-xsavefile source, the two NWB shares a file may be placed on, and how
     an environment is built."""
 
@@ -88,15 +88,15 @@ class BehaviourConfig:
 
 @dataclass(frozen=True)
 class Code:
-    """What one job runs: `wlxe`, the wl-xtasks checkout, wl-xcon's
-    bibliography, the four commits a result names, and the wl-xeval checkout,
+    """What one job runs: `wlxgo`, the wl-xtasks checkout, wl-xcon's
+    bibliography, the four commits a result names, and the wl-xgameover checkout,
     whose `docs/schemas/` state the bounds a frozen file must keep."""
 
-    wlxe: Path
+    wlxgo: Path
     xtasks: Path
     library: Path
     commits: dict[str, str | None]
-    xeval: Path | None = None
+    xgameover: Path | None = None
 
 
 def fetch(config: BehaviourConfig, name: str) -> tuple[Path, str]:
@@ -123,7 +123,7 @@ def xsavefile_commit(source: Path) -> str:
 
 def resolve(config: BehaviourConfig) -> Code:
     """Fetch the three repositories and build, or reuse, the environment for
-    (wl-xeval, wl-xsavefile). Raises `CodeUnavailable`, carrying the commits
+    (wl-xgameover, wl-xsavefile). Raises `CodeUnavailable`, carrying the commits
     fetched before the failure."""
     checkouts: dict[str, tuple[Path, str]] = {}
     commits: dict[str, str] = {}
@@ -132,7 +132,7 @@ def resolve(config: BehaviourConfig) -> Code:
             checkouts[name] = fetch(config, name)
             commits[name.replace("-", "_")] = checkouts[name][1]
         xsavefile = xsavefile_commit(Path(config.xsavefile_source))
-        commits["wl_xpreproc"] = xsavefile
+        commits["wl_xsavefile"] = xsavefile
         return _code(config, checkouts, xsavefile)
     except CodeUnavailable as exc:
         raise CodeUnavailable(str(exc), commits=commits) from exc
@@ -140,18 +140,18 @@ def resolve(config: BehaviourConfig) -> Code:
 
 def _code(config: BehaviourConfig, checkouts: dict[str, tuple[Path, str]], xsavefile: str) -> Code:
     """The environment for the fetched checkouts, built or reused."""
-    xeval_clone, xeval = checkouts["wl-xeval"]
-    env = Path(config.root) / "envs" / f"{xeval[:12]}-{xsavefile[:12]}"
-    wlxe = env / "bin" / "wlxe"
+    xgameover_clone, xgameover = checkouts["wl-xgameover"]
+    env = Path(config.root) / "envs" / f"{xgameover[:12]}-{xsavefile[:12]}"
+    wlxgo = env / "bin" / "wlxgo"
     built = env / _BUILT
-    if not (built.exists() and wlxe.exists()):
+    if not (built.exists() and wlxgo.exists()):
         # Built only once its build finished: a failed or interrupted one is
         # removed and built again, never reused (the final review's I3). A
         # venv is built where it stays, since its scripts name their path.
         shutil.rmtree(env, ignore_errors=True)
-        wlxe = config.build_env(env, xeval_clone, Path(config.xsavefile_source))
-        built.write_text(f"wl-xeval {xeval}\nwl-xsavefile {xsavefile}\n")
-    return Code(wlxe=wlxe, xtasks=checkouts["wl-xtasks"][0], library=checkouts["wl-xcon"][0] / _LIBRARY,
-                xeval=xeval_clone,
-                commits={"wl_xeval": xeval, "wl_xtasks": checkouts["wl-xtasks"][1],
-                         "wl_xcon": checkouts["wl-xcon"][1], "wl_xpreproc": xsavefile})
+        wlxgo = config.build_env(env, xgameover_clone, Path(config.xsavefile_source))
+        built.write_text(f"wl-xgameover {xgameover}\nwl-xsavefile {xsavefile}\n")
+    return Code(wlxgo=wlxgo, xtasks=checkouts["wl-xtasks"][0], library=checkouts["wl-xcon"][0] / _LIBRARY,
+                xgameover=xgameover_clone,
+                commits={"wl_xgameover": xgameover, "wl_xtasks": checkouts["wl-xtasks"][1],
+                         "wl_xcon": checkouts["wl-xcon"][1], "wl_xsavefile": xsavefile})

@@ -22,20 +22,20 @@ from wl_xsavefile.schema import DEFAULT_PREFIX
 _TASK_TYPE = "behaviour"
 _ORIGIN = "wl_works"
 
-# wl-xcon's one name rule for paradigms, tasks and configs, as wl-xeval reads
-# it (`wl_xeval/session.py` `NAME_RULE`, `NAME_MIN`, `NAME_MAX` at wl-xeval
+# wl-xcon's one name rule for paradigms, tasks and configs, as wl-xgameover reads
+# it (`wl_xgameover/session.py` `NAME_RULE`, `NAME_MIN`, `NAME_MAX` at wl-xgameover
 # `ea73276`, its `build-1`).
 _NAME_RULE = re.compile(r"^[a-z][a-z0-9]*(_[a-z0-9]+)*$")
 _NAME_MIN, _NAME_MAX = 2, 48
 
 
 def _declared_task(task: str | None, task_file: str | None) -> str | None:
-    """A run's task as its declared name, as wl-xeval reads it
-    (`wl_xeval/session.py::task_name` at wl-xeval `ea73276`): a `task` that
+    """A run's task as its declared name, as wl-xgameover reads it
+    (`wl_xgameover/session.py::task_name` at wl-xgameover `ea73276`): a `task` that
     keeps the name rule is itself; any other is the stem of its `task_file`,
     or of `task` itself, as an older record's path is. None where the run
     names neither. Used only to tell a side request from a live one: what a
-    task is stays wl-xeval's to decide when it runs (spec section 3.2)."""
+    task is stays wl-xgameover's to decide when it runs (spec section 3.2)."""
     if isinstance(task, str) and _NAME_MIN <= len(task) <= _NAME_MAX and _NAME_RULE.fullmatch(task):
         return task
     where = next((text for text in (task_file, task) if isinstance(text, str) and text), None)
@@ -80,7 +80,7 @@ def _refuse(key: dict, run_numbers: list[int]) -> None:
 
 def _tree(key: dict, task: str, run_numbers: list[int]) -> str:
     """'side' when the request leaves out a run of the session that records
-    `task`; 'live' otherwise, and when no run records it, which wl-xeval then
+    `task`; 'live' otherwise, and when no run records it, which wl-xgameover then
     reports (the requester's ruling 4)."""
     from wl_xsavefile.schema import core
 
