@@ -1,6 +1,37 @@
 # Where this build actually is
 
-**Last updated 2026-12-24**, describing `main` at `edc8b584`: the merges of `feat/eye-waiver` and `feat/ni-checks`.
+**Last updated 2026-12-24**, describing `main` at `7c171fe0`: the merges of `feat/rename-xsavefile` and
+`feat/rewards-and-tokens`.
+- **wl-xpreproc is wl-xsavefile** (`25d6a425`; `handoffs/2026-12-24-rename-xsavefile.md`), the repository on GitHub
+  too. The label inside an NWB file changed with it, which is layout 4. Both older import names still work, until nobody
+  uses them.
+- **Rewards and tokens are in the NWB file, layout 5** (`7c171fe0`; spec `2026-12-24-rewards-and-tokens-design.md`): what
+  each trial paid and why, and its token balance. No person's name is in any text the file or the listing publishes.
+- CI is green on `25d6a425` (`gh run view 51692001617`: 5279 passed, 43 skipped, 1 xfailed), and on `92e204f8`, whose
+  files `7c171fe0` has unchanged (`gh run view 51692097025`: 5337 passed, 43 skipped, 1 xfailed).
+- Next, in order:
+  1. One eye map for each time the calibration dots are run, as NWB layout 6: built on `feat/eye-maps-layout-6`, in
+     review.
+  2. The change to wl-xeval's new name, wl-xgameover, when its own is on its `main`.
+  3. **The raw-data storage and tape design**, for the owner's choices: what is bought depends on it.
+  4. **The half of Phase 2b that needs no GPU: recording readers, filtering, LFP and multiunit activity.** A design
+     comes first; packaging the stages in containers waits for the server.
+  5. The kiosk end-to-end test, on wl-xcon's sample.
+- Not placed in that order yet:
+  - A nidq file that arrives after its session landed (below, under `edc8b584`).
+  - **Trim-and-export (24b, for DANDI):** Phase 3 of the 2026-08-12 design (its section 12.1), not built.
+  - wl-xeyes' files version 2, which also lines up two eyes recorded some triggers apart; until then such a recording is
+    refused. Our design comes first.
+  - The kiosk camera's picture logs: the clock fit and the join to camera frames. A design comes first.
+  - Lab time: comparing each computer's with the sync box, each device's delay for tier L (wl-time's design, sections
+    5.3 and 5.4), and calling a start `lab_time` only where the clock was checked. Our own design comes first.
+- Waiting on others: the behaviour job needs wl-xeval's build on its `main`. Sorting and everything after it need the
+  server.
+
+**The entries below name this package as it was when each was written**: wl-xpreproc (`wl_xpreproc`, `wlxpp`) until
+2026-12-24, and wl-preproc (`wl_preproc`, `wlpp`) until 2026-12-06.
+
+**Before that, `edc8b584`**: the merges of `feat/eye-waiver` and `feat/ni-checks`.
 - **A person can publish a session without its refused eye recording** (`b740d947`; spec
   `2026-12-23-eye-waiver-design.md`): the `waive-eye` command, with their name and reason.
 - **The NI recording is checked** (`edc8b584`; spec `2026-12-23-ni-checks-design.md`): five warnings, blocking nothing, and
@@ -8,29 +39,6 @@
 - **Adding a nidq file after its session landed was built and taken out** (that spec's section 6 lists what it needs). The
   owner ruled that it must be possible, so it is owed before the first real NI recording.
 - CI is green on `edc8b584` (`gh run view 51588104158`): 5257 passed, 43 skipped, 1 xfailed.
-- Next, in order:
-  1. The rename to wl-xsavefile, with NWB layout 4 for the label inside the file: built on `feat/rename-xsavefile`
-     (`handoffs/2026-12-24-rename-xsavefile.md`), waiting for CI and the owner's yes.
-  2. Rewards and tokens: codes 4146 to 4149 and the trial line's reward fields (wl-xcon's XC-802).
-  3. **The half of Phase 2b that needs no GPU: recording readers, filtering, LFP and multiunit activity.** A design
-     comes first; packaging the stages in containers waits for the server.
-  4. The kiosk end-to-end test, on wl-xcon's sample.
-  5. The raw-data storage and tape design.
-- Not placed in that order yet:
-  - A nidq file that arrives after its session landed (above).
-  - **Trim-and-export (24b, for DANDI):** Phase 3 of the 2026-08-12 design (its section 12.1), not built.
-  - wl-xeyes' files version 2, which also lines up two eyes recorded some triggers apart; until then such a recording is
-    refused. Our design comes first.
-  - The kiosk camera's picture logs: the clock fit and the join to camera frames. A design comes first.
-  - Lab time: comparing each computer's with the sync box, each device's delay for tier L (wl-time's design, sections
-    5.3 and 5.4), and calling a start `lab_time` only where the clock was checked. Our own design comes first.
-- Waiting on others: the eye maps (`feat/eye-maps-per-rerun`) need code 101 on wl-xtasks' `main` and wl-xcon's
-  calibration block on its `main` (nineteen dots in direct view, thirteen in the stereoscope), whose sample session
-  tests them, and become layout 6; the behaviour job needs wl-xeval's build on its
-  `main`. Sorting and everything after it need the server.
-
-**The entries below name this package as it was when each was written**: wl-xpreproc (`wl_xpreproc`, `wlxpp`) until
-2026-12-24, and wl-preproc (`wl_preproc`, `wlpp`) until 2026-12-06.
 
 **Before that, `6bdcef4`**: the merges of `feat/xeyes-reader`, `docs/ni-cards-not-ordered` and
 `fix/uneye-score-tolerance`.
