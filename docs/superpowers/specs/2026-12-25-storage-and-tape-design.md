@@ -102,6 +102,8 @@ Kept forever whatever the setting:
 - **Only a deletion that was meant is published as one.** The NWB file is made before anything is deleted, so it states
   the setting, where it came from and what it means for the video. The listing says what has happened: "not kept by
   choice" only where a deletion is recorded. Anything else missing is "lost" or "not received", as today.
+- **A recording a person made with every image** (wl-xgaze's `full`, for short bursts) is held whatever the setting, until a
+  person releases it **[my call]**.
 - **What cannot be recovered**, said once more: with an original gone, pupil size cannot be measured again beyond what
   the small copy allows, and new body points cannot be added to a session recorded at `minimal`.
 
@@ -290,8 +292,9 @@ $92 to $129 (listings, 2026-12-24).
   NWB files are not counted. Until the test of the small copy has passed, originals and 4th images add about 110 TB a
   week at full use, so the test comes first, on the first sessions.
 - **The NAS machine must run Linux**, with the drive attached to it: a sealed storage appliance cannot do section 6.
-- **The eye computer** needs an 8 TB drive an eye. An 8-hour session fills 7.3 TB, so a day like that is copied off
-  before the next long one. If blinks and losses take 35% of the time instead of the assumed 21%, it does not fit.
+- **The eye computer** needs an 8 TB drive an eye. An 8-hour session fills 7.1 TB (wl-xgaze's sum), so a day like that is
+  copied off before the next long one. Until the test of the small copy has passed, that takes about 13 hours, so two such
+  days cannot follow each other. It needs 64 GB of memory. If blinks and losses take 35% of the time instead of the assumed 21%, it does not fit.
 - **To be measured before anything is bought:** the camera's real picture size, blinks an hour, the three assumed
   bitrates, the drive's speed from its maker's sheet, and **how long the eye computer needs after a session** to make
   the small copies, pack and send. If that runs only as fast as the recording, an 8-hour day is not ready by the next
