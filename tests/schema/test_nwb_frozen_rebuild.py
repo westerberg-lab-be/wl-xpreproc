@@ -183,7 +183,7 @@ def test_the_published_eye_data_is_what_was_frozen(rebuilt, case):
     import numpy as np
 
     from wl_xsavefile.nwb.read import read_session
-    from wl_xsavefile.nwb.read_layouts.expected import differences, summary
+    from wl_xsavefile.nwb.read_layouts.expected import SCORE_TOLERANCE, differences, summary
 
     result, _activation = rebuilt[case]
     assert result.status == "written", (result.reason, result.findings)
@@ -207,7 +207,10 @@ def test_the_published_eye_data_is_what_was_frozen(rebuilt, case):
         built = new[name]
         if isinstance(value, np.ndarray) and value.dtype.kind == "f":
             assert value.shape == built.shape, name
-            assert np.allclose(value, built, rtol=EYE_RTOL, atol=EYE_ATOL, equal_nan=True), name
+            # U'n'Eye's score to the limit `differences` gives it.
+            score = name.startswith("processing/eye_events/uneye_") and name.endswith("/reliability")
+            assert np.allclose(value, built, rtol=EYE_RTOL, atol=SCORE_TOLERANCE if score else EYE_ATOL,
+                               equal_nan=True), name
         else:
             assert np.array_equal(value, built) if isinstance(value, np.ndarray) else value == built, name
     if case == "eye":
