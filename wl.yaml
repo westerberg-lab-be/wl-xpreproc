@@ -398,8 +398,9 @@ status:
   # Was `6bdcef4` until the eye waiver's and NI checks' merges `edc8b584` on 2026-12-24.
   # Was `edc8b584` until the rename's and rewards and tokens' merges `7c171fe0` on 2026-12-24.
   # Was `7c171fe0` until the eye maps' merge `59cdf7fe` on 2026-12-25.
+  # Was `59cdf7fe` until the merge of wl-xgameover's name `88af14a9` on 2026-12-25.
   # Quoted: an all-digit SHA is otherwise read by YAML as an integer.
-  describes: "59cdf7fe"
+  describes: "88af14a9"
 
 learnings:
   - at: docs/learnings.md
