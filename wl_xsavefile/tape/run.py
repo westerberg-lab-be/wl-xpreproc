@@ -136,7 +136,7 @@ def new_pair(drive: Drive, kind: str, *, prefix: str = DEFAULT_PREFIX) -> tuple[
         raise WrongCartridge(f"pair {open_pair} is open and has room: one pair is filled at a time")
     else:
         pair, side = newest + 1, "A"
-    label = label_for(pair, side, made_at=now_utc().isoformat(timespec="seconds"))
+    label = label_for(pair, side, made_at=now_utc().isoformat(timespec="microseconds"))
     make_cartridge(drive, label, kind, prefix)
     return label.label, f"load a blank cartridge for {label.partner}" if side == "A" else None
 
@@ -405,7 +405,7 @@ def replace_partner(drive: Drive, label: str, staging: Path, kind: str, *, prefi
         if not free:
             raise WrongCartridge(f"pair {kept.pair} has used up its labels: copy its sessions to a new pair")
         made = label_for(kept.pair, free[0], partner_side=kept.side,
-                         made_at=now_utc().isoformat(timespec="seconds"))
+                         made_at=now_utc().isoformat(timespec="microseconds"))
         make_cartridge(drive, made, kind, prefix)
         if kept.state == "full":
             mark(made.label, "full", "replaced", prefix=prefix)

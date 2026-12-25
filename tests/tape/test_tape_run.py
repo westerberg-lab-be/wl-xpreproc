@@ -239,6 +239,25 @@ def test_after_a_lost_record_an_old_cartridge_is_no_new_one(pair, nas, write, sw
     assert sorted((shelf._shelf / label_a).rglob("*")) == before
 
 
+def test_two_cartridges_of_one_name_made_in_one_second_are_told_apart(pair, swap, shelf, tape, prefix, monkeypatch):
+    import datetime
+    import itertools
+
+    ticks = itertools.count()
+    start = datetime.datetime(2027, 1, 1)
+    monkeypatch.setattr(run, "now_utc", lambda: start + datetime.timedelta(milliseconds=next(ticks)))
+    label_a, _ = pair()
+    for table in (tape.CartridgeChange, tape.Cartridge):
+        table().delete_quick()
+    for blank in ("x", "y"):
+        swap(blank)
+        run.new_pair(shelf, "folder", prefix=prefix)
+    run._loaded(shelf, Record.read(prefix))
+    swap(label_a)
+    with pytest.raises(ForeignCartridge, match="not in the record as its label says"):
+        run._loaded(shelf, Record.read(prefix))
+
+
 def test_a_medium_error_is_counted_and_the_cartridge_is_given_up(pair, nas, write, monkeypatch, tape, prefix):
     import errno
 

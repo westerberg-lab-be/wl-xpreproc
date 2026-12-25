@@ -35,7 +35,7 @@ class Cartridge(dj.Manual):
     side : enum('A','B','C','D','E','F')   # C on: a replacement of either
     kind : varchar(16)           # the medium, as its maker names it: LTO-9
     capacity_bytes : bigint unsigned
-    made_at : datetime
+    made_at : datetime(6)   # as on its label: tells two of one name apart
     ours : tinyint               # 0: entered by hand, not written by us
     """
 
