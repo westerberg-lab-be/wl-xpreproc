@@ -2,7 +2,7 @@
 
 Each folder holds one session's `xcon/` folder as wl-xcon wrote it, copied byte for byte; `manifest-demo-testmonk`
 holds the whole session folder, its manifest included. The graft
-(`wl_xpreproc/synth/graft.py`, `tools/graft_xcon_session.py`) builds a synthetic sync-box session
+(`wl_xsavefile/synth/graft.py`, `tools/graft_xcon_session.py`) builds a synthetic sync-box session
 around each, and `docs/fixtures/nwb/v1/` freezes the files built from all but the demo (design spec
 `docs/superpowers/specs/2026-12-08-nwb-reader-design.md` section 7). Never edit them: the record is
 what the frozen files mean.
@@ -25,7 +25,7 @@ was written for us under an 8-character animal, since our `subject` is element-a
 The demo is an end-to-end test of the chain (the requester's ruling of 2026-11-14), landed and built
 like any session by `tests/schema/test_nwb_graft.py`, which checks its file says it is a demo. The
 eye-code demo's holds all sit at the centre, so calibration pairs them and refuses the fit as coincident
-targets; a demo of wl-xcon's 9-point calibration block will test the fit. Both were recorded from copies
+targets; a demo of wl-xcon's calibration block (nineteen dots in direct view) will test the fit. Both were recorded from copies
 under `/tmp`, so their only paths are under `/tmp/wlx-tm/`, `/private/tmp/wlx-tm/` and `/tmp/wlx-demo-*`,
 and they name no person (read through before they were committed, 2026-12-10). It is not in the frozen set,
 whose cases are permanent in v1; a real demo there would be v2's.

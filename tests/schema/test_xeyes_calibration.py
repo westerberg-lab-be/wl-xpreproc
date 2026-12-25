@@ -19,7 +19,7 @@ import pytest
 
 from tests.identities import new_animal
 from tests.xeyes_goldens import GOLDEN
-from wl_xpreproc.contracts.paths import OPENIRIS_SYSTEM, XEYES_SYSTEM
+from wl_xsavefile.contracts.paths import OPENIRIS_SYSTEM, XEYES_SYSTEM
 
 TRIAL_S = 3.0
 N_TRIALS = 4
@@ -43,8 +43,8 @@ def _with_dots(recipe, targets, holds=()):
     """`recipe` with its gaze held at `holds` over each trial's window, and the code words that name `targets` as
     that window's fixation point: the recipe, and the words its recording carries."""
     from tests.schema.test_eye_populate import _fixation_words
-    from wl_xpreproc.synth.recipe import EyeFixationSpec
-    from wl_xpreproc.synth.timeline import build_timeline
+    from wl_xsavefile.synth.recipe import EyeFixationSpec
+    from wl_xsavefile.synth.timeline import build_timeline
 
     (block,) = recipe.blocks
     assert (block.n_trials, block.trial_duration_s) == (N_TRIALS, TRIAL_S)
@@ -98,12 +98,12 @@ def sessions(dj_conn, prefix, tmp_path_factory):
       landed and populated after the first pass. The folder is put back after the second.
 
     Deleted afterwards."""
-    from wl_xpreproc import daemon
-    from wl_xpreproc.ingest import watcher
-    from wl_xpreproc.ingest.watcher import Outcome, scan_once
-    from wl_xpreproc.schema import ingest, pipeline
-    from wl_xpreproc.synth.recipe import RECIPES
-    from wl_xpreproc.synth.session import generate_session
+    from wl_xsavefile import daemon
+    from wl_xsavefile.ingest import watcher
+    from wl_xsavefile.ingest.watcher import Outcome, scan_once
+    from wl_xsavefile.schema import ingest, pipeline
+    from wl_xsavefile.synth.recipe import RECIPES
+    from wl_xsavefile.synth.session import generate_session
 
     from tests.schema.test_eye_populate import _land, _write_per_eye_xcon_log
 
@@ -189,7 +189,7 @@ def _eye_errors(report: dict) -> list[str]:
 
 
 def _calibration(key) -> dict[str, dict]:
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     return {row["eye"]: row for row in (eye.EyeCalibration & key).to_dicts()}
 
@@ -198,7 +198,7 @@ def _calibration(key) -> dict[str, dict]:
 def test_an_xeyes_session_calibrates_from_its_dots(sessions, profile):
     """Section 8: `fine` is calibrated by the existing fit from the dots, and the map found is the one the dots
     were placed by (the left eye's: the right eye's gaze is the left's, offset)."""
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     key = sessions.key(profile)
     assert not _eye_errors(sessions.report)
@@ -236,8 +236,8 @@ def test_an_xeyes_session_never_takes_wl_xcons_online_map(sessions):
 def test_a_map_is_never_carried_across_trackers(sessions):
     """Section 8: the carry-forward also requires the same eye system. The OpenIris session's fitted map would
     carry to the xeyes session's one dot, and is not taken."""
-    from wl_xpreproc.eye.calibration import CalibrationSource, resolve_calibration
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.eye.calibration import CalibrationSource, resolve_calibration
+    from wl_xsavefile.schema import eye
 
     source, dest = sessions.key("carry_source"), sessions.key("carry_dest")
     assert not _eye_errors(sessions.second_report)
@@ -272,7 +272,7 @@ def test_a_gone_folder_with_segments_raises_and_writes_no_calibration(sessions):
     """With its folder moved away (an unmounted share, a moved scratch root), a session whose `core.Segment` has
     its pieces is never refused as having no recording: that would be false, and kept for good. `make()` raises,
     as `EyeQuality.make()` does, and writes nothing."""
-    from wl_xpreproc.schema import core, eye
+    from wl_xsavefile.schema import core, eye
 
     key, session_dir = sessions.key("vanishing"), sessions.session_dir("vanishing")
     assert len(core.Segment & key & {"system": OPENIRIS_SYSTEM}) == 1
@@ -291,7 +291,7 @@ def test_a_gone_folder_with_segments_raises_and_writes_no_calibration(sessions):
 def test_an_empty_xeyes_folder_beside_openiris_data_is_openiris(sessions):
     """Review Focus 2: landing gives the empty `xeyes/` an `AcquisitionSystem` row, and the session's tracker is
     still OpenIris, whose data it has. It calibrates, and its quality is OpenIris's."""
-    from wl_xpreproc.schema import core, eye
+    from wl_xsavefile.schema import core, eye
 
     key = sessions.key("empty_xeyes")
     assert not _eye_errors(sessions.report)
@@ -310,11 +310,11 @@ def test_an_empty_xeyes_folder_beside_openiris_data_holds_no_session_back(sessio
     and its file builds. Its one blocking finding is its start date, as in `test_nwb_xeyes_demo.py`: the watcher
     dates every synthetic session at `SYNTH_EPOCH`, in the future, and nwbinspector calls that critical."""
     from tests.schema.test_nwb_build import _montage, _request
-    from wl_xpreproc import daemon
-    from wl_xpreproc.nwb.build import build
-    from wl_xpreproc.nwb.validate import blocks
-    from wl_xpreproc.responder.jobs import accept
-    from wl_xpreproc.schema import core, timebase
+    from wl_xsavefile import daemon
+    from wl_xsavefile.nwb.build import build
+    from wl_xsavefile.nwb.validate import blocks
+    from wl_xsavefile.responder.jobs import accept
+    from wl_xsavefile.schema import core, timebase
 
     key = sessions.key("empty_xeyes")
     assert (timebase.SystemTimebase & key & {"system": XEYES_SYSTEM}).fetch1("fit_status") == "no_recording"
@@ -335,7 +335,7 @@ def test_an_empty_xeyes_folder_beside_openiris_data_holds_no_session_back(sessio
 def test_a_declared_xeyes_that_recorded_nothing_holds_the_session_at_tier_d(sessions):
     """The final review's I1, the other side: with no other eye tracker, a declared wl-xeyes that recorded
     nothing is a failure, as any declared device that recorded nothing is, until a person waives it."""
-    from wl_xpreproc.schema import eye, timebase
+    from wl_xsavefile.schema import eye, timebase
 
     key = sessions.key("declared_empty_xeyes")
     assert eye.eye_system(key) is None
@@ -346,7 +346,7 @@ def test_a_declared_xeyes_that_recorded_nothing_holds_the_session_at_tier_d(sess
 def test_eye_quality_counts_an_xeyes_sessions_blinks(sessions):
     """`EyeQuality` reads the piece's `loss`: wl-xeyes' judged marks. Three blinks in the left eye, none in the
     right."""
-    from wl_xpreproc.schema import core, eye
+    from wl_xsavefile.schema import core, eye
 
     key = sessions.key("blinks")
     assert not _eye_errors(sessions.report)
@@ -366,11 +366,11 @@ def test_eye_quality_counts_an_xeyes_sessions_blinks(sessions):
 def both_folders(dj_conn, prefix, tmp_path):
     """A hand-landed session whose folder holds OpenIris's recording and a wl-xeyes recording: what landing refuses
     unless a person landed it without one of them. Its key."""
-    from wl_xpreproc import daemon
-    from wl_xpreproc.schema import ingest, pipeline
-    from wl_xpreproc.synth.ohdpi import write_ohdpi
-    from wl_xpreproc.synth.recipe import RECIPES
-    from wl_xpreproc.synth.timeline import build_timeline
+    from wl_xsavefile import daemon
+    from wl_xsavefile.schema import ingest, pipeline
+    from wl_xsavefile.synth.ohdpi import write_ohdpi
+    from wl_xsavefile.synth.recipe import RECIPES
+    from wl_xsavefile.synth.timeline import build_timeline
 
     from tests.schema.test_eye_populate import _land
 
@@ -388,7 +388,7 @@ def both_folders(dj_conn, prefix, tmp_path):
 
 
 def _waive(key: dict, system: str) -> None:
-    from wl_xpreproc.schema import ingest
+    from wl_xsavefile.schema import ingest
 
     ingest.LandedWithout.insert1({**key, "system": system, "actor": "test", "reason": "its transfer never finished",
                                   "recorded_at": datetime.datetime(2026, 1, 1), "session_dir": ""})
@@ -397,7 +397,7 @@ def _waive(key: dict, system: str) -> None:
 def test_a_system_landed_without_is_no_data(both_folders):
     """The controller's ruling, and landing's own rule (`ingest/watcher.py`): an xeyes folder a person landed the
     session without holds partial files, and is no xeyes data. Neither is a waived OpenIris folder."""
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     _waive(both_folders, XEYES_SYSTEM)
     assert eye.eye_system(both_folders) == OPENIRIS_SYSTEM
@@ -408,15 +408,15 @@ def test_a_system_landed_without_is_no_data(both_folders):
 def test_both_folders_with_data_are_never_chosen_between(both_folders):
     """Landing refuses such a session, so a landed one is a fault (the disk could not say, for one): never a
     guess, which would be stored for good."""
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     with pytest.raises(ValueError, match="both eye trackers"):
         eye.eye_system(both_folders)
 
 
 def test_a_session_that_never_landed_has_no_tracker(dj_conn, prefix):
-    from wl_xpreproc import daemon
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile import daemon
+    from wl_xsavefile.schema import eye
 
     daemon.activate_all(prefix=prefix)
     assert eye.eye_system({"subject": new_animal().subject, "session_datetime": datetime.datetime(2025, 1, 1)}) is None

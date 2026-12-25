@@ -33,6 +33,8 @@ CASES: dict[str, dict] = {
     "kiosk-day": {"kind": "kiosk", "animals": ["frzkioa", "frzkiob"], "drinker": "frzkioc", "first_day": "2024-02-05",
                   "animal": "frzkiob", "lab_day": "2024-02-06", "staff_control": True, "layout": 2},
     "xeyes": {"kind": "xeyes", "subject": "frzxey01", "session_id": "2024-02-04_01", "layout": 3},
+    # The same session's file as `xeyes`, as layout 4 writes it: beside layout 3's, the two show all that moved.
+    "xeyes-relabelled": {"kind": "relabelled", "of": "xeyes", "layout": 4},
 }
 
 
@@ -44,7 +46,7 @@ def cases_of(layout: int) -> list[str]:
 
 #: What each kind is, for `inputs.json`.
 KINDS = {
-    "graft": "a wl-xcon session folder grafted onto a synthetic sync-box session (wl_xpreproc/synth/graft.py, "
+    "graft": "a wl-xcon session folder grafted onto a synthetic sync-box session (wl_xsavefile/synth/graft.py, "
              "GRAFT_RECIPE), landed and built canonical over montage 1",
     "replacement": "a second canonical over the same session and montage, superseding the first",
     "eye": "a synthetic eye session with every detector: tests/schema/test_detect_populate.py's stepped session, "
@@ -52,15 +54,17 @@ KINDS = {
     "demo": "a synthetic session the rig marked a demo (rig_record {'demo': true}), canonical over montage 1",
     "montages": "a synthetic session whose SpikeGLX restarts at 4 s inside run 1 with bank 1: two montages, "
                 "canonical over each (tests/schema/test_nwb_probes.py's bank change)",
-    "kiosk": "one animal's lab day of a synthetic group-cage kiosk session (wl_xpreproc/synth/kiosk.py's "
+    "kiosk": "one animal's lab day of a synthetic group-cage kiosk session (wl_xsavefile/synth/kiosk.py's "
              "KIOSK_SPEC for these animals, by kiosk_spec here): a trial staff asserted, one ended animal_changed "
              "and a control staff made on the lane. Landed by the scan as written, with no task file: its sync "
              "box is its one full-code record, cross-checked against the animal's trial lines for the day (tier "
              "C); built canonical over montage 0",
-    "xeyes": "a synthetic wl-xeyes session at 500 images a second (wl_xpreproc/synth/xeyes.py; synth/recipe.py's "
+    "xeyes": "a synthetic wl-xeyes session at 500 images a second (wl_xsavefile/synth/xeyes.py; synth/recipe.py's "
              "XEYES_RECIPE under the sync box alone, its trials in one run), its gaze held on four dots its record "
              "names (tests/schema/test_xeyes_calibration.py's), so fine and coarse are both calibrated; landed and "
              "built canonical over montage 0",
+    "relabelled": "the same activation as the case it is of, built again: what the package's rename (2026-12-24) "
+                  "moved in a file, and nothing else",
 }
 
 
@@ -71,8 +75,8 @@ def _day(session_id: str) -> datetime.datetime:
 def _graft(daemon_module, prefix, tmp_path_factory, case, spec, source: Path):
     from tests.schema.test_eye_populate import _land
     from tests.schema.test_nwb_probes import _canonical, _position_each_probe
-    from wl_xpreproc.synth.graft import GRAFT_RECIPE, graft, subject_of
-    from wl_xpreproc.synth.recipe import SessionRecipe
+    from wl_xsavefile.synth.graft import GRAFT_RECIPE, graft, subject_of
+    from wl_xsavefile.synth.recipe import SessionRecipe
 
     recipe = SessionRecipe.model_validate(
         {**GRAFT_RECIPE.model_dump(), "subject": subject_of(source), "session_id": spec["session_id"]})
@@ -87,9 +91,9 @@ def _graft(daemon_module, prefix, tmp_path_factory, case, spec, source: Path):
 def _eye(daemon_module, prefix, tmp_path_factory, case, spec):
     from tests.schema.test_detect_populate import TRIAL_DURATION_S, _build_stepped_session
     from tests.schema.test_nwb_build import _montage, _request
-    from wl_xpreproc.responder.jobs import accept
-    from wl_xpreproc.schema import core
-    from wl_xpreproc.synth.recipe import SyntheticTask
+    from wl_xsavefile.responder.jobs import accept
+    from wl_xsavefile.schema import core
+    from wl_xsavefile.synth.recipe import SyntheticTask
 
     split = [{"task_type": SyntheticTask.RF_MAP, "n_trials": n, "trial_duration_s": TRIAL_DURATION_S} for n in (3, 2)]
     key, _segment, _onsets = _build_stepped_session(
@@ -109,7 +113,7 @@ def _eye(daemon_module, prefix, tmp_path_factory, case, spec):
 #: detail: what `kiosk_day_file(..., staff_control=True)` adds to the
 #: animal's record, so a file can be searched for the name.
 def _staff_control(at: float, run: int) -> dict:
-    from wl_xpreproc.synth.kiosk import STAFF
+    from wl_xsavefile.synth.kiosk import STAFF
 
     return {"kind": "pause", "by": STAFF, "at": at, "at_local": None, "trial_index": 0, "event_code": None,
             "run": run, "asked": {"by": STAFF, "why": "a staff member paused the lane"}}
@@ -123,8 +127,8 @@ def kiosk_spec(first: str, second: str, drinker: str, day: datetime.date, restar
     Its fifth trial is the second animal's, so that animal's second day holds
     a trial staff asserted (with the restart), one ended `animal_changed` and
     one counted: the whole of what a kiosk day adds to a file, in one file."""
-    from wl_xpreproc.contracts.kiosk import LAB_ZONE
-    from wl_xpreproc.synth.kiosk import KIOSK_SPEC
+    from wl_xsavefile.contracts.kiosk import LAB_ZONE
+    from wl_xsavefile.synth.kiosk import KIOSK_SPEC
 
     names = {"monkA": first, "monkB": second}
     days = {"2027-03-14": day.isoformat(), "2027-03-15": (day + datetime.timedelta(days=1)).isoformat()}
@@ -143,9 +147,9 @@ def append_lane_rows(kiosk: Path, animal: str, name: str, rows: list[dict]) -> N
     its marker written again over the folder as it now is."""
     import json
 
-    from wl_xpreproc.contracts.paths import DONE_MARKER_FILENAME, XCON_DIRNAME
-    from wl_xpreproc.ingest.sentinel import read_marker_at
-    from wl_xpreproc.synth.session import write_done_marker
+    from wl_xsavefile.contracts.paths import DONE_MARKER_FILENAME, XCON_DIRNAME
+    from wl_xsavefile.ingest.sentinel import read_marker_at
+    from wl_xsavefile.synth.session import write_done_marker
 
     xcon = kiosk / animal / XCON_DIRNAME
     with (xcon / name).open("a", encoding="utf-8") as handle:
@@ -159,7 +163,7 @@ def lane_starts(kiosk: Path, animal: str, lab_day: datetime.date) -> list[dict]:
     the lane's `run` and its wall-clock `at`."""
     import json
 
-    from wl_xpreproc.contracts.paths import XCON_DIRNAME
+    from wl_xsavefile.contracts.paths import XCON_DIRNAME
 
     rows = [json.loads(line) for line in (kiosk / animal / XCON_DIRNAME / "trial_starts.jsonl").read_text().splitlines()]
     return [row for row in rows if row.get("lab_day") == lab_day.isoformat()]
@@ -173,10 +177,10 @@ def land_kiosk(daemon_module, prefix, tmp_path_factory, key_prefix, spec, alter=
     trial lines for the day (`schema/timebase.py`), as wl-xcon writes them."""
     from unittest import mock
 
-    from wl_xpreproc.ingest import watcher
-    from wl_xpreproc.ingest.watcher import Outcome, scan_once
-    from wl_xpreproc.schema import ingest
-    from wl_xpreproc.synth.kiosk import write_kiosk_session
+    from wl_xsavefile.ingest import watcher
+    from wl_xsavefile.ingest.watcher import Outcome, scan_once
+    from wl_xsavefile.schema import ingest
+    from wl_xsavefile.synth.kiosk import write_kiosk_session
 
     root = tmp_path_factory.mktemp(key_prefix).resolve()
     kiosk = write_kiosk_session(root, spec)
@@ -196,8 +200,8 @@ def kiosk_canonical(daemon_module, prefix, key, idempotency_key):
     """A canonical over montage 0 of a landed kiosk day's measured runs, then
     a pass: its activation."""
     from tests.schema.test_nwb_build import _montage, _request
-    from wl_xpreproc.responder.jobs import accept
-    from wl_xpreproc.schema import core
+    from wl_xsavefile.responder.jobs import accept
+    from wl_xsavefile.schema import core
 
     runs = [{"run_number": row["run_number"], "start_s": row["run_start_time"], "end_s": row["run_stop_time"],
              "works_run_id": f"wr-{row['run_number']}"}
@@ -214,8 +218,8 @@ def kiosk_day_file(daemon_module, prefix, tmp_path_factory, key_prefix, spec, an
     With `staff_control`, `animal`'s record gains a control a staff member
     made in its day's run (`_staff_control`). Returns its key, its activation
     and its landed folder."""
-    from wl_xpreproc.contracts.animals import animal_id
-    from wl_xpreproc.schema import ingest
+    from wl_xsavefile.contracts.animals import animal_id
+    from wl_xsavefile.schema import ingest
 
     def control(kiosk: Path) -> None:
         start = lane_starts(kiosk, animal, lab_day)[0]
@@ -240,11 +244,11 @@ def xeyes_session(daemon_module, prefix, tmp_path_factory, key_prefix, subject, 
     from tests.schema.test_eye_populate import _land
     from tests.schema.test_nwb_build import _montage, _request
     from tests.schema.test_xeyes_calibration import HOLDS_PX, _true, _with_dots
-    from wl_xpreproc.contracts.paths import XEYES_SYSTEM
-    from wl_xpreproc.responder.jobs import accept
-    from wl_xpreproc.schema import core
-    from wl_xpreproc.synth.recipe import RECIPES, SessionRecipe
-    from wl_xpreproc.synth.session import generate_session
+    from wl_xsavefile.contracts.paths import XEYES_SYSTEM
+    from wl_xsavefile.responder.jobs import accept
+    from wl_xsavefile.schema import core
+    from wl_xsavefile.synth.recipe import RECIPES, SessionRecipe
+    from wl_xsavefile.synth.session import generate_session
 
     base = RECIPES["xeyes"].model_copy(update={"systems": ("syncbox", XEYES_SYSTEM), "runs": True,
                                                **({"xeyes_edits": xeyes_edits} if xeyes_edits else {})})
@@ -295,7 +299,7 @@ def build_cases(daemon_module, prefix, tmp_path_factory, names, source_of) -> di
     built: case -> (BuildResult, the activation it was built for).
     `source_of(case)` is a graft's `xcon/` folder."""
     from tests.schema.test_nwb_probes import _canonical
-    from wl_xpreproc.nwb.build import build
+    from wl_xsavefile.nwb.build import build
 
     wanted = set(names) | {CASES[name]["of"] for name in names if "of" in CASES[name]}
     sessions, activations, out = {}, {}, {}
@@ -310,6 +314,8 @@ def build_cases(daemon_module, prefix, tmp_path_factory, names, source_of) -> di
             activation = _canonical(daemon_module, prefix, key, f"frozen-{case}", [],
                                     selection_extra={"role": "canonical",
                                                      "supersedes_activation_id": activations[spec["of"]]["activation_id"]})
+        elif kind == "relabelled":
+            key, activation = sessions[spec["of"]], activations[spec["of"]]
         elif kind == "eye":
             key, activation = _eye(daemon_module, prefix, tmp_path_factory, case, spec)
         elif kind == "demo":

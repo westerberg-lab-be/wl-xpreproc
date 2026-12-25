@@ -12,17 +12,17 @@ from pathlib import Path
 
 import pytest
 
-from wl_xpreproc.contracts.kiosk import (
+from wl_xsavefile.contracts.kiosk import (
     KIOSK_ANIMALS_DIRNAME,
     KIOSK_DAY_FILENAME,
     LAB_ZONE,
     XCON_MANIFEST_COPY,
     read_kiosk_day,
 )
-from wl_xpreproc.contracts.manifest import SessionManifest
-from wl_xpreproc.contracts.paths import MANIFEST_FILENAME
-from wl_xpreproc.ingest.kiosk import build_day_copy, check_animal, day_root, lab_days
-from wl_xpreproc.synth.kiosk import KIOSK_SPEC, write_kiosk_session
+from wl_xsavefile.contracts.manifest import SessionManifest
+from wl_xsavefile.contracts.paths import MANIFEST_FILENAME
+from wl_xsavefile.ingest.kiosk import build_day_copy, check_animal, day_root, lab_days
+from wl_xsavefile.synth.kiosk import KIOSK_SPEC, write_kiosk_session
 
 DAY1, DAY2 = datetime.date(2027, 3, 14), datetime.date(2027, 3, 15)
 
@@ -80,7 +80,7 @@ def test_the_kiosk_day_file_names_the_day(tmp_path):
 
 def test_a_failed_copy_leaves_no_session(tmp_path, monkeypatch):
     kiosk, animal, manifest = _setup(tmp_path)
-    monkeypatch.setattr("wl_xpreproc.ingest.verify.blake3_file", lambda path: "0" * 64)
+    monkeypatch.setattr("wl_xsavefile.ingest.verify.blake3_file", lambda path: "0" * 64)
     with pytest.raises(ValueError, match=r"blake3"):
         build_day_copy(kiosk, animal, manifest, DAY1, tmp_path)
     parent = day_root(tmp_path, manifest.animal_folder, DAY1)
@@ -133,7 +133,7 @@ def test_any_other_failed_rename_still_raises(tmp_path, monkeypatch):
 
 
 def test_a_bad_byte_in_the_copy_names_its_mismatches(tmp_path, monkeypatch):
-    from wl_xpreproc.ingest.kiosk import CopyMismatch
+    from wl_xsavefile.ingest.kiosk import CopyMismatch
 
     kiosk, animal, manifest = _setup(tmp_path)
     _corrupt_the_copied_trials(monkeypatch, "monkA")
@@ -168,7 +168,7 @@ def test_a_day_whose_trials_were_all_carried_is_still_a_day(tmp_path):
     """The animal's lab days are read by wl-xcon's rule (`whole_lines`): the
     file's rows and the rows the session log carried for it, so a day whose
     only trial lines are on the log still gets its copy."""
-    from wl_xpreproc.events.rigtrials import read_rig_trials
+    from wl_xsavefile.events.rigtrials import read_rig_trials
 
     kiosk = write_kiosk_session(tmp_path, CARRIED_DAY1)
     animal = kiosk / "monkA"

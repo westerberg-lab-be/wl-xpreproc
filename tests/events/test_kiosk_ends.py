@@ -20,13 +20,13 @@ import json
 import pytest
 
 from tests.events.test_kiosk_cut import _kept_numbers, _Stream
-from wl_xpreproc.contracts.events import Escape, Marker, PayloadEvent, SimpleEvent
-from wl_xpreproc.events.assemble import assemble
-from wl_xpreproc.events.kiosk import cut_for_day, end_words
-from wl_xpreproc.ingest.kiosk import build_day_copy, check_animal
-from wl_xpreproc.schema import events as schema_events
-from wl_xpreproc.synth.kiosk import ALLOCATION_RUN_END, KIOSK_SPEC, TASKD, write_kiosk_session
-from wl_xpreproc.timebase.clock import Clock
+from wl_xsavefile.contracts.events import Escape, Marker, PayloadEvent, SimpleEvent
+from wl_xsavefile.events.assemble import assemble
+from wl_xsavefile.events.kiosk import cut_for_day, end_words
+from wl_xsavefile.ingest.kiosk import build_day_copy, check_animal
+from wl_xsavefile.schema import events as schema_events
+from wl_xsavefile.synth.kiosk import ALLOCATION_RUN_END, KIOSK_SPEC, TASKD, write_kiosk_session
+from wl_xsavefile.timebase.clock import Clock
 
 DAY1, DAY2 = datetime.date(2027, 3, 14), datetime.date(2027, 3, 15)
 ENDS = (Marker.BLOCK_END, Marker.RUN_END)
@@ -381,8 +381,8 @@ def test_a_resync_matching_twice_refuses_the_day():
     the join take the first copy, and give the killed process's own words
     the next one's places. The log taking up again at two places refuses the
     day, naming both."""
-    from wl_xpreproc.contracts.events import decode_stream
-    from wl_xpreproc.events.kiosk import join_places
+    from wl_xsavefile.contracts.events import decode_stream
+    from wl_xsavefile.events.kiosk import join_places
 
     codes = _words(300, 301, 4, 302, 303, 4, 302, 303)
     log = [(0, 0, 300), (0, 1, 301), (1, 0, 4), (1, 1, 302), (1, 2, 303)]
@@ -401,8 +401,8 @@ def test_an_overflow_is_that_many_unlogged_words_of_the_stream():
     (`codelog.py`: an overflowed word is still strobed): exactly that many
     stream words go unplaced there, inside a process and at a process's
     start, and the words after them are still checked one for one."""
-    from wl_xpreproc.contracts.events import decode_stream
-    from wl_xpreproc.events.kiosk import join_places
+    from wl_xsavefile.contracts.events import decode_stream
+    from wl_xsavefile.events.kiosk import join_places
 
     codes = _words(300, 301, 302, 303, 304, 400, 401, 402)
     log = [(0, 0, 300), (0, 1, 301), (0, 4, 304), (1, 2, 402)]
@@ -517,8 +517,8 @@ def test_the_join_gives_no_place_to_log_words_at_the_edges_or_in_a_downtime():
     """`join_places` directly: log rows before the stream's first word,
     after its last and inside a recorded downtime have no place, and are
     named; elsewhere a missing word refuses."""
-    from wl_xpreproc.contracts.events import decode_stream
-    from wl_xpreproc.events.kiosk import join_places
+    from wl_xsavefile.contracts.events import decode_stream
+    from wl_xsavefile.events.kiosk import join_places
 
     log = [(0, n, 300 + n) for n in range(12)]
     # The box recorded words 2 to 4, was down over 5 and 6, recorded 7 to 9.

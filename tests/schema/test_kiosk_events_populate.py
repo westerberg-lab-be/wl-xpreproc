@@ -13,7 +13,7 @@ import itertools
 
 import pytest
 
-from wl_xpreproc.schema import events
+from wl_xsavefile.schema import events
 
 DAY1, DAY2 = datetime.date(2027, 3, 14), datetime.date(2027, 3, 15)
 
@@ -28,7 +28,7 @@ def events_activated(dj_conn, prefix):
 
 def _session(subject: str) -> dict:
     """`subject` in Lab/Subject, and a new Session of it, its key returned."""
-    from wl_xpreproc.schema import pipeline
+    from wl_xsavefile.schema import pipeline
 
     pipeline.lab.Lab.insert1({"lab": "wl", "lab_name": "Westerberg", "address": "y", "time_zone": "UTC"},
                              skip_duplicates=True)
@@ -43,8 +43,8 @@ def _session(subject: str) -> dict:
 def _day_copy(tmp_path, animal: str, day: datetime.date, spec=None):
     """`animal`'s copy of lab day `day` of the synthetic kiosk session, and a
     Session for it keyed by its manifest's subject."""
-    from wl_xpreproc.ingest.kiosk import build_day_copy, check_animal
-    from wl_xpreproc.synth.kiosk import KIOSK_SPEC, write_kiosk_session
+    from wl_xsavefile.ingest.kiosk import build_day_copy, check_animal
+    from wl_xsavefile.synth.kiosk import KIOSK_SPEC, write_kiosk_session
 
     spec = spec or KIOSK_SPEC
     kiosk = tmp_path / "in" / spec.session_id
@@ -59,9 +59,9 @@ def _day_copy(tmp_path, animal: str, day: datetime.date, spec=None):
 def test_a_rig_session_populates_exactly_as_before(events_activated, tmp_path):
     """The CI recipe, a rig session with no day file: the counts measured at
     the branch head before the cut existed (749dd2a8), and no `KioskCut` row."""
-    from wl_xpreproc.schema import core, pipeline
-    from wl_xpreproc.synth.recipe import RECIPES
-    from wl_xpreproc.synth.session import generate_session
+    from wl_xsavefile.schema import core, pipeline
+    from wl_xsavefile.synth.recipe import RECIPES
+    from wl_xsavefile.synth.session import generate_session
 
     recipe = RECIPES["ci"]
     generate_session(tmp_path, recipe)
@@ -90,9 +90,9 @@ def test_a_kiosk_day_populates_only_its_animals_trials(events_activated, tmp_pat
     trial lines, its runs and blocks are its own open at them, no other
     trial's number is in its `Event` attributes, and `KioskCut` counts the
     other animal's and day's trials."""
-    from wl_xpreproc.events.kiosk import day_trial_numbers
-    from wl_xpreproc.schema import core, pipeline
-    from wl_xpreproc.synth.kiosk import KIOSK_SPEC
+    from wl_xsavefile.events.kiosk import day_trial_numbers
+    from wl_xsavefile.schema import core, pipeline
+    from wl_xsavefile.synth.kiosk import KIOSK_SPEC
 
     key, copy = _day_copy(tmp_path, animal, day)
     assert sorted(day_trial_numbers(copy, key["subject"])) == trials
@@ -114,9 +114,9 @@ def test_a_kiosk_day_left_short_names_its_files(events_activated, tmp_path, pref
     """A shortfall the End declared final (design section 5.7) is on the
     day's `KioskCut` row, by file, and the daily report names the day."""
     from tests.cli.test_report import _declared_count, _line_for, _section
-    from wl_xpreproc.cli.report import build_report
-    from wl_xpreproc.schema import ingest
-    from wl_xpreproc.synth.kiosk import KIOSK_SPEC
+    from wl_xsavefile.cli.report import build_report
+    from wl_xsavefile.schema import ingest
+    from wl_xsavefile.synth.kiosk import KIOSK_SPEC
 
     spec = dataclasses.replace(KIOSK_SPEC, behind=(("monkA", "trials.jsonl", 1),))
     key, copy = _day_copy(tmp_path, "monkA", DAY2, spec)
@@ -139,8 +139,8 @@ def test_a_trial_number_over_the_cap_refuses_the_day(events_activated, tmp_path)
     """`trial_id` is a smallint: a kept trial numbered past 32767 refuses the
     whole day with that reason, before any row is written, rather than leave
     the trial out as a rig session's build does."""
-    from wl_xpreproc.schema import pipeline
-    from wl_xpreproc.synth.kiosk import KIOSK_SPEC
+    from wl_xsavefile.schema import pipeline
+    from wl_xsavefile.synth.kiosk import KIOSK_SPEC
 
     spec = dataclasses.replace(
         KIOSK_SPEC, trials=(("monkA", 1, "2027-03-14", "correct"), ("monkB", 2, "2027-03-14", "correct"),
@@ -160,9 +160,9 @@ def test_a_trial_number_over_the_cap_refuses_the_day(events_activated, tmp_path)
 def _published_events(key: dict, copy) -> list[dict]:
     """The task event rows `nwb/gather.py` would publish for `key`'s runs,
     built by its own `_events` over the runs the event stage measured."""
-    from wl_xpreproc.nwb import gather
-    from wl_xpreproc.schema import core
-    from wl_xpreproc.timebase.clock import clock_for
+    from wl_xsavefile.nwb import gather
+    from wl_xsavefile.schema import core
+    from wl_xsavefile.timebase.clock import clock_for
 
     run_rows = [{"run_number": row["run_number"], "start_s": float(row["run_start_time"]),
                  "end_s": float(row["run_stop_time"])} for row in (core.Run & key).to_dicts()]
@@ -177,7 +177,7 @@ def test_a_kiosk_days_published_events_hold_no_other_animals_code(events_activat
     the animals' trials interleave inside each one's runs, and the uncut
     stream published the other animal's trials (Task 6 review, Critical 1).
     Every `TRIAL_NUMBER` row and every row's trial is the day's own."""
-    from wl_xpreproc.events.kiosk import day_trial_numbers
+    from wl_xsavefile.events.kiosk import day_trial_numbers
 
     key, copy = _day_copy(tmp_path, animal, day)
     events.populate_session(key, copy)
@@ -197,7 +197,7 @@ def test_words_and_stream_disagreeing_refuse_the_day(events_activated, tmp_path)
     trial-number cap does (plan Task 7)."""
     import json
 
-    from wl_xpreproc.schema import pipeline
+    from wl_xsavefile.schema import pipeline
 
     key, copy = _day_copy(tmp_path, "monkA", DAY1)
     path = copy / "kiosk" / "words.jsonl"
@@ -221,7 +221,7 @@ def test_a_missing_or_empty_word_log_is_a_named_problem(events_activated, tmp_pa
     one's. That is said, as a problem of the day's record where the other
     kiosk read problems are (`core.RunRecordProblem`), not left silent (the
     deferred minor C11, the review's M4)."""
-    from wl_xpreproc.schema import core
+    from wl_xsavefile.schema import core
 
     key, copy = _day_copy(tmp_path, "monkA", DAY1)
     path = copy / "kiosk" / "words.jsonl"
@@ -240,7 +240,7 @@ def test_a_missing_or_empty_word_log_is_a_named_problem(events_activated, tmp_pa
 
 
 def test_a_word_log_present_is_no_problem(events_activated, tmp_path):
-    from wl_xpreproc.schema import core
+    from wl_xsavefile.schema import core
 
     key, copy = _day_copy(tmp_path, "monkA", DAY1)
 

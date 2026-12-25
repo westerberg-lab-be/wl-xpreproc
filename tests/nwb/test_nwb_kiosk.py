@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 
 from tests.identities import new_animal
-from wl_xpreproc.nwb.layout import LAYOUT
+from wl_xsavefile.nwb.layout import LAYOUT
 
 #: The synthetic kiosk's first lab day; the file is its second animal's second.
 DAY = datetime.date(2024, 3, 9)
@@ -27,7 +27,7 @@ KIOSK_COLUMNS = ("trial_in_animal", "identity_source", "lab_day")
 
 @pytest.fixture(scope="module")
 def daemon_module(dj_conn, prefix):
-    from wl_xpreproc import daemon
+    from wl_xsavefile import daemon
 
     daemon.activate_all(prefix=prefix)
     return daemon
@@ -38,7 +38,7 @@ def kiosk_file(daemon_module, prefix, tmp_path_factory):
     """The second animal's second lab day, with a control staff made on its
     lane: its built file, the spec and the animal."""
     from tests.schema.frozen_cases import kiosk_day_file, kiosk_spec
-    from wl_xpreproc.nwb.build import build
+    from wl_xsavefile.nwb.build import build
 
     first, second, drinker = (new_animal().subject for _ in range(3))
     spec = kiosk_spec(first, second, drinker, DAY)
@@ -51,7 +51,7 @@ def kiosk_file(daemon_module, prefix, tmp_path_factory):
 
 def _identity(path) -> dict:
     with h5py.File(path, "r") as handle:
-        table = handle["/processing/wl_xpreproc/file_identity"]
+        table = handle["/processing/wl_xsavefile/file_identity"]
         return {name: (table[name][0].decode() if isinstance(table[name][0], bytes) else table[name][0])
                 for name in table if name != "id"}
 
@@ -93,8 +93,8 @@ def _every_string(path) -> list[str]:
 
 
 def test_a_kiosk_day_file_has_its_columns_and_names(kiosk_file):
-    from wl_xpreproc.nwb.read import layout_of, read_session
-    from wl_xpreproc.nwb.read_layouts.declared import findings, load
+    from wl_xsavefile.nwb.read import layout_of, read_session
+    from wl_xsavefile.nwb.read_layouts.declared import findings, load
 
     result, spec, _key, _landed = kiosk_file
     trials = read_session(result.path).trials
@@ -117,7 +117,7 @@ def test_a_kiosk_day_file_has_its_columns_and_names(kiosk_file):
 def test_animal_changed_is_in_no_condition_count(kiosk_file):
     """Trial 6 ended `animal_changed`, so it is no trial of its condition's:
     the file's conditions and its runs' count trials 5 and 7 alone."""
-    from wl_xpreproc.nwb.read import read_session
+    from wl_xsavefile.nwb.read import read_session
 
     result, _spec, _key, _landed = kiosk_file
     conditions = read_session(result.path).conditions
@@ -134,8 +134,8 @@ def test_no_staff_name_in_the_file(kiosk_file):
     nor one a staff control was made by (`by`) is anywhere in the file: not
     in a table, a column, an attribute or a description. The control itself
     is there, by kind."""
-    from wl_xpreproc.nwb.read import read_session
-    from wl_xpreproc.synth.kiosk import STAFF
+    from wl_xsavefile.nwb.read import read_session
+    from wl_xsavefile.synth.kiosk import STAFF
 
     result, _spec, _key, _landed = kiosk_file
     strings = _every_string(result.path)
@@ -154,8 +154,8 @@ def test_a_rig_session_file_gains_no_kiosk_column_or_name(daemon_module, prefix,
     a rig's file is unchanged but for its layout number is guard test 4's
     (`tests/schema/test_nwb_frozen_rebuild.py`)."""
     from tests.schema.test_nwb_layout import _rig_file
-    from wl_xpreproc.nwb.read import read_session
-    from wl_xpreproc.nwb.read_layouts.declared import findings, load
+    from wl_xsavefile.nwb.read import read_session
+    from wl_xsavefile.nwb.read_layouts.declared import findings, load
 
     (result,) = _rig_file(daemon_module, prefix, tmp_path_factory)
     assert result.status == "written", (result.reason, result.findings)
@@ -171,7 +171,7 @@ def test_the_file_notes_say_what_the_cut_left_out(kiosk_file):
     """The design's "counted in the session's notes" (sections 5.7 and 6.5;
     the final review's I3): the file's notes give the cut's counts in one
     plain sentence, as `events.KioskCut` stores them."""
-    from wl_xpreproc.schema import events
+    from wl_xsavefile.schema import events
 
     result, _spec, key, _landed = kiosk_file
     cut = (events.KioskCut & key).fetch1()
@@ -187,7 +187,7 @@ def test_the_file_notes_say_what_the_cut_left_out(kiosk_file):
 def test_the_notes_name_a_shortfall_declared_final_and_what_no_day_holds():
     """A record the kiosk's End declared left short names its files; decode
     errors no day holds and words the box never recorded are named too."""
-    from wl_xpreproc.nwb.gather import kiosk_notes
+    from wl_xsavefile.nwb.gather import kiosk_notes
 
     notes = kiosk_notes({"kept": 9, "other_trials": 2, "own_unlined": 1, "unattributed": 3,
                          "stray_decode_errors": 2, "unrecorded_words": 5,
@@ -207,7 +207,7 @@ def test_the_reader_names_the_kiosk_day(kiosk_file):
     """`nwb.read.read_identity` gives a kiosk file's two names (the Task 8
     review's Minor 2); a rig's file has neither (`test_identity_row` and the
     frozen v1 files)."""
-    from wl_xpreproc.nwb.read import read_identity
+    from wl_xsavefile.nwb.read import read_identity
 
     result, spec, _key, _landed = kiosk_file
     identity = read_identity(result.path)
@@ -218,7 +218,7 @@ def test_the_reader_names_the_kiosk_day(kiosk_file):
 
 
 def _tier(key) -> str:
-    from wl_xpreproc.schema import timebase
+    from wl_xsavefile.schema import timebase
 
     return (timebase.TimingProvenance & key).fetch1("tier")
 
@@ -241,7 +241,7 @@ def test_a_kiosk_day_whose_lines_disagree_with_its_codes_is_tier_d(daemon_module
     import json
 
     from tests.schema.frozen_cases import append_lane_rows, kiosk_spec, land_kiosk
-    from wl_xpreproc.contracts.animals import animal_id
+    from wl_xsavefile.contracts.animals import animal_id
 
     first, second, drinker = (new_animal().subject for _ in range(3))
     spec = kiosk_spec(first, second, drinker, DAY)
@@ -264,8 +264,8 @@ def test_a_duplicated_trial_line_is_one_trial_to_the_cross_check(daemon_module, 
     import json
 
     from tests.schema.frozen_cases import append_lane_rows, kiosk_spec, land_kiosk
-    from wl_xpreproc.contracts.animals import animal_id
-    from wl_xpreproc.schema import timebase
+    from wl_xsavefile.contracts.animals import animal_id
+    from wl_xsavefile.schema import timebase
 
     first, second, drinker = (new_animal().subject for _ in range(3))
     spec = kiosk_spec(first, second, drinker, DAY)
@@ -291,9 +291,9 @@ def test_the_cross_check_compares_the_trial_numbers_not_their_count(daemon_modul
     import dataclasses
 
     from tests.schema.frozen_cases import kiosk_spec, land_kiosk
-    from wl_xpreproc.contracts.animals import animal_id
-    from wl_xpreproc.events import rigtrials
-    from wl_xpreproc.schema import timebase
+    from wl_xsavefile.contracts.animals import animal_id
+    from wl_xsavefile.events import rigtrials
+    from wl_xsavefile.schema import timebase
 
     first, second, drinker = (new_animal().subject for _ in range(3))
     keys = land_kiosk(daemon_module, prefix, tmp_path_factory, f"{second}-renumbered",
@@ -325,10 +325,10 @@ def test_a_kiosk_day_with_no_trial_earns_nothing_from_the_cross_check(daemon_mod
     import json
 
     from tests.schema.frozen_cases import kiosk_spec, land_kiosk
-    from wl_xpreproc.contracts.animals import animal_id
-    from wl_xpreproc.ingest.sentinel import read_marker_at
-    from wl_xpreproc.schema import pipeline, timebase
-    from wl_xpreproc.synth.session import write_done_marker
+    from wl_xsavefile.contracts.animals import animal_id
+    from wl_xsavefile.ingest.sentinel import read_marker_at
+    from wl_xsavefile.schema import pipeline, timebase
+    from wl_xsavefile.synth.session import write_done_marker
 
     first, second, drinker = (new_animal().subject for _ in range(3))
     spec = kiosk_spec(first, second, drinker, DAY)
@@ -360,8 +360,8 @@ def test_a_decode_error_inside_a_trial_puts_only_its_day_at_tier_d(daemon_module
     import dataclasses
 
     from tests.schema.frozen_cases import kiosk_spec, land_kiosk
-    from wl_xpreproc.contracts.animals import animal_id
-    from wl_xpreproc.schema import events
+    from wl_xsavefile.contracts.animals import animal_id
+    from wl_xsavefile.schema import events
 
     first, second, drinker = (new_animal().subject for _ in range(3))
     spec = dataclasses.replace(kiosk_spec(first, second, drinker, DAY), garbled=((1, "in"),))
@@ -380,7 +380,7 @@ def test_a_decode_error_between_trials_leaves_every_days_tier(daemon_module, pre
     import dataclasses
 
     from tests.schema.frozen_cases import kiosk_spec, land_kiosk
-    from wl_xpreproc.schema import events
+    from wl_xsavefile.schema import events
 
     first, second, drinker = (new_animal().subject for _ in range(3))
     spec = dataclasses.replace(kiosk_spec(first, second, drinker, DAY), garbled=((2, "after"),))
@@ -408,8 +408,8 @@ def two_days(daemon_module, prefix, tmp_path_factory):
     no run, each marked with its day, each by `ACTOR`. Both days built:
     `{day: (key, built file)}`, and the run each day's starts are in."""
     from tests.schema.frozen_cases import append_lane_rows, kiosk_canonical, kiosk_spec, land_kiosk, lane_starts
-    from wl_xpreproc.contracts.animals import animal_id
-    from wl_xpreproc.nwb.build import build
+    from wl_xsavefile.contracts.animals import animal_id
+    from wl_xsavefile.nwb.build import build
 
     first, second, drinker = (new_animal().subject for _ in range(3))
     spec = kiosk_spec(first, second, drinker, FIRST_DAY, restart=False)
@@ -451,7 +451,7 @@ def _marks(path) -> dict[str, set[str]]:
     change's setting and each warning's code."""
     import json
 
-    from wl_xpreproc.nwb.read import read_session
+    from wl_xsavefile.nwb.read import read_session
 
     session = read_session(path)
     with h5py.File(path, "r") as handle:
@@ -469,7 +469,7 @@ def _marks(path) -> dict[str, set[str]]:
 def _stored(key) -> dict[str, set[str]]:
     import json
 
-    from wl_xpreproc.schema import core
+    from wl_xsavefile.schema import core
 
     return {
         "controls": {json.loads(row["detail"]).get("mark") for row in (core.RigControl & key).to_dicts()},
@@ -481,7 +481,7 @@ def _stored(key) -> dict[str, set[str]]:
 def test_the_run_is_open_on_both_days(two_days):
     """The premise of the next test: both days' trials are in one run of the
     lane's, which each day's session measures."""
-    from wl_xpreproc.schema import core
+    from wl_xsavefile.schema import core
 
     built, runs = two_days
     assert runs[FIRST_DAY] == runs[SECOND_DAY]
@@ -508,7 +508,7 @@ def test_no_staff_name_or_account_is_stored_for_a_kiosk_day(two_days):
     """A kiosk day's controls, changes and accepted warnings keep who acted
     by kind only: no name, account, issuer or token in any column, the
     stored line included (the intake's global constraint; the Task 8 review's fix 3)."""
-    from wl_xpreproc.schema import core
+    from wl_xsavefile.schema import core
 
     built, _runs = two_days
     for key, result in built.values():

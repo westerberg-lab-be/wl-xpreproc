@@ -9,7 +9,7 @@ _RUNS = {1: "popout", 2: "popout", 3: "rf_map"}
 
 
 def _request(key: dict, *, idempotency_key: str, task: str = "popout", run_numbers=(1, 2)):
-    from wl_xpreproc.contracts.protocol import BehaviourRequest
+    from wl_xsavefile.contracts.protocol import BehaviourRequest
 
     return BehaviourRequest.model_validate({
         "domain": "behaviour", "idempotency_key": idempotency_key, "task": task, "run_numbers": list(run_numbers),
@@ -17,14 +17,14 @@ def _request(key: dict, *, idempotency_key: str, task: str = "popout", run_numbe
 
 
 def _jobs(key: dict) -> list[dict]:
-    from wl_xpreproc.schema import behaviour
+    from wl_xsavefile.schema import behaviour
 
     return (behaviour.BehaviourJob & key).to_dicts(order_by="job_id")
 
 
 def test_a_request_becomes_a_waiting_job_with_no_name(dj_conn, prefix, tmp_path):
-    from wl_xpreproc.behaviour.accept import accept_behaviour
-    from wl_xpreproc.schema import request
+    from wl_xsavefile.behaviour.accept import accept_behaviour
+    from wl_xsavefile.schema import request
 
     key = placed_canonical("bhvacc1", prefix=prefix, share_root=tmp_path, runs=_RUNS)
     answer = accept_behaviour(_request(key, idempotency_key="bhvacc1-a"), prefix=prefix)
@@ -38,8 +38,8 @@ def test_a_request_becomes_a_waiting_job_with_no_name(dj_conn, prefix, tmp_path)
 
 @pytest.mark.parametrize("case", ["invalid", "derivative", "demo", "missing_run"])
 def test_refusals_write_nothing(dj_conn, prefix, tmp_path, case):
-    from wl_xpreproc.behaviour.accept import accept_behaviour
-    from wl_xpreproc.schema import request
+    from wl_xsavefile.behaviour.accept import accept_behaviour
+    from wl_xsavefile.schema import request
 
     subject = f"bhvref{['invalid', 'derivative', 'demo', 'missing_run'].index(case)}"
     key = placed_canonical(subject, prefix=prefix, share_root=tmp_path, runs=_RUNS,
@@ -54,7 +54,7 @@ def test_refusals_write_nothing(dj_conn, prefix, tmp_path, case):
 
 
 def test_a_file_with_no_nwb_row_is_refused(dj_conn, prefix, tmp_path):
-    from wl_xpreproc.behaviour.accept import accept_behaviour
+    from wl_xsavefile.behaviour.accept import accept_behaviour
 
     key = placed_canonical("bhvacc7", prefix=prefix, share_root=tmp_path, runs=_RUNS)
     with pytest.raises(ValueError, match="no NWB file"):
@@ -62,7 +62,7 @@ def test_a_file_with_no_nwb_row_is_refused(dj_conn, prefix, tmp_path):
 
 
 def test_an_unplaced_file_is_accepted(dj_conn, prefix, tmp_path):
-    from wl_xpreproc.behaviour.accept import accept_behaviour
+    from wl_xsavefile.behaviour.accept import accept_behaviour
 
     key = placed_canonical("bhvacc2", prefix=prefix, share_root=tmp_path, runs=_RUNS, placed=False)
     accept_behaviour(_request(key, idempotency_key="bhvacc2-a"), prefix=prefix)
@@ -72,8 +72,8 @@ def test_an_unplaced_file_is_accepted(dj_conn, prefix, tmp_path):
 def test_retry_answers_are_identical_across_the_job_life(dj_conn, prefix, tmp_path):
     """Review Focus 3: a retry before and after the job finished gets the same answer; a new key joins a job in
     flight and starts a new one once it has finished."""
-    from wl_xpreproc.behaviour.accept import accept_behaviour
-    from wl_xpreproc.schema import behaviour
+    from wl_xsavefile.behaviour.accept import accept_behaviour
+    from wl_xsavefile.schema import behaviour
 
     key = placed_canonical("bhvacc3", prefix=prefix, share_root=tmp_path, runs=_RUNS)
     first = accept_behaviour(_request(key, idempotency_key="bhvacc3-a"), prefix=prefix)
@@ -90,8 +90,8 @@ def test_retry_answers_are_identical_across_the_job_life(dj_conn, prefix, tmp_pa
 
 
 def test_a_reused_key_with_other_content_is_refused(dj_conn, prefix, tmp_path):
-    from wl_xpreproc.behaviour.accept import accept_behaviour
-    from wl_xpreproc.schema.request import KeyReuseError
+    from wl_xsavefile.behaviour.accept import accept_behaviour
+    from wl_xsavefile.schema.request import KeyReuseError
 
     key = placed_canonical("bhvacc4", prefix=prefix, share_root=tmp_path, runs=_RUNS)
     accept_behaviour(_request(key, idempotency_key="bhvacc4-a"), prefix=prefix)
@@ -100,7 +100,7 @@ def test_a_reused_key_with_other_content_is_refused(dj_conn, prefix, tmp_path):
 
 
 def test_a_subset_of_the_tasks_runs_is_a_side_job(dj_conn, prefix, tmp_path):
-    from wl_xpreproc.behaviour.accept import accept_behaviour
+    from wl_xsavefile.behaviour.accept import accept_behaviour
 
     key = placed_canonical("bhvacc5", prefix=prefix, share_root=tmp_path, runs={1: None, 2: None, 3: "rf_map"},
                            task_files={1: "/rig/tasks/popout.toml", 2: "/rig/tasks/popout.toml"})
@@ -111,7 +111,7 @@ def test_a_subset_of_the_tasks_runs_is_a_side_job(dj_conn, prefix, tmp_path):
 
 
 def test_a_task_no_run_records_is_live_and_left_to_wl_xeval(dj_conn, prefix, tmp_path):
-    from wl_xpreproc.behaviour.accept import accept_behaviour
+    from wl_xsavefile.behaviour.accept import accept_behaviour
 
     key = placed_canonical("bhvacc6", prefix=prefix, share_root=tmp_path, runs=_RUNS)
     accept_behaviour(_request(key, idempotency_key="bhvacc6-a", task="search", run_numbers=(1,)), prefix=prefix)
@@ -127,8 +127,8 @@ def test_a_new_key_waits_for_a_finish_in_progress(dj_conn, prefix, tmp_path):
 
     import datajoint as dj
 
-    from wl_xpreproc.behaviour.accept import accept_behaviour
-    from wl_xpreproc.schema import behaviour
+    from wl_xsavefile.behaviour.accept import accept_behaviour
+    from wl_xsavefile.schema import behaviour
 
     key = placed_canonical("bhvacc9", prefix=prefix, share_root=tmp_path, runs=_RUNS)
     first = accept_behaviour(_request(key, idempotency_key="bhvacc9-a"), prefix=prefix)

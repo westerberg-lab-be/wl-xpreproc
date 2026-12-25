@@ -19,13 +19,13 @@ from pathlib import Path
 import pytest
 
 from tests.xeyes_goldens import GOLDEN
-from wl_xpreproc.contracts.paths import OPENIRIS_SYSTEM, XEYES_SYSTEM, SessionLayout
-from wl_xpreproc.ingest import landing, watcher
-from wl_xpreproc.ingest.watcher import Outcome, scan_once
-from wl_xpreproc.ingest.xeyes import Refusal, check_xeyes, has_eye_data
-from wl_xpreproc.schema import core, ingest, pipeline
-from wl_xpreproc.synth.recipe import CI_RECIPE, EYE_RECIPE
-from wl_xpreproc.synth.session import generate_session, write_done_marker
+from wl_xsavefile.contracts.paths import OPENIRIS_SYSTEM, XEYES_SYSTEM, SessionLayout
+from wl_xsavefile.ingest import landing, watcher
+from wl_xsavefile.ingest.watcher import Outcome, scan_once
+from wl_xsavefile.ingest.xeyes import Refusal, check_xeyes, has_eye_data
+from wl_xsavefile.schema import core, ingest, pipeline
+from wl_xsavefile.synth.recipe import CI_RECIPE, EYE_RECIPE
+from wl_xsavefile.synth.session import generate_session, write_done_marker
 
 DEEPER_SESSION = "2027-01-14_01"
 TWO_TRACKERS_WORDS = (
@@ -67,9 +67,9 @@ def test_another_sessions_files_are_refused(tmp_path):
     # The synthetic xeyes writer, called as:
     #   write_xeyes(directory, recipe, truth, drift_ppm=recipe.drift_ppm, session_in_live="2027-01-14_02")
     # where `directory` is the session's `xeyes/` folder.
-    from wl_xpreproc.synth.recipe import RECIPES
-    from wl_xpreproc.synth.timeline import build_timeline
-    from wl_xpreproc.synth.xeyes import write_xeyes
+    from wl_xsavefile.synth.recipe import RECIPES
+    from wl_xsavefile.synth.timeline import build_timeline
+    from wl_xsavefile.synth.xeyes import write_xeyes
 
     recipe = RECIPES["xeyes"]
     xeyes = tmp_path / recipe.session_id / XEYES_SYSTEM
@@ -409,8 +409,8 @@ def test_both_trackers_with_data_quarantine_the_session(landing_root):
     #   generate_session(root, RECIPES["xeyes"])   # calls write_xeyes(<session>/xeyes, recipe, truth,
     #                                              #   drift_ppm=..., session_in_live=None) and writes its DONE
     #   write_ohdpi(<session>/ohdpi, recipe, truth, drift_ppm=recipe.drift_ppm)
-    from wl_xpreproc.synth.ohdpi import write_ohdpi
-    from wl_xpreproc.synth.recipe import RECIPES
+    from wl_xsavefile.synth.ohdpi import write_ohdpi
+    from wl_xsavefile.synth.recipe import RECIPES
 
     root, prefix = landing_root
     recipe = RECIPES["xeyes"]
@@ -471,7 +471,7 @@ def test_an_xeyes_session_lands_with_its_notes(landing_root):
     #                                              #   drift_ppm=..., session_in_live=None) and writes its DONE
     # Then an `empty` recording 2 is added to recordings.json and DONE is written again over the folder, as
     # `xeyes-copy` would have written it, so DONE still covers every byte.
-    from wl_xpreproc.synth.recipe import RECIPES
+    from wl_xsavefile.synth.recipe import RECIPES
 
     root, prefix = landing_root
     recipe = RECIPES["xeyes"]
@@ -532,7 +532,7 @@ def test_notes_whose_insert_failed_land_at_the_next_scan(landing_root, monkeypat
 def test_notes_of_one_kind_in_one_place_are_stored_whole(landing_root):
     """The final review's M1: `core.EyeRecordingNote` is keyed by code and place, and both writers (landing's,
     and `Segment`'s for a recording's notes) used to keep only the first note of a kind in a place."""
-    from wl_xpreproc.eye.xeyes import Note
+    from wl_xsavefile.eye.xeyes import Note
 
     root, prefix = landing_root
     generate_session(root, CI_RECIPE)

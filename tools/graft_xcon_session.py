@@ -1,5 +1,5 @@
 """Graft a wl-xcon session folder into a synthetic sync-box session
-(`wl_xpreproc/synth/graft.py`; design spec
+(`wl_xsavefile/synth/graft.py`; design spec
 `docs/superpowers/specs/2026-12-08-nwb-reader-design.md` section 7).
 
     python tools/graft_xcon_session.py XCON_DIR OUT_ROOT [--seed N]
@@ -13,8 +13,8 @@ import argparse
 import sys
 from pathlib import Path
 
-from wl_xpreproc.synth.graft import GRAFT_RECIPE, graft, subject_of
-from wl_xpreproc.synth.recipe import SessionRecipe
+from wl_xsavefile.synth.graft import GRAFT_RECIPE, graft, subject_of
+from wl_xsavefile.synth.recipe import SessionRecipe
 
 
 def main(argv: list[str] | None = None) -> int:

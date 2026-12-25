@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 from tests.schema.test_xeyes_calibration import HOLDS_PX, N_TRIALS, _true, _with_dots
-from wl_xpreproc.contracts.paths import OPENIRIS_SYSTEM, XEYES_SYSTEM
+from wl_xsavefile.contracts.paths import OPENIRIS_SYSTEM, XEYES_SYSTEM
 
 EYES = ("left", "right")
 # The left eye's rows edited in the `coarse_marked` session, at 500 a second, far apart.
@@ -68,11 +68,11 @@ def sessions(dj_conn, prefix, tmp_path_factory):
     Deleted afterwards."""
     from tests.identities import new_animal
     from tests.schema.test_eye_populate import _land
-    from wl_xpreproc import daemon
-    from wl_xpreproc.eye.piece import eye_piece
-    from wl_xpreproc.schema import pipeline
-    from wl_xpreproc.synth.recipe import RECIPES
-    from wl_xpreproc.synth.session import generate_session
+    from wl_xsavefile import daemon
+    from wl_xsavefile.eye.piece import eye_piece
+    from wl_xsavefile.schema import pipeline
+    from wl_xsavefile.synth.recipe import RECIPES
+    from wl_xsavefile.synth.session import generate_session
 
     daemon.activate_all(prefix=prefix)
     targets = [_true(hold) for hold in HOLDS_PX]
@@ -128,7 +128,7 @@ def _labels(table, key, eye: str) -> np.ndarray:
 
 
 def _piece(sessions, name):
-    from wl_xpreproc.eye.piece import eye_piece
+    from wl_xsavefile.eye.piece import eye_piece
 
     return eye_piece(sessions[name][1], XEYES_SYSTEM, "1/0")
 
@@ -136,8 +136,8 @@ def _piece(sessions, name):
 def test_coarse_calibrates_to_the_same_degrees_as_fine(sessions):
     """Section 8: coarse is fitted from the same dots by the same model. The writer writes coarse as a fixed linear
     map of the same gaze, so the two calibrated traces agree."""
-    from wl_xpreproc.eye.calibration import apply_map
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.eye.calibration import apply_map
+    from wl_xsavefile.schema import eye
 
     key = sessions["xeyes"][0]
     assert not _eye_errors(sessions.report), _eye_errors(sessions.report)
@@ -161,7 +161,7 @@ def test_coarse_calibrates_to_the_same_degrees_as_fine(sessions):
 def test_an_openiris_session_has_no_coarse_rows(sessions):
     """Coarse is wl-xeyes' alone: an OpenIris session is calibrated and masked on its P1 - P4, and has no coarse
     row of either kind, refused or otherwise."""
-    from wl_xpreproc.schema import detect, eye
+    from wl_xsavefile.schema import detect, eye
 
     key = sessions["openiris"][0]
     assert not _eye_errors(sessions.report), _eye_errors(sessions.report)
@@ -176,7 +176,7 @@ def test_coarse_validity_follows_the_judged_coarse_mark(sessions):
     """Section 8: coarse's usable samples follow its judged mark by fine's table. A coarse sent as good and judged
     a lost P1 is withheld, and counted as feature lost; a late coarse judged good is used. Fine's own mask is the
     unedited session's: its marks were not touched."""
-    from wl_xpreproc.schema import detect
+    from wl_xsavefile.schema import detect
 
     xeyes, marked = sessions["xeyes"][0], sessions["coarse_marked"][0]
     assert not _eye_errors(sessions.report), _eye_errors(sessions.report)
@@ -200,7 +200,7 @@ def test_coarse_validity_follows_the_judged_coarse_mark(sessions):
 def test_a_coarse_dot_takes_only_rows_whose_two_coarse_marks_are_0(sessions):
     """Section 8: coarse's map is fitted from the rows where both of its marks, live and judged, are 0: the late
     row is used by the mask and not by a dot. Fine's dots read fine's marks, untouched here."""
-    from wl_xpreproc.eye.gaze import hold_inputs
+    from wl_xsavefile.eye.gaze import hold_inputs
 
     piece = _piece(sessions, "coarse_marked")
     trace, measured = hold_inputs(piece, "left", 0, 0, signal="coarse")
@@ -215,7 +215,7 @@ def test_a_coarse_dot_takes_only_rows_whose_two_coarse_marks_are_0(sessions):
 def test_detection_reads_fine_only(sessions):
     """Detection stays on fine: a session whose coarse moved by 50 px over a thousand rows is detected exactly as
     the unedited one, row for row."""
-    from wl_xpreproc.schema import detect, eye
+    from wl_xsavefile.schema import detect, eye
 
     xeyes, moved = sessions["xeyes"][0], sessions["coarse_moved"][0]
     assert not _eye_errors(sessions.report), _eye_errors(sessions.report)
@@ -250,7 +250,7 @@ def test_detection_reads_fine_only(sessions):
 def test_coarse_carries_forward_only_a_coarse_map(sessions):
     """The fallback chain is fine's, with no online map: a later session of the same animal and tracker that day,
     whose one dot refuses a fit, carries `xeyes`' coarse map, never its fine one."""
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     source, dest = sessions["xeyes"][0], sessions["carry_dest"][0]
     assert not _eye_errors(sessions.second_report), _eye_errors(sessions.second_report)
@@ -270,8 +270,8 @@ def test_each_coarse_tables_comment_names_coarse(dj_conn, prefix, module, table)
     and `information_schema` show: each coarse table's names coarse, never fine's Purkinje geometry."""
     import importlib
 
-    from wl_xpreproc import daemon
+    from wl_xsavefile import daemon
 
     daemon.activate_all(prefix=prefix)
-    comment = getattr(importlib.import_module(f"wl_xpreproc.schema.{module}"), table).heading.table_status["comment"]
+    comment = getattr(importlib.import_module(f"wl_xsavefile.schema.{module}"), table).heading.table_status["comment"]
     assert "coarse (pupil - P1)" in comment and "Purkinje" not in comment, comment

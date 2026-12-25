@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 
 from tests.responder.test_http import TOKEN, _health_ok, _request, _valid_job_payload, start_server  # noqa: F401
-from wl_xpreproc.contracts.protocol import BehaviourRequest, JobRequest
+from wl_xsavefile.contracts.protocol import BehaviourRequest, JobRequest
 
 _BEHAVIOUR = {
     "domain": "behaviour", "idempotency_key": "bhv-http-1", "task": "popout", "run_numbers": [1],
@@ -65,10 +65,10 @@ def test_neural_requests_answer_as_before(start_server):
 def test_the_server_routes_a_behaviour_request_and_translates_key_reuse(monkeypatch):
     import pytest
 
-    from wl_xpreproc.behaviour import accept as accept_module
-    from wl_xpreproc.responder import server
-    from wl_xpreproc.responder.handler import ConflictError
-    from wl_xpreproc.schema.request import KeyReuseError
+    from wl_xsavefile.behaviour import accept as accept_module
+    from wl_xsavefile.responder import server
+    from wl_xsavefile.responder.handler import ConflictError
+    from wl_xsavefile.schema.request import KeyReuseError
 
     request = BehaviourRequest.model_validate(_BEHAVIOUR)
     monkeypatch.setattr(accept_module, "accept_behaviour", lambda req, prefix: {"job": 3, "accepted": True})

@@ -7,8 +7,8 @@ import numpy as np
 import pytest
 
 from tests.xeyes_goldens import GOLDEN
-from wl_xpreproc.eye.xeyes import open_recording
-from wl_xpreproc.timebase.cross_check import CrossCheck, cross_check
+from wl_xsavefile.eye.xeyes import open_recording
+from wl_xsavefile.timebase.cross_check import CrossCheck, cross_check
 
 
 def _piece(rate: str):

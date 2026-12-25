@@ -13,7 +13,7 @@ Every test below therefore goes through the real `EyeCalibration.key_source`/
 `make()` called by hand.
 
 No `TARGET_POSITION`/`FIXATION_ACQUIRED`/`FIXATION_END` codes exist anywhere
-in `synth/timeline.py` yet -- grepped for it: nothing in `wl_xpreproc/synth/`
+in `synth/timeline.py` yet -- grepped for it: nothing in `wl_xsavefile/synth/`
 or any earlier test in this plan emits them. This file is the first to, by
 taking a normal synthetic session's own `GroundTruth.code_words` and adding
 its own, placed well inside each trial's otherwise-empty middle (clear of
@@ -31,18 +31,18 @@ import numpy as np
 
 import pytest
 
-from wl_xpreproc.eye.calibration import CalibrationModel
-from wl_xpreproc.contracts.events import (
+from wl_xsavefile.eye.calibration import CalibrationModel
+from wl_xsavefile.contracts.events import (
     Escape,
     TargetRole,
     TaskEvent,
     encode_dva,
     encode_payload,
 )
-from wl_xpreproc.synth.recipe import BlockSpec, MontageSpec, SessionRecipe, SyntheticTask
-from wl_xpreproc.synth.session import generate_session
-from wl_xpreproc.synth.syncbox import write_syncbox_log
-from wl_xpreproc.synth.timeline import CODE_WORD_SPACING_S
+from wl_xsavefile.synth.recipe import BlockSpec, MontageSpec, SessionRecipe, SyntheticTask
+from wl_xsavefile.synth.session import generate_session
+from wl_xsavefile.synth.syncbox import write_syncbox_log
+from wl_xsavefile.synth.timeline import CODE_WORD_SPACING_S
 
 TRIAL_DURATION_S = 3.0
 N_TRIALS = 4
@@ -137,7 +137,7 @@ def _frame_offsets_of(path) -> list[int]:
     """Each surviving row's own TRUE SAMPLE INDEX, read off the recording's
     frame-number column -- `frame_numbers - frame_numbers[0]`, as a plain
     list of ints."""
-    from wl_xpreproc.eye.ohdpi import read_ohdpi
+    from wl_xsavefile.eye.ohdpi import read_ohdpi
 
     numbers = read_ohdpi(path).frame_numbers
     return [int(number - numbers[0]) for number in numbers]
@@ -207,7 +207,7 @@ def _rows_for_times(session_key: dict, segment: dict, session_times) -> list[int
     """
     import pathlib
 
-    from wl_xpreproc.schema import ingest
+    from wl_xsavefile.schema import ingest
 
     session_dir = pathlib.Path((ingest.Ingestion & session_key).fetch1("session_dir"))
     offsets = _frame_offsets_of(session_dir / "ohdpi" / segment["segment_id"])
@@ -222,7 +222,7 @@ def _expected_raw_points(
     directly and averaging over the SAME row range `_row_for_time` (this
     file's own independent re-derivation, not `eye._session_time_to_row`)
     resolves each bound to."""
-    from wl_xpreproc.eye.gaze import purkinje_vector
+    from wl_xsavefile.eye.gaze import purkinje_vector
 
     path = session_dir / "ohdpi" / segment["segment_id"]
     trace = purkinje_vector(path, file_eye)
@@ -251,7 +251,7 @@ def _land(root, recipe, session_datetime, *, acquisition_systems: tuple[str, ...
     table-level presence check and a genuinely readable recording (see
     `EyeCalibration.key_source`'s own docstring).
     """
-    from wl_xpreproc.schema import core, ingest, pipeline
+    from wl_xsavefile.schema import core, ingest, pipeline
 
     session_dir = root / recipe.session_id
     session_key = {"subject": recipe.subject, "session_datetime": session_datetime}
@@ -291,7 +291,7 @@ def _land(root, recipe, session_datetime, *, acquisition_systems: tuple[str, ...
 
 @pytest.fixture(scope="module")
 def daemon_module(dj_conn, prefix):
-    from wl_xpreproc import daemon
+    from wl_xsavefile import daemon
 
     daemon.activate_all(prefix=prefix)
     return daemon
@@ -399,7 +399,7 @@ def events_not_assembled_session(daemon_module, prefix, tmp_path_factory):
     session_dir.mkdir()
     session_key = {"subject": "eyenoevt", "session_datetime": datetime.datetime(2027, 4, 7, 14, 0)}
 
-    from wl_xpreproc.schema import core, ingest, pipeline
+    from wl_xsavefile.schema import core, ingest, pipeline
 
     pipeline.lab.Lab.insert1(
         {"lab": "wl", "lab_name": "Westerberg", "address": "y", "time_zone": "UTC"},
@@ -460,7 +460,7 @@ def test_a_session_with_no_ohdpi_acquisition_system_row_is_excluded(
     of scenario. This is the first test in this file for which that
     mutation is observable: it asserts EXCLUSION, and every fixture built
     before this fix round asserted only inclusion."""
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     session_key, report = no_ohdpi_acquisition_system_session
     assert _no_eye_stage_errors(report)
@@ -474,7 +474,7 @@ def test_a_session_whose_events_never_assembled_is_excluded(events_not_assembled
     (`populate_session`/no syncbox recording) -- proving this session is
     excluded because assembly genuinely failed, not because it never
     reached the daemon at all."""
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     session_key, report = events_not_assembled_session
     assert any("populate_session" in message for message in report["errors"])
@@ -543,7 +543,7 @@ def partial_coverage_session(daemon_module, prefix, tmp_path_factory):
 def test_windows_all_outside_coverage_get_their_own_reason(
     coverage_gap_session, no_ohdpi_file_session, degenerate_session
 ):
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     session_key, _report = coverage_gap_session
     rows = (eye.EyeCalibration & session_key).to_dicts()
@@ -567,7 +567,7 @@ def test_windows_all_outside_coverage_get_their_own_reason(
 
 
 def test_a_partially_dropped_window_still_calibrates_and_says_so(partial_coverage_session):
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     session_key, _report = partial_coverage_session
     rows = (eye.EyeCalibration & session_key).to_dicts()
@@ -625,7 +625,7 @@ def test_a_combined_reason_that_would_overflow_is_bounded_and_marked(overlong_re
     existing -- and the stored `reason` must still name BOTH causes, not
     just whichever one happened to be truncated away.
     """
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     session_key, report = overlong_reason_session
     assert _no_eye_stage_errors(report)
@@ -663,7 +663,7 @@ def test_key_source_is_not_empty_for_a_landed_session(fitted_session):
     "1=0"` -- empty for every session, landed or not -- and every other test
     in this file would find zero rows without this one ever failing to say
     why."""
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     session_key, _report = fitted_session
     assert len(eye.EyeCalibration.key_source & session_key) > 0
@@ -676,7 +676,7 @@ def test_daemon_run_once_populates_both_tables(fitted_session):
     registering these two tables in `daemon._computed_tables()` (Task 9)
     and giving them a real `key_source`/`make()` (this task) actually
     cooperate end to end."""
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     session_key, report = fitted_session
     assert _no_eye_stage_errors(report)
@@ -691,7 +691,7 @@ def test_daemon_run_once_populates_both_tables(fitted_session):
 
 
 def test_a_well_conditioned_session_yields_fitted(fitted_session):
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     session_key, _report = fitted_session
     rows = (eye.EyeCalibration & session_key).to_dicts()
@@ -720,7 +720,7 @@ def test_a_well_conditioned_session_yields_fitted(fitted_session):
 
 
 def test_a_central_target_only_session_falls_through_to_refused(degenerate_session):
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     session_key, _report = degenerate_session
     rows = (eye.EyeCalibration & session_key).to_dicts()
@@ -743,7 +743,7 @@ def test_no_ohdpi_file_is_refused_with_a_distinct_reason(
 ):
     """Controller ruling D: two different causes must produce two different
     `reason` values, not one collapsed "no gaze" string."""
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     no_file_key, _report = no_ohdpi_file_session
     degenerate_key, _degenerate_report = degenerate_session
@@ -769,7 +769,7 @@ def test_no_ohdpi_file_session_gets_no_eye_quality_row_either(no_ohdpi_file_sess
     this table's schema has no way to express "checked, nothing usable" the
     way `EyeCalibration.reason` can, so a session with no aligned recording
     must stay outstanding here rather than get a fabricated zero."""
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     session_key, _report = no_ohdpi_file_session
     assert len(eye.EyeQuality.key_source & session_key) == 0
@@ -805,7 +805,7 @@ def test_carry_forward_candidate_prefers_nearest_same_day_and_a_preceding_tie(
     - the next day, `fitted` -- excluded by the "(subject, date)" scope
       alone, regardless of how close 24 hours reads as a raw delta.
     """
-    from wl_xpreproc.schema import eye, pipeline
+    from wl_xsavefile.schema import eye, pipeline
 
     subject = "eyecarry"
     pipeline.lab.Lab.insert1(
@@ -911,7 +911,7 @@ def test_count_blinks_counts_runs_and_merges_a_brief_reopening():
     file."""
     import numpy as np
 
-    from wl_xpreproc.schema.eye import _count_blinks
+    from wl_xsavefile.schema.eye import _count_blinks
 
     assert _count_blinks(np.array([], dtype=bool), 1) == 0
     assert _count_blinks(np.array([False, False, False]), 1) == 0
@@ -964,7 +964,7 @@ def round_trip_session(daemon_module, prefix, tmp_path_factory):
     production code to sample from; the targets below are built against
     where each window's raw signal REALLY is.
     """
-    from wl_xpreproc.schema import core, timebase
+    from wl_xsavefile.schema import core, timebase
 
     root = tmp_path_factory.mktemp("eyeroundtrip")
     recipe = _recipe("2027-04-09_01", "eyernd01", seed=412, include_ohdpi=True)
@@ -1011,7 +1011,7 @@ def test_a_known_affine_round_trips_through_the_fit(round_trip_session):
     to explain four different targets from ~one raw input, which is a large
     residual and a recovered map far from `true_a`, not merely "some
     residual, unchecked"."""
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     session_key, _report, true_a = round_trip_session
     row = (eye.EyeCalibration & {**session_key, "eye": "left"}).fetch1()
@@ -1040,7 +1040,7 @@ def test_block_residual_rows_are_actually_produced_and_checked(round_trip_sessio
     could have been deleted with the suite staying green. All four windows
     here land in the single RF_MAP block (`block_id=1`), so its residual
     must equal the master row's own -- not merely "a row exists"."""
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     session_key, _report, _true_a = round_trip_session
     master = (eye.EyeCalibration & {**session_key, "eye": "left"}).fetch1()
@@ -1111,9 +1111,9 @@ def gapped_round_trip_session(daemon_module, prefix, tmp_path_factory):
     """
     import warnings
 
-    from wl_xpreproc.schema import core, timebase
-    from wl_xpreproc.synth.faults import drop_ohdpi_frames
-    from wl_xpreproc.synth.ohdpi import OHDPI_FPS, OHDPI_PRE_ROLL_S, frame_count
+    from wl_xsavefile.schema import core, timebase
+    from wl_xsavefile.synth.faults import drop_ohdpi_frames
+    from wl_xsavefile.synth.ohdpi import OHDPI_FPS, OHDPI_PRE_ROLL_S, frame_count
 
     root = tmp_path_factory.mktemp("eyegaproundtrip")
     recipe = _recipe("2027-04-12_01", "eyegap01", seed=415, include_ohdpi=True)
@@ -1217,7 +1217,7 @@ def test_a_known_affine_round_trips_through_a_gapped_recording(gapped_round_trip
     recovered map would be fit against eye signal from two seconds away from
     where the target was actually held.
     """
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     session_key, _caught, true_a = gapped_round_trip_session
     row = (eye.EyeCalibration & {**session_key, "eye": "left"}).fetch1()
@@ -1272,7 +1272,7 @@ def test_the_windows_after_a_gap_sample_the_rows_the_frame_numbers_name(
     """
     import pathlib
 
-    from wl_xpreproc.schema import core, eye, ingest
+    from wl_xsavefile.schema import core, eye, ingest
 
     session_key, _caught, _true_a = gapped_round_trip_session
     session_dir = pathlib.Path((ingest.Ingestion & session_key).fetch1("session_dir"))
@@ -1321,7 +1321,7 @@ def carried_forward_session(daemon_module, prefix, tmp_path_factory):
     guarantee about the order two sessions' keys are processed in within a
     single `populate()` call.
     """
-    from wl_xpreproc.schema import core, timebase
+    from wl_xsavefile.schema import core, timebase
 
     subject = "eyecary2"
 
@@ -1383,8 +1383,8 @@ def test_carried_forward_writes_the_candidates_real_datetime(carried_forward_ses
     session_datetime rather than parsing `Calibration.carried_from`'s
     string) would have changed no test. This is the first end-to-end
     `carried_forward` row this file produces."""
-    from wl_xpreproc.eye.calibration import MAX_VALIDATION_ERROR_DEG
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.eye.calibration import MAX_VALIDATION_ERROR_DEG
+    from wl_xsavefile.schema import eye
 
     session_key_a, session_key_b, _report_b = carried_forward_session
     row = (eye.EyeCalibration & {**session_key_b, "eye": "left"}).fetch1()
@@ -1421,8 +1421,8 @@ def lossy_quality_session(daemon_module, prefix, tmp_path_factory):
     already uses (2/5 vs 4/5) -- so a hardcoded `"Left"` column read, a
     frames-vs-runs mixup, or a per-eye mixup are each independently caught.
     """
-    from wl_xpreproc.schema import core, timebase
-    from wl_xpreproc.synth.ohdpi import HEADER
+    from wl_xsavefile.schema import core, timebase
+    from wl_xsavefile.synth.ohdpi import HEADER
 
     root = tmp_path_factory.mktemp("eyelossy")
     recipe = _recipe("2027-04-11_01", "eyelossy", seed=415, include_ohdpi=True)
@@ -1459,7 +1459,7 @@ def lossy_quality_session(daemon_module, prefix, tmp_path_factory):
 
 
 def test_tracking_loss_and_blink_rate_are_real_and_discriminate_by_eye(lossy_quality_session):
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     (
         session_key,
@@ -1541,7 +1541,7 @@ def _held_gaze_recipe(
     `_fixation_words` opens, so every sampled frame is a held one and the
     window mean is the held position rather than a blend of hold and drift.
     """
-    from wl_xpreproc.synth.recipe import EyeFixationSpec
+    from wl_xsavefile.synth.recipe import EyeFixationSpec
 
     n_trials = len(holds_px)
     fixations = tuple(
@@ -1584,7 +1584,7 @@ def _held_gaze_session(
     pipeline will actually sample -- read here through `_expected_raw_points`,
     which resolves rows by this file's own independent re-derivation.
     """
-    from wl_xpreproc.schema import core, timebase
+    from wl_xsavefile.schema import core, timebase
 
     recipe = _held_gaze_recipe(session_id, subject, seed, holds_px=holds_px, task_type=task_type)
     truth = generate_session(root, recipe)
@@ -1609,7 +1609,7 @@ def _held_gaze_session(
 
     # The gaze-calibration task's code is None until wl-xtasks allocates it
     # (the paradigms piece); the pass takes the synthetic stand-in as it.
-    from wl_xpreproc.contracts import events
+    from wl_xsavefile.contracts import events
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(events, "GAZE_CALIBRATION_TASK_CODE", int(SyntheticTask.GAZE_CALIBRATION))
@@ -1632,7 +1632,7 @@ def second_order_session(daemon_module, prefix, tmp_path_factory):
 
 def test_a_grid_session_reaches_the_second_order_rung(second_order_session):
     """The rung this whole plan exists for, end to end through `make()`."""
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     session_key, report, _raw = second_order_session
     assert _no_eye_stage_errors(report)
@@ -1658,7 +1658,7 @@ def test_the_second_order_coefficients_are_numerically_recovered(second_order_se
     quantisation (~0.003 deg standard deviation), which divides by each
     term's own spread on the way into the coefficient.
     """
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     session_key, _report, _raw = second_order_session
     row = (eye.EyeCalibration & {**session_key, "eye": "left"}).fetch1()
@@ -1681,7 +1681,7 @@ def test_a_block_carrying_seven_is_not_a_calibration_block():
     were retired (2026-12-03). A block is a calibration block only by the
     gaze-calibration task's code, which is None until wl-xtasks allocates it,
     so until then no block is one by its code."""
-    from wl_xpreproc.schema.eye import is_calibration_block
+    from wl_xsavefile.schema.eye import is_calibration_block
 
     assert not is_calibration_block(7)
     assert not is_calibration_block(None)
@@ -1689,8 +1689,8 @@ def test_a_block_carrying_seven_is_not_a_calibration_block():
 
 
 def test_a_block_carrying_the_gaze_calibration_code_is_one(monkeypatch):
-    from wl_xpreproc.contracts import events
-    from wl_xpreproc.schema.eye import is_calibration_block
+    from wl_xsavefile.contracts import events
+    from wl_xsavefile.schema.eye import is_calibration_block
 
     monkeypatch.setattr(events, "GAZE_CALIBRATION_TASK_CODE", 150)
     assert is_calibration_block(150)
@@ -1703,7 +1703,7 @@ def test_a_dedicated_calibration_block_is_counted_as_one(second_order_session):
     `SyntheticTask.GAZE_CALIBRATION`, set for the pass). Every window here
     sits in a block that declares itself a calibration block, so every point
     is attributed to one and none to an incidental task fixation."""
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     session_key, _report, _raw = second_order_session
     for row in (eye.EyeCalibration & session_key).to_dicts():
@@ -1746,7 +1746,7 @@ def test_a_ring_session_lands_on_affine_with_null_quadratic_columns(ring_session
     be NULL, which is what makes `calibration_model` readable as the authority
     rather than guessable from the data.
     """
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     session_key, report, _raw = ring_session
     assert _no_eye_stage_errors(report)
@@ -1785,7 +1785,7 @@ def test_a_carried_forward_second_order_map_keeps_its_shape(daemon_module, prefi
     beside it gives: the selection logic is what is under test here, not the
     fit that produced a candidate.
     """
-    from wl_xpreproc.schema import eye, pipeline
+    from wl_xsavefile.schema import eye, pipeline
 
     subject = "eyeso2nd"
     source_datetime = datetime.datetime(2027, 4, 21, 8, 0)
@@ -1873,8 +1873,8 @@ def test_the_xcon_log_is_found_in_its_own_directory(tmp_path):
     lookup returned `None` in every test that existed and a lookup hardcoded
     to `return None` would have passed all of them.
     """
-    from wl_xpreproc.contracts.paths import XCON_DIRNAME
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.contracts.paths import XCON_DIRNAME
+    from wl_xsavefile.schema import eye
 
     log = tmp_path / XCON_DIRNAME / "session.bhv2"
     _write_walkable_bhv2(log)
@@ -1887,8 +1887,8 @@ def test_the_rig_agents_sqlite_file_is_not_the_calibration_map(tmp_path):
     search takes only `*.bhv2` and `eye_calibration.yaml` there, so it is never the map, and
     the map beside it is still found (design spec
     `2026-10-18-training-records-and-backup-clock-design.md` section 3.5)."""
-    from wl_xpreproc.contracts.paths import XCON_DIRNAME
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.contracts.paths import XCON_DIRNAME
+    from wl_xsavefile.schema import eye
 
     (tmp_path / XCON_DIRNAME).mkdir()
     (tmp_path / XCON_DIRNAME / "a-training.sqlite").write_bytes(b"SQLite format 3\x00")
@@ -1907,7 +1907,7 @@ def test_a_log_outside_the_xcon_directory_is_not_found(tmp_path):
     "no log" would stay indistinguishable from "log in the wrong place". A log
     the transfer put elsewhere is now a visibly absent one.
     """
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     _write_walkable_bhv2(tmp_path / "stray.bhv2")
     _write_walkable_bhv2(tmp_path / "ohdpi" / "misfiled.bhv2")
@@ -1919,8 +1919,8 @@ def test_a_log_outside_the_xcon_directory_is_not_found(tmp_path):
 def test_an_absent_or_empty_xcon_directory_is_an_ordinary_skip(tmp_path):
     """Neither is an error: design spec section 4.5, "a missing or unreadable
     .bhv2 is not an error"."""
-    from wl_xpreproc.contracts.paths import XCON_DIRNAME
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.contracts.paths import XCON_DIRNAME
+    from wl_xsavefile.schema import eye
 
     assert eye._find_xcon_log(tmp_path) is None
 
@@ -1931,8 +1931,8 @@ def test_an_absent_or_empty_xcon_directory_is_an_ordinary_skip(tmp_path):
 def test_the_first_log_by_name_is_taken_when_a_session_has_several(tmp_path):
     """Sorted, so the choice is stable rather than filesystem-order dependent
     -- the same guarantee the whole-tree search gave, kept."""
-    from wl_xpreproc.contracts.paths import XCON_DIRNAME
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.contracts.paths import XCON_DIRNAME
+    from wl_xsavefile.schema import eye
 
     for name in ("c.bhv2", "a.bhv2", "b.bhv2"):
         _write_walkable_bhv2(tmp_path / XCON_DIRNAME / name)
@@ -1959,8 +1959,8 @@ def test_the_xcon_log_is_found_when_it_is_the_new_format(tmp_path):
     """wl-xcon's map (HANDOVER-wl-expcontroller.md Ask 1), read by its pinned
     name `eye_calibration.yaml` beside any `*.bhv2`, in the same role-named
     directory."""
-    from wl_xpreproc.contracts.paths import XCON_DIRNAME
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.contracts.paths import XCON_DIRNAME
+    from wl_xsavefile.schema import eye
 
     log = tmp_path / XCON_DIRNAME / "eye_calibration.yaml"
     _write_xcon_yaml(log)
@@ -1973,7 +1973,7 @@ def test_a_yaml_log_outside_the_xcon_directory_is_not_found(tmp_path):
     found` proves for `.bhv2` applies identically to the new format: reading
     ONLY `XCON_DIRNAME`, with no whole-tree fallback, is the point,
     regardless of which controller wrote the stray file."""
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     _write_xcon_yaml(tmp_path / "stray.yaml")
     _write_xcon_yaml(tmp_path / "ohdpi" / "misfiled.yaml")
@@ -1986,8 +1986,8 @@ def test_a_stray_yaml_is_never_read_as_the_map(tmp_path):
     (2026-12-08); any other `.yaml` there is not the map, so it is never read
     as one, alone or beside it (design spec
     `2026-12-08-calibration-valid-frames-design.md` section 4)."""
-    from wl_xpreproc.contracts.paths import XCON_DIRNAME, XCON_MAP_FILENAME
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.contracts.paths import XCON_DIRNAME, XCON_MAP_FILENAME
+    from wl_xsavefile.schema import eye
 
     # The name wl-xcon's own writer uses and its contract test asserts
     # (wl-xcon main 293a66e1: wl_xcon/gaze.py:703, tests/test_gaze.py:851),
@@ -2004,8 +2004,8 @@ def test_a_stray_yaml_is_never_read_as_the_map(tmp_path):
 def test_the_pinned_map_wins_over_a_bhv2(tmp_path):
     """MonkeyLogic is undeployed (ADR-0005): where wl-xcon's own map is
     present it is the one read, whatever a `.bhv2` beside it is named."""
-    from wl_xpreproc.contracts.paths import XCON_DIRNAME
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.contracts.paths import XCON_DIRNAME
+    from wl_xsavefile.schema import eye
 
     _write_walkable_bhv2(tmp_path / XCON_DIRNAME / "a_session.bhv2")
     _write_xcon_yaml(tmp_path / XCON_DIRNAME / "eye_calibration.yaml")
@@ -2034,7 +2034,7 @@ _ONLINE_RIGHT_CONST = (0.002, -0.002)
 
 
 def _write_per_eye_xcon_log(session_dir, *, left: bool, right: bool) -> None:
-    from wl_xpreproc.contracts.paths import XCON_DIRNAME
+    from wl_xsavefile.contracts.paths import XCON_DIRNAME
 
     def _eye_block(const: tuple[float, float]) -> str:
         gx0, gy0 = const
@@ -2089,7 +2089,7 @@ def test_online_source_is_used_with_a_different_map_per_eye(online_per_eye_sessi
     fix: whichever eye happened to validate first, or both eyes getting one
     map neither was really fit to.
     """
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     session_key, _report = online_per_eye_session
     rows = (eye.EyeCalibration & session_key).to_dicts()
@@ -2132,7 +2132,7 @@ def test_a_single_eye_online_log_does_not_lend_its_map_to_the_other_eye(online_l
     and no earlier same-day session to carry forward from either (same
     absence `degenerate_session` itself relies on), so REFUSED is the only
     reachable outcome for it -- never `left`'s map borrowed across."""
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     session_key, _report = online_left_only_session
     rows = (eye.EyeCalibration & session_key).to_dicts()
@@ -2154,8 +2154,8 @@ def test_the_second_order_margin_is_recorded_where_the_geometry_cleared_it(
 ):
     """`calibration_model` records the verdict; this column records the
     margin. A grid session clears the 0.10 bar with room."""
-    from wl_xpreproc.eye.calibration import MIN_CONDITIONING, CalibrationModel
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.eye.calibration import MIN_CONDITIONING, CalibrationModel
+    from wl_xsavefile.schema import eye
 
     session_key, _report, _raw = second_order_session
     row = (eye.EyeCalibration & {**session_key, "eye": "left"}).fetch1()
@@ -2181,8 +2181,8 @@ def test_the_second_order_margin_shows_why_a_ring_fell_to_affine(ring_session):
     real noise does not lift it anywhere near the 0.10 threshold -- it stays
     more than an order of magnitude below.
     """
-    from wl_xpreproc.eye.calibration import MIN_CONDITIONING, CalibrationModel
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.eye.calibration import MIN_CONDITIONING, CalibrationModel
+    from wl_xsavefile.schema import eye
 
     session_key, _report, _raw = ring_session
     row = (eye.EyeCalibration & {**session_key, "eye": "left"}).fetch1()
@@ -2201,7 +2201,7 @@ def test_the_margin_is_null_below_the_point_count_rather_than_misleading(fitted_
     a healthy 0.2787 while being underdetermined outright. Storing that would
     invite reading a point-count failure as a geometry success.
     """
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     session_key, _report = fitted_session
     for row in (eye.EyeCalibration & session_key).to_dicts():
@@ -2215,7 +2215,7 @@ def test_the_margin_is_null_below_the_point_count_rather_than_misleading(fitted_
 # --- Validity criterion 4, end to end: the frame-gap window fires on a ------
 # --- stored trace, not merely inside its own unit tests ---------------------
 #
-# `wl_xpreproc/eye/detect/validity.py`'s frame-gap loop is one of OpenIrisDPI's
+# `wl_xsavefile/eye/detect/validity.py`'s frame-gap loop is one of OpenIrisDPI's
 # own five validity criteria (design spec section 2) and has been unit-tested
 # since the 2026-08-31 saccade-detection design -- but a gapped ohDPI
 # recording used to be REFUSED in `extract_ohdpi`, so `EyeValidity.make()`
@@ -2245,8 +2245,8 @@ def test_the_frame_gap_criterion_fires_on_a_stored_trace(dj_conn, prefix, gapped
     would actually raise if something were wrong, on top of covering any key
     `run_once()` left outstanding.
     """
-    from wl_xpreproc import daemon
-    from wl_xpreproc.schema import detect
+    from wl_xsavefile import daemon
+    from wl_xsavefile.schema import detect
 
     daemon.run_once(prefix=prefix)
     detect.EyeValidity.populate(gapped_session, suppress_errors=False)
@@ -2273,7 +2273,7 @@ def test_the_frame_gap_criterion_is_silent_on_a_clean_session(dj_conn, prefix, f
     session`/`test_daemon_run_once_populates_both_tables` above rely on it
     reaching `EyeCalibration`/`EyeQuality`.
     """
-    from wl_xpreproc.schema import detect
+    from wl_xsavefile.schema import detect
 
     session_key, _report = fitted_session
     detect.EyeValidity.populate(session_key, suppress_errors=False)
@@ -2305,7 +2305,7 @@ def _apply_lossy_affine(raw) -> tuple[float, float]:
 def _lose_rows(session_dir, file_eye: str, rows) -> None:
     """The tracker losing `file_eye` at `rows`, as OpenIrisDPI writes a
     blink: the pupil not found, and P1 at 0."""
-    from wl_xpreproc.synth.ohdpi import HEADER
+    from wl_xsavefile.synth.ohdpi import HEADER
 
     (path,) = (session_dir / "ohdpi").glob("*.txt")
     columns = [HEADER.index(f"{file_eye}{name}") for name in ("PupilWidth", "PupilHeight", "CR1X", "CR1Y")]
@@ -2348,7 +2348,7 @@ def lossy_holds_session(daemon_module, prefix, tmp_path_factory):
 
 
 def test_a_blink_inside_a_hold_does_not_move_its_point(lossy_holds_session):
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     session_key, report, _raw = lossy_holds_session
     assert _no_eye_stage_errors(report)
@@ -2362,7 +2362,7 @@ def test_a_blink_inside_a_hold_does_not_move_its_point(lossy_holds_session):
 
 
 def test_a_hold_mostly_lost_is_dropped_and_counted(lossy_holds_session):
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     session_key, _report, _raw = lossy_holds_session
     row = (eye.EyeCalibration & {**session_key, "eye": "left"}).fetch1()
@@ -2373,7 +2373,7 @@ def test_a_hold_mostly_lost_is_dropped_and_counted(lossy_holds_session):
 
 
 def test_each_eye_is_judged_on_its_own_loss(lossy_holds_session):
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     session_key, _report, _raw = lossy_holds_session
     right = (eye.EyeCalibration & {**session_key, "eye": "right"}).fetch1()
@@ -2386,7 +2386,7 @@ def test_each_eye_is_judged_on_its_own_loss(lossy_holds_session):
 
 
 def test_the_loss_note_joins_the_coverage_note_within_the_column():
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     reason = eye._combine_reason("x" * 248, eye._dropped_note(2, 5, 1, 3))
 
@@ -2404,7 +2404,7 @@ def test_the_loss_note_joins_the_coverage_note_within_the_column():
 def test_an_eye_losing_every_hold_is_refused_in_words_that_count_them():
     """One hold or several, and the coverage drop beside it kept (the final
     review of fix/calibration-valid-frames, Review Focus 5)."""
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     assert eye._every_hold_lost_reason(1, 0, 4) == (
         "1 fixation window named a target, but it lost more than half its frames to tracking loss or blinks")

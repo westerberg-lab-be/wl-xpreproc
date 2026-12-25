@@ -11,7 +11,7 @@ from tests.positions import land, passed
 
 @pytest.fixture(scope="module")
 def daemon_module(dj_conn, prefix):
-    from wl_xpreproc import daemon
+    from wl_xsavefile import daemon
 
     daemon.activate_all(prefix=prefix)
     return daemon
@@ -26,7 +26,7 @@ def _landed(tmp_path_factory, systems=("syncbox", "spikeglx"), **update) -> dict
 def _folder(key):
     from pathlib import Path
 
-    from wl_xpreproc.schema import ingest
+    from wl_xsavefile.schema import ingest
 
     return Path((ingest.Ingestion & key).fetch1("session_dir"))
 
@@ -46,14 +46,14 @@ def _silence(key) -> None:
 
 
 def _headers(key) -> list[tuple]:
-    from wl_xpreproc.schema import core
+    from wl_xsavefile.schema import core
 
     return [(row["file_path"], row["sample_rate_hz"], row["ai_termination"])
             for row in (core.NidqHeader & key).to_dicts(order_by="file_path")]
 
 
 def test_each_ni_files_header_is_stored_when_it_is_scanned(daemon_module, prefix, tmp_path_factory):
-    from wl_xpreproc.schema import core
+    from wl_xsavefile.schema import core
 
     key = _landed(tmp_path_factory)
     _state(key, niAiTermination="RSE")
@@ -64,7 +64,7 @@ def test_each_ni_files_header_is_stored_when_it_is_scanned(daemon_module, prefix
 
 def test_a_header_is_stored_for_a_file_no_clock_places(daemon_module, prefix, tmp_path_factory):
     """A file refused for its timing is still one the card recorded, and it is scanned again on each pass."""
-    from wl_xpreproc.schema import core
+    from wl_xsavefile.schema import core
 
     key = _landed(tmp_path_factory)
     _silence(key)
@@ -81,7 +81,7 @@ def test_a_header_is_stored_for_a_file_no_clock_places(daemon_module, prefix, tm
 
 def _real(key) -> None:
     """The session as one the rig recorded: the generator marks its own."""
-    from wl_xpreproc.schema import ingest
+    from wl_xsavefile.schema import ingest
 
     ingest.Ingestion.update1({**key, "synthetic": 0})
 
@@ -92,8 +92,8 @@ def _remove(key, pattern: str) -> None:
 
 
 def _ni_flags(key) -> list[str]:
-    from wl_xpreproc.listing.entry import session_entry
-    from wl_xpreproc.timebase.ni_checks import CODES
+    from wl_xsavefile.listing.entry import session_entry
+    from wl_xsavefile.timebase.ni_checks import CODES
 
     return [flag["code"] for flag in session_entry(key)["flags"] if flag["code"] in CODES]
 
@@ -104,7 +104,7 @@ def sessions(daemon_module, prefix, tmp_path_factory):
     their rows change after the pass, so the next module's pass would list them again among its own."""
     import datetime
 
-    from wl_xpreproc.schema import core, ingest, pipeline
+    from wl_xsavefile.schema import core, ingest, pipeline
 
     ephys, behaviour = ("syncbox", "spikeglx"), ("syncbox",)
     keys = {name: _landed(tmp_path_factory, systems) for name, systems in {
@@ -141,7 +141,7 @@ def test_the_flags_outlive_the_files_and_wait_for_the_timing(sessions):
     """Both are read from stored rows: a freed folder keeps its flags, and a session nobody timed has none."""
     import shutil
 
-    from wl_xpreproc.schema import timebase
+    from wl_xsavefile.schema import timebase
 
     shutil.rmtree(_folder(sessions["differential"]))
     assert _ni_flags(sessions["differential"]) == ["ni_termination_not_nrse", "ni_rate_unexpected"]
@@ -150,7 +150,7 @@ def test_the_flags_outlive_the_files_and_wait_for_the_timing(sessions):
 
 
 def test_none_of_it_moves_the_tier(sessions):
-    from wl_xpreproc.schema import timebase
+    from wl_xsavefile.schema import timebase
 
     tiers = {name: (timebase.TimingProvenance & sessions[name]).fetch1("tier")
              for name in ("nrse", "differential", "synthetic", "behaviour", "synthetic_behaviour")}
@@ -161,8 +161,8 @@ def test_none_of_it_moves_the_tier(sessions):
 def test_the_daily_report_names_them_for_a_week(sessions, prefix, tmp_path):
     import datetime
 
-    from wl_xpreproc.cli.report import build_report
-    from wl_xpreproc.schema import ingest
+    from wl_xsavefile.cli.report import build_report
+    from wl_xsavefile.schema import ingest
 
     now = datetime.datetime(2024, 6, 1, 12, tzinfo=datetime.UTC)
     names = ("differential", "behaviour", "synthetic_behaviour", "kiosk")
@@ -176,7 +176,7 @@ def test_the_daily_report_names_them_for_a_week(sessions, prefix, tmp_path):
 
     missing = section("Sessions with no nidq file", now)
     assert [name for name in names if sessions[name]["subject"] in missing] == ["behaviour"]
-    assert "is not picked up yet: keep it with the session" in missing and "wlxpp" not in missing
+    assert "is not picked up yet: keep it with the session" in missing and "wlxsf" not in missing
     settings = section("NI card settings to check", now)
     assert [name for name in names if sessions[name]["subject"] in settings] == ["differential"]
     assert "Differential" in settings

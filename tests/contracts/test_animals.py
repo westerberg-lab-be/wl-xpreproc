@@ -8,7 +8,7 @@ from __future__ import annotations
 def test_an_animal_id_lowercases_a_to_z_only():
     """wl-xcon's `animals.animal_id` (681cf1be): "the name with A to Z
     lowercased, every other character as it is"."""
-    from wl_xpreproc.contracts.animals import animal_id
+    from wl_xsavefile.contracts.animals import animal_id
 
     assert animal_id("Ziggy") == "ziggy"
     assert animal_id("A") == "a"
@@ -16,7 +16,7 @@ def test_an_animal_id_lowercases_a_to_z_only():
 
 
 def test_a_folder_spelling_is_the_same_animal_as_its_id():
-    from wl_xpreproc.contracts.animals import same_animal
+    from wl_xsavefile.contracts.animals import same_animal
 
     assert same_animal("Ziggy", "ziggy")
     assert same_animal("ziggy", "ziggy")

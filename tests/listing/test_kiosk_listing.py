@@ -19,7 +19,7 @@ LAB_DAY = DAY + datetime.timedelta(days=1)
 
 
 def test_a_kiosk_day_names_its_session_day_and_others():
-    from wl_xpreproc.listing.entry import build_entry
+    from wl_xsavefile.listing.entry import build_entry
 
     entry = build_entry(_facts(kiosk={"session_id": "2024-03-09_07", "lab_day": "2024-03-10",
                                       "others": ["monkA", "monkC"]}))
@@ -38,8 +38,8 @@ def test_a_kiosk_day_lists_its_cut_counts_and_shortfall():
     (the final review's I3, the controller's ruling): the cut's counts, and
     the files a shortfall declared final names, which the listing's own
     model accepts."""
-    from wl_xpreproc.contracts.protocol import SessionListing
-    from wl_xpreproc.listing.entry import build_entry
+    from wl_xsavefile.contracts.protocol import SessionListing
+    from wl_xsavefile.listing.entry import build_entry
 
     kiosk = {"session_id": "2024-03-09_07", "lab_day": "2024-03-10", "others": ["monkA"], "counts": COUNTS,
              "behind": ["controls.jsonl", "trials.jsonl"]}
@@ -51,8 +51,8 @@ def test_a_kiosk_day_lists_its_cut_counts_and_shortfall():
 
 
 def test_a_rig_session_has_no_kiosk_key():
-    from wl_xpreproc.contracts.protocol import SessionListing
-    from wl_xpreproc.listing.entry import build_entry
+    from wl_xsavefile.contracts.protocol import SessionListing
+    from wl_xsavefile.listing.entry import build_entry
 
     entry = build_entry(_facts())
     assert "kiosk" not in entry
@@ -63,7 +63,7 @@ def test_a_rig_session_has_no_kiosk_key():
 
 def test_a_rig_entry_is_what_it_was_before_the_kiosk_field():
     """The keys a rig entry had at the base commit e327687c."""
-    from wl_xpreproc.listing.entry import build_entry
+    from wl_xsavefile.listing.entry import build_entry
 
     assert sorted(build_entry(_facts())) == sorted([
         "accepted_warnings", "calibration", "clock", "demo", "flags", "montages", "positions_seq",
@@ -75,7 +75,7 @@ def test_a_rig_entry_is_what_it_was_before_the_kiosk_field():
 def test_a_kiosk_days_warning_lists_its_actors_kind_only():
     """A staff member's name or account is never published: the listing leaves
     them out of a kiosk day whatever the table holds."""
-    from wl_xpreproc.listing.entry import build_entry
+    from wl_xsavefile.listing.entry import build_entry
 
     facts = _facts(rig_session=_SESSION_RECORD, warnings=[
         _accepted(1, "head-free", by_kind="member", by_name="staff-1", by_account="acct-staff-1")],
@@ -87,7 +87,7 @@ def test_a_kiosk_days_warning_lists_its_actors_kind_only():
 
 @pytest.fixture(scope="module")
 def daemon_module(dj_conn, prefix):
-    from wl_xpreproc import daemon
+    from wl_xsavefile import daemon
 
     daemon.activate_all(prefix=prefix)
     return daemon
@@ -97,11 +97,11 @@ def test_a_landed_kiosk_day_lists_its_others_and_no_staff_name(daemon_module, pr
     """Two animals over two lab days: each day's entry names the kiosk
     session, its own lab day, and the other animal once (not once per day)."""
     from tests.schema.frozen_cases import kiosk_spec, land_kiosk
-    from wl_xpreproc.contracts.animals import animal_id
-    from wl_xpreproc.contracts.kiosk import read_kiosk_day
-    from wl_xpreproc.listing.entry import session_entry
-    from wl_xpreproc.schema import events, ingest
-    from wl_xpreproc.synth.kiosk import STAFF
+    from wl_xsavefile.contracts.animals import animal_id
+    from wl_xsavefile.contracts.kiosk import read_kiosk_day
+    from wl_xsavefile.listing.entry import session_entry
+    from wl_xsavefile.schema import events, ingest
+    from wl_xsavefile.synth.kiosk import STAFF
 
     first, second, drinker = (new_animal().subject for _ in range(3))
     spec = kiosk_spec(first, second, drinker, DAY)
@@ -126,8 +126,8 @@ def test_a_kiosk_day_whose_landed_folder_is_freed_still_lists(daemon_module, pre
     import shutil
 
     from tests.schema.frozen_cases import kiosk_spec, land_kiosk
-    from wl_xpreproc.listing.entry import gather_all, session_entry
-    from wl_xpreproc.schema import ingest
+    from wl_xsavefile.listing.entry import gather_all, session_entry
+    from wl_xsavefile.schema import ingest
 
     first, second, drinker = (new_animal().subject for _ in range(3))
     spec = kiosk_spec(first, second, drinker, DAY)

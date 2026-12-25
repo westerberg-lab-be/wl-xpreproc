@@ -6,18 +6,18 @@ from __future__ import annotations
 import pytest
 
 from tests.identities import new_animal
-from wl_xpreproc.contracts.manifest import SessionManifest
-from wl_xpreproc.contracts.paths import SessionLayout
+from wl_xsavefile.contracts.manifest import SessionManifest
+from wl_xsavefile.contracts.paths import SessionLayout
 
 
 @pytest.mark.parametrize("synthetic", [True, False])
 def test_landing_stores_what_the_manifest_says(tmp_path, dj_conn, prefix, synthetic):
-    from wl_xpreproc import daemon
-    from wl_xpreproc.ingest import landing
-    from wl_xpreproc.ingest.watcher import scan_once
-    from wl_xpreproc.schema import ingest, pipeline
-    from wl_xpreproc.synth.recipe import CI_RECIPE
-    from wl_xpreproc.synth.session import generate_session
+    from wl_xsavefile import daemon
+    from wl_xsavefile.ingest import landing
+    from wl_xsavefile.ingest.watcher import scan_once
+    from wl_xsavefile.schema import ingest, pipeline
+    from wl_xsavefile.synth.recipe import CI_RECIPE
+    from wl_xsavefile.synth.session import generate_session
 
     daemon.activate_all(prefix=prefix)
     recipe = CI_RECIPE.model_copy(update={"subject": new_animal().subject, "systems": ("syncbox",)})
@@ -37,8 +37,8 @@ def test_landing_stores_what_the_manifest_says(tmp_path, dj_conn, prefix, synthe
 
 
 def test_a_synthetic_kiosk_says_so_too(tmp_path):
-    from wl_xpreproc.contracts.paths import MANIFEST_FILENAME
-    from wl_xpreproc.synth.kiosk import KIOSK_SPEC, write_kiosk_session
+    from wl_xsavefile.contracts.paths import MANIFEST_FILENAME
+    from wl_xsavefile.synth.kiosk import KIOSK_SPEC, write_kiosk_session
 
     write_kiosk_session(tmp_path, KIOSK_SPEC)
     manifests = [SessionManifest.from_yaml(path.read_text(encoding="utf-8"))

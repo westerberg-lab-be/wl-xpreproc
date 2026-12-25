@@ -6,10 +6,10 @@ from __future__ import annotations
 import pytest
 import yaml
 
-from wl_xpreproc.contracts.kiosk import KIOSK_ANIMALS_DIRNAME, KIOSK_DIRNAME
-from wl_xpreproc.contracts.paths import MANIFEST_FILENAME
-from wl_xpreproc.ingest.kiosk import animal_dirs, check_animal, kiosk_folders, unlisted_files
-from wl_xpreproc.synth.kiosk import KIOSK_SPEC, write_kiosk_session
+from wl_xsavefile.contracts.kiosk import KIOSK_ANIMALS_DIRNAME, KIOSK_DIRNAME
+from wl_xsavefile.contracts.paths import MANIFEST_FILENAME
+from wl_xsavefile.ingest.kiosk import animal_dirs, check_animal, kiosk_folders, unlisted_files
+from wl_xsavefile.synth.kiosk import KIOSK_SPEC, write_kiosk_session
 
 
 def _kiosk(tmp_path):

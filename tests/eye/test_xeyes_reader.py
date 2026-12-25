@@ -20,10 +20,10 @@ import numpy as np
 import pytest
 
 from tests.xeyes_goldens import GOLDEN, V1_CASES, WHAT
-from wl_xpreproc.contracts.paths import XEYES_SYSTEM
-from wl_xpreproc.eye import xeyes
-from wl_xpreproc.eye.ohdpi import FrameGap
-from wl_xpreproc.eye.xeyes import (
+from wl_xsavefile.contracts.paths import XEYES_SYSTEM
+from wl_xsavefile.eye import xeyes
+from wl_xsavefile.eye.ohdpi import FrameGap
+from wl_xsavefile.eye.xeyes import (
     BARCODE_UNKNOWN,
     CLOCK_TRUSTED,
     DOUBTED_NS,
@@ -993,7 +993,7 @@ def test_a_damaged_line_in_events_jsonl_is_a_note_in_wl_xeyes_words(tmp_path):
 def test_notes_of_one_kind_in_one_place_are_one_note_with_every_text():
     """The final review's M1: `core.EyeRecordingNote` is keyed by code and place, so the recorder's three kinds
     of loss, or two damaged lines, in one recording would keep only the first. They are joined into one."""
-    from wl_xpreproc.eye.xeyes import joined_notes
+    from wl_xsavefile.eye.xeyes import joined_notes
 
     notes = [("lost_while_recording", "recording 1", "lost while recording: 3 events or settings' changes"),
              ("events_damaged", "recording 1", "events.jsonl: line 3 is damaged"),
@@ -1010,7 +1010,7 @@ def test_notes_of_one_kind_in_one_place_are_one_note_with_every_text():
 
 
 def test_notes_that_do_not_fit_say_how_many_more_there_were():
-    from wl_xpreproc.eye.xeyes import joined_notes
+    from wl_xsavefile.eye.xeyes import joined_notes
 
     texts = [f"events.jsonl: line {n} is damaged" for n in range(1, 101)]  # 30 to 32 characters each
     ((code, where, text),) = joined_notes([("events_damaged", "recording 1", t) for t in texts], 200)
@@ -1558,7 +1558,7 @@ def _restarted(seed: int, n: int = 600):
 def test_holes_among_jumps_misses_and_clocks_set_are_found_where_an_eye_shows_them(seed):
     """Every hole is found with its size. It moves past its row only over rows neither eye tells of; and a hole is
     lost only where no eye kept its footing across it."""
-    from wl_xpreproc.eye.xeyes import ClockSaid
+    from wl_xsavefile.eye.xeyes import ClockSaid
 
     rows, said, holes = _restarted(seed)
     found = piece_holes(rows, {eye: ClockSaid(again=tuple(sorted(named))) for eye, named in said.items()})

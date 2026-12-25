@@ -18,7 +18,7 @@ def _activation(tmp_path, subject: str, prefix: str) -> dict:
 
 
 def _job(key: dict) -> dict:
-    from wl_xpreproc.schema import behaviour
+    from wl_xsavefile.schema import behaviour
 
     behaviour.BehaviourJob.insert1({**key, "origin": "auto", "tree": "live", "state": "waiting",
                                     "requested_at": _NOW})
@@ -26,14 +26,14 @@ def _job(key: dict) -> dict:
 
 
 def test_the_behaviour_schema_is_swept():
-    from wl_xpreproc import daemon
+    from wl_xsavefile import daemon
 
     assert "behaviour" in {name for name, _schema in daemon._project_schemas()}
 
 
 def test_a_result_belongs_to_one_job(dj_conn, prefix):
-    from wl_xpreproc import daemon
-    from wl_xpreproc.schema import behaviour
+    from wl_xsavefile import daemon
+    from wl_xsavefile.schema import behaviour
 
     daemon.activate_all(prefix=prefix)
     with pytest.raises(dj.errors.IntegrityError):
@@ -42,8 +42,8 @@ def test_a_result_belongs_to_one_job(dj_conn, prefix):
 
 
 def test_result_ids_only_increase(dj_conn, prefix, tmp_path):
-    from wl_xpreproc import daemon
-    from wl_xpreproc.schema import behaviour
+    from wl_xsavefile import daemon
+    from wl_xsavefile.schema import behaviour
 
     daemon.activate_all(prefix=prefix)
     job = _job(_activation(tmp_path, "bhvtab1", prefix))

@@ -10,9 +10,9 @@ import pytest
 from wl_sync.barcode import FRAME_US, decode_edges
 
 from tests.xeyes_goldens import GOLDEN, V1_CASES, WHAT
-from wl_xpreproc.contracts.paths import SYSTEMS, XEYES_SYSTEM
-from wl_xpreproc.eye.xeyes import PieceRefused, XeyesUnreadable, open_recording
-from wl_xpreproc.timebase.extract import (
+from wl_xsavefile.contracts.paths import SYSTEMS, XEYES_SYSTEM
+from wl_xsavefile.eye.xeyes import PieceRefused, XeyesUnreadable, open_recording
+from wl_xsavefile.timebase.extract import (
     EXTRACTORS,
     BitStream,
     barcode_clear_of_gaps,
@@ -21,7 +21,7 @@ from wl_xpreproc.timebase.extract import (
     hold_unknown,
     read_at_us,
 )
-from wl_xpreproc.timebase.segments import scan_recording
+from wl_xsavefile.timebase.segments import scan_recording
 
 
 @pytest.mark.parametrize(("rate", "period_us"), [("1000", 1000), ("500", 2000)])
@@ -82,7 +82,7 @@ def test_read_at_null_is_no_shift_and_a_value_shifts_the_edges():
 
 
 def test_the_read_at_shifts_every_edge(tmp_path, monkeypatch):
-    from wl_xpreproc.timebase import extract
+    from wl_xsavefile.timebase import extract
     base = extract_xeyes(GOLDEN["1000"] / "1" / "0")
     monkeypatch.setattr(extract, "read_at_us", lambda barcode: 1500)
     shifted = extract_xeyes(GOLDEN["1000"] / "1" / "0")

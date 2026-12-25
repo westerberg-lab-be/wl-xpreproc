@@ -22,8 +22,8 @@ def purge_planted() -> None:
     them, and every behaviour request."""
     if not _PLANTED:
         return
-    from wl_xpreproc.schema import pipeline, request
-    from wl_xpreproc.schema import nwb as nwb_schema
+    from wl_xsavefile.schema import pipeline, request
+    from wl_xsavefile.schema import nwb as nwb_schema
 
     subjects = [{"subject": subject} for subject in _PLANTED]
     (nwb_schema.NwbFile & subjects).delete(prompt=False)
@@ -57,10 +57,10 @@ def placed_canonical(
     the start row's `task`), with `task_files` (run number -> `task_file`)
     where given. Placed on the slow share under `share_root` unless
     `placed` is False. Returns the activation key."""
-    from wl_xpreproc import daemon
-    from wl_xpreproc.nwb.publish import insert_change
-    from wl_xpreproc.schema import core, pipeline, request
-    from wl_xpreproc.schema import nwb as nwb_schema
+    from wl_xsavefile import daemon
+    from wl_xsavefile.nwb.publish import insert_change
+    from wl_xsavefile.schema import core, pipeline, request
+    from wl_xsavefile.schema import nwb as nwb_schema
 
     daemon.activate_all(prefix=prefix)
     if subject not in _PLANTED:
@@ -109,7 +109,7 @@ def finished_result(key: dict, *, root: Path, files: dict[str, bytes], refused: 
 
     import datajoint as dj
 
-    from wl_xpreproc.schema import behaviour, request
+    from wl_xsavefile.schema import behaviour, request
 
     behaviour.BehaviourJob.insert1({**key, "origin": origin, "task": task, "tree": "live", "state": "finished",
                                     "requested_at": NOW, "started_at": NOW, "finished_at": NOW})

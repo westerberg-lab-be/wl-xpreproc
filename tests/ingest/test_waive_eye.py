@@ -1,4 +1,4 @@
-"""`wlxpp waive-eye` on a session landing refuses (design spec `2026-12-23-eye-waiver-design.md` sections 3 and 4): a
+"""`wlxsf waive-eye` on a session landing refuses (design spec `2026-12-23-eye-waiver-design.md` sections 3 and 4): a
 wl-xeyes folder that cannot be read quarantines its session, and a person can land it without the eye tracker."""
 
 from __future__ import annotations
@@ -9,14 +9,14 @@ import json
 import pytest
 
 from tests.identities import new_animal
-from wl_xpreproc.contracts.paths import OPENIRIS_SYSTEM, XEYES_SYSTEM, SessionLayout
-from wl_xpreproc.eye import waiver
-from wl_xpreproc.ingest import landing
-from wl_xpreproc.ingest.watcher import Outcome, scan_once
-from wl_xpreproc.ingest.xeyes import check_xeyes
-from wl_xpreproc.schema import core, ingest, pipeline
-from wl_xpreproc.synth.recipe import RECIPES
-from wl_xpreproc.synth.session import generate_session, write_done_marker
+from wl_xsavefile.contracts.paths import OPENIRIS_SYSTEM, XEYES_SYSTEM, SessionLayout
+from wl_xsavefile.eye import waiver
+from wl_xsavefile.ingest import landing
+from wl_xsavefile.ingest.watcher import Outcome, scan_once
+from wl_xsavefile.ingest.xeyes import check_xeyes
+from wl_xsavefile.schema import core, ingest, pipeline
+from wl_xsavefile.synth.recipe import RECIPES
+from wl_xsavefile.synth.session import generate_session, write_done_marker
 
 FINISHED = datetime.datetime(2027, 3, 14, 10, tzinfo=datetime.UTC)
 
@@ -25,7 +25,7 @@ FINISHED = datetime.datetime(2027, 3, 14, 10, tzinfo=datetime.UTC)
 def held(tmp_path, dj_conn, prefix):
     """A wl-xeyes session whose `recordings.json` names a format this code does not read, though its one recording
     could be read alone: `(root, layout, key, prefix)`. What it lands is deleted afterwards."""
-    from wl_xpreproc import daemon
+    from wl_xsavefile import daemon
 
     daemon.activate_all(prefix=prefix)
     recipe = RECIPES["xeyes"].model_copy(update={"subject": new_animal().subject})
@@ -40,7 +40,7 @@ def held(tmp_path, dj_conn, prefix):
 
 
 def _manifest(layout):
-    from wl_xpreproc.contracts.manifest import SessionManifest
+    from wl_xsavefile.contracts.manifest import SessionManifest
 
     return SessionManifest.from_yaml(layout.manifest_path.read_text(encoding="utf-8"))
 
@@ -69,7 +69,7 @@ def _store(key, layout, words):
 
 
 def test_a_waived_folder_lands_and_no_piece_in_it_is_used(held):
-    from wl_xpreproc.schema import eye, timebase
+    from wl_xsavefile.schema import eye, timebase
 
     root, layout, key, prefix = held
     assert _outcome(root, layout, prefix) is Outcome.QUARANTINED
@@ -94,7 +94,7 @@ def test_a_folder_waived_in_other_words_stays_quarantined(held):
 
 def test_a_waived_folder_that_can_be_read_again_is_used(held):
     """Spec section 8: the waiver covers nothing then, and stays as history."""
-    from wl_xpreproc.schema import eye
+    from wl_xsavefile.schema import eye
 
     root, layout, key, prefix = held
     _store(key, layout, _words(layout))
@@ -107,7 +107,7 @@ def test_a_waived_folder_that_can_be_read_again_is_used(held):
 
 
 def _waive(layout, prefix, **update):
-    from wl_xpreproc.ingest.waive_eye import waive_eye
+    from wl_xsavefile.ingest.waive_eye import waive_eye
 
     return waive_eye(layout.dir, **{"actor": "J. W.", "reason": "the tracker's disk failed", "prefix": prefix,
                                     **update})
@@ -115,7 +115,7 @@ def _waive(layout, prefix, **update):
 
 def _refused(layout, key, prefix) -> str:
     """The words the command refuses in, having stored and landed nothing."""
-    from wl_xpreproc.ingest.without import Refused
+    from wl_xsavefile.ingest.without import Refused
 
     with pytest.raises(Refused) as raised:
         _waive(layout, prefix)
@@ -151,8 +151,8 @@ def test_another_sessions_folder_is_not_waived(held):
 
 
 def test_two_trackers_are_not_waived(held):
-    from wl_xpreproc.synth.ohdpi import write_ohdpi
-    from wl_xpreproc.synth.timeline import build_timeline
+    from wl_xsavefile.synth.ohdpi import write_ohdpi
+    from wl_xsavefile.synth.timeline import build_timeline
 
     _root, layout, key, prefix = held
     layout.system_dir(OPENIRIS_SYSTEM).mkdir()
@@ -173,7 +173,7 @@ def test_a_folder_that_is_not_there_is_refused(held):
 
 def test_a_session_that_still_does_not_land_says_why(held, capsys):
     """The final review's M2: the waiver is stored, and something else quarantines the session."""
-    from wl_xpreproc.cli.main import main
+    from wl_xsavefile.cli.main import main
 
     _root, layout, key, prefix = held
     victim = next(path for path in sorted(layout.system_dir("spikeglx").rglob("*.bin")))
@@ -187,7 +187,7 @@ def test_a_session_that_still_does_not_land_says_why(held, capsys):
 
 def test_two_waivers_in_the_same_second_are_one(held, monkeypatch):
     """The final review's M6: neither command saw the other's row."""
-    from wl_xpreproc.ingest import waive_eye as module
+    from wl_xsavefile.ingest import waive_eye as module
 
     _root, layout, key, prefix = held
     at = datetime.datetime(2026, 12, 23, 11, 30, 5, tzinfo=datetime.UTC)
@@ -199,7 +199,7 @@ def test_two_waivers_in_the_same_second_are_one(held, monkeypatch):
 
 
 def test_the_command_line_says_what_it_waived(held, capsys):
-    from wl_xpreproc.cli.main import main
+    from wl_xsavefile.cli.main import main
 
     _root, layout, key, prefix = held
     args = ["waive-eye", "--session", str(layout.dir), "--actor", "J. W.", "--reason", "r", "--prefix", prefix]

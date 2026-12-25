@@ -22,9 +22,9 @@ COMMITS = {"wl_xeval": "e" * 40, "wl_xtasks": "t" * 40, "wl_xcon": "c" * 40, "wl
 def stage_setting(tmp_path, monkeypatch):
     """`(config, ran)`: `ran` lists the subject of each job `run_job` was
     handed, in order."""
-    from wl_xpreproc.behaviour import stage
-    from wl_xpreproc.behaviour.code import BehaviourConfig, Code
-    from wl_xpreproc.nwb.publish import Share
+    from wl_xsavefile.behaviour import stage
+    from wl_xsavefile.behaviour.code import BehaviourConfig, Code
+    from wl_xsavefile.nwb.publish import Share
 
     ran: list[str] = []
     code = Code(wlxe=tmp_path / "wlxe", xtasks=tmp_path, library=tmp_path / "library.bib", commits=COMMITS)
@@ -32,7 +32,7 @@ def stage_setting(tmp_path, monkeypatch):
 
     def run_job(job, config, code, prefix):
         # As the real one does: its results and the job's finish together.
-        from wl_xpreproc.schema import behaviour
+        from wl_xsavefile.schema import behaviour
 
         ran.append(job["subject"])
         behaviour.BehaviourJob.update1({"job_id": job["job_id"], "state": "finished"})
@@ -44,7 +44,7 @@ def stage_setting(tmp_path, monkeypatch):
 
 
 def _jobs(subjects) -> list[dict]:
-    from wl_xpreproc.schema import behaviour
+    from wl_xsavefile.schema import behaviour
 
     return (behaviour.BehaviourJob & [{"subject": s} for s in subjects]).to_dicts(order_by="job_id")
 
@@ -54,7 +54,7 @@ def _placed(subject, prefix, config, **kwargs):
 
 
 def test_auto_jobs_are_queued_once_per_canonical_oldest_first(dj_conn, prefix, stage_setting):
-    from wl_xpreproc.behaviour.stage import queue_auto, run_stage
+    from wl_xsavefile.behaviour.stage import queue_auto, run_stage
 
     config, ran = stage_setting
     for subject, day in (("bhvstg2", 7), ("bhvstg1", 5), ("bhvstg3", 9)):
@@ -76,15 +76,15 @@ def test_auto_jobs_are_queued_once_per_canonical_oldest_first(dj_conn, prefix, s
 
 
 def test_an_auto_key_is_the_files_own(dj_conn, prefix, stage_setting):
-    from wl_xpreproc.behaviour.stage import auto_key
-    from wl_xpreproc.schema import behaviour
+    from wl_xsavefile.behaviour.stage import auto_key
+    from wl_xsavefile.schema import behaviour
 
     config, _ran = stage_setting
     key = _placed("bhvstgk", prefix, config)
     assert auto_key(key) == "auto-behaviour-bhvstgk-20270105T090000-1-1"
     long = {**key, "subject": "s" * 60}
     assert len(auto_key(long)) == 64 and auto_key(long) != auto_key({**long, "activation_id": 2})
-    from wl_xpreproc.behaviour.stage import queue_auto
+    from wl_xsavefile.behaviour.stage import queue_auto
 
     queue_auto(prefix=prefix)
     [job] = _jobs(["bhvstgk"])
@@ -93,8 +93,8 @@ def test_an_auto_key_is_the_files_own(dj_conn, prefix, stage_setting):
 
 def test_a_job_left_running_by_a_crash_waits_again(dj_conn, prefix, stage_setting):
     """Review Focus 1."""
-    from wl_xpreproc.behaviour.stage import queue_auto, run_stage
-    from wl_xpreproc.schema import behaviour
+    from wl_xsavefile.behaviour.stage import queue_auto, run_stage
+    from wl_xsavefile.schema import behaviour
 
     config, ran = stage_setting
     _placed("bhvstgc", prefix, config)
@@ -106,7 +106,7 @@ def test_a_job_left_running_by_a_crash_waits_again(dj_conn, prefix, stage_settin
 
 
 def test_a_busy_lock_runs_nothing(dj_conn, prefix, stage_setting):
-    from wl_xpreproc.behaviour.stage import queue_auto, run_stage
+    from wl_xsavefile.behaviour.stage import queue_auto, run_stage
 
     config, ran = stage_setting
     _placed("bhvstgl", prefix, config)
@@ -114,13 +114,13 @@ def test_a_busy_lock_runs_nothing(dj_conn, prefix, stage_setting):
     config.root.mkdir(parents=True, exist_ok=True)
     with open(config.root / ".behaviour.lock", "a") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
-        assert run_stage(config, prefix=prefix) == (0, ["Behaviour: another wlxpp process holds the behaviour lock"])
+        assert run_stage(config, prefix=prefix) == (0, ["Behaviour: another wlxsf process holds the behaviour lock"])
     assert ran == [] and _jobs(["bhvstgl"])[0]["state"] == "waiting"
 
 
 def test_a_freed_session_is_still_analysed(dj_conn, prefix, stage_setting):
-    from wl_xpreproc.behaviour.stage import queue_auto, run_stage
-    from wl_xpreproc.schema import archive
+    from wl_xsavefile.behaviour.stage import queue_auto, run_stage
+    from wl_xsavefile.schema import archive
 
     config, ran = stage_setting
     key = _placed("bhvstgf", prefix, config)
@@ -133,9 +133,9 @@ def test_a_freed_session_is_still_analysed(dj_conn, prefix, stage_setting):
 
 
 def test_code_unavailable_is_an_error_result(dj_conn, prefix, stage_setting, monkeypatch):
-    from wl_xpreproc.behaviour import stage
-    from wl_xpreproc.behaviour.code import CodeUnavailable
-    from wl_xpreproc.schema import behaviour
+    from wl_xsavefile.behaviour import stage
+    from wl_xsavefile.behaviour.code import CodeUnavailable
+    from wl_xsavefile.schema import behaviour
 
     config, ran = stage_setting
 
@@ -154,7 +154,7 @@ def test_code_unavailable_is_an_error_result(dj_conn, prefix, stage_setting, mon
 
 
 def test_another_failure_leaves_the_job_waiting(dj_conn, prefix, stage_setting, monkeypatch):
-    from wl_xpreproc.behaviour import stage
+    from wl_xsavefile.behaviour import stage
 
     config, _ran = stage_setting
 
@@ -173,8 +173,8 @@ def test_an_unplaced_job_is_not_started(dj_conn, prefix, stage_setting):
     """A wl.works job accepted before its file was placed waits."""
     import json
 
-    from wl_xpreproc.behaviour.stage import run_stage
-    from wl_xpreproc.schema import behaviour
+    from wl_xsavefile.behaviour.stage import run_stage
+    from wl_xsavefile.schema import behaviour
 
     config, ran = stage_setting
     key = _placed("bhvstgw", prefix, config, placed=False)
@@ -186,8 +186,8 @@ def test_an_unplaced_job_is_not_started(dj_conn, prefix, stage_setting):
 
 
 def test_rerun_queues_a_new_job(dj_conn, prefix, stage_setting):
-    from wl_xpreproc.behaviour.stage import auto_key, queue_auto, rerun
-    from wl_xpreproc.schema import behaviour
+    from wl_xsavefile.behaviour.stage import auto_key, queue_auto, rerun
+    from wl_xsavefile.schema import behaviour
 
     config, _ran = stage_setting
     key = _placed("bhvstgr", prefix, config)
@@ -200,7 +200,7 @@ def test_rerun_queues_a_new_job(dj_conn, prefix, stage_setting):
 
 
 def test_run_once_runs_the_stage(dj_conn, prefix, stage_setting):
-    from wl_xpreproc import daemon
+    from wl_xsavefile import daemon
 
     config, ran = stage_setting
     _placed("bhvstgo", prefix, config)
@@ -214,8 +214,8 @@ def test_run_once_runs_the_stage(dj_conn, prefix, stage_setting):
 
 def test_the_daily_report_names_results_and_errors(dj_conn, prefix, stage_setting, tmp_path):
     from tests.behaviour.helpers import NOW, finished_result
-    from wl_xpreproc.cli.report import _behaviour_lines
-    from wl_xpreproc.schema import behaviour
+    from wl_xsavefile.cli.report import _behaviour_lines
+    from wl_xsavefile.schema import behaviour
 
     config, _ran = stage_setting
     key = _placed("bhvstgp", prefix, config)
@@ -238,10 +238,10 @@ def test_a_file_with_no_tasks_runs_once_with_the_real_runner(dj_conn, prefix, tm
     import sys
     from pathlib import Path
 
-    from wl_xpreproc.behaviour import stage
-    from wl_xpreproc.behaviour.code import BehaviourConfig, Code
-    from wl_xpreproc.nwb.publish import Share
-    from wl_xpreproc.schema import behaviour
+    from wl_xsavefile.behaviour import stage
+    from wl_xsavefile.behaviour.code import BehaviourConfig, Code
+    from wl_xsavefile.nwb.publish import Share
+    from wl_xsavefile.schema import behaviour
 
     stand_in = Path(__file__).with_name("stand_in_wlxe.py")
     wlxe = tmp_path / "wlxe"
@@ -268,8 +268,8 @@ def test_a_file_with_no_tasks_runs_once_with_the_real_runner(dj_conn, prefix, tm
 
 
 def test_a_job_left_running_with_its_results_is_finished_not_run(dj_conn, prefix, stage_setting):
-    from wl_xpreproc.behaviour.stage import queue_auto, run_stage
-    from wl_xpreproc.schema import behaviour
+    from wl_xsavefile.behaviour.stage import queue_auto, run_stage
+    from wl_xsavefile.schema import behaviour
 
     config, ran = stage_setting
     _placed("bhvstgq", prefix, config)
@@ -283,8 +283,8 @@ def test_a_job_left_running_with_its_results_is_finished_not_run(dj_conn, prefix
 
 
 def _left_running(subject, prefix, config) -> tuple[dict, "Path"]:
-    from wl_xpreproc.behaviour.stage import queue_auto
-    from wl_xpreproc.schema import behaviour
+    from wl_xsavefile.behaviour.stage import queue_auto
+    from wl_xsavefile.schema import behaviour
 
     _placed(subject, prefix, config)
     queue_auto(prefix=prefix)
@@ -301,7 +301,7 @@ def test_a_crashed_daemons_wlxe_is_killed_before_the_job_runs_again(dj_conn, pre
     group; the next pass kills that group before running the job again."""
     import subprocess
 
-    from wl_xpreproc.behaviour.stage import run_stage
+    from wl_xsavefile.behaviour.stage import run_stage
 
     config, ran = stage_setting
     # A narrow terminal: Linux's ps cuts its lines to $COLUMNS unless told
@@ -329,7 +329,7 @@ def test_a_pid_file_naming_another_program_kills_nothing(dj_conn, prefix, stage_
     never killed; the stale file is removed and the job runs again."""
     import subprocess
 
-    from wl_xpreproc.behaviour.stage import run_stage
+    from wl_xsavefile.behaviour.stage import run_stage
 
     config, ran = stage_setting
     job, pidfile = _left_running("bhvstgp", prefix, config)
@@ -346,9 +346,9 @@ def test_a_pid_file_naming_another_program_kills_nothing(dj_conn, prefix, stage_
 
 def test_code_unavailable_records_its_commits(dj_conn, prefix, stage_setting, monkeypatch):
     """Minor 9: the commits fetched before the failure are the result's."""
-    from wl_xpreproc.behaviour import stage
-    from wl_xpreproc.behaviour.code import CodeUnavailable
-    from wl_xpreproc.schema import behaviour
+    from wl_xsavefile.behaviour import stage
+    from wl_xsavefile.behaviour.code import CodeUnavailable
+    from wl_xsavefile.schema import behaviour
 
     config, _ran = stage_setting
 
@@ -366,7 +366,7 @@ def test_code_unavailable_records_its_commits(dj_conn, prefix, stage_setting, mo
 
 def test_one_file_failing_to_queue_stops_no_other(dj_conn, prefix, stage_setting, monkeypatch):
     """Minor 6: each file is queued on its own; a failure is named."""
-    from wl_xpreproc.behaviour import stage
+    from wl_xsavefile.behaviour import stage
 
     config, _ran = stage_setting
     _placed("bhvstq1", prefix, config)
@@ -390,7 +390,7 @@ def test_a_pass_starts_no_job_past_its_budget(dj_conn, prefix, stage_setting, mo
     no new job; the rest wait for the next pass."""
     import dataclasses
 
-    from wl_xpreproc.behaviour import stage
+    from wl_xsavefile.behaviour import stage
 
     config, ran = stage_setting
     config = dataclasses.replace(config, timeout_s=0.5)
@@ -410,8 +410,8 @@ def test_a_pass_starts_no_job_past_its_budget(dj_conn, prefix, stage_setting, mo
 
 def test_behaviour_runs_after_archival_and_reclamation(dj_conn, prefix, stage_setting, monkeypatch):
     """Minor 12: behaviour is the pass's last stage."""
-    from wl_xpreproc import daemon
-    from wl_xpreproc.behaviour import stage
+    from wl_xsavefile import daemon
+    from wl_xsavefile.behaviour import stage
 
     config, _ran = stage_setting
     order: list[str] = []

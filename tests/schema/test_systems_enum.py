@@ -13,9 +13,9 @@ import re
 import datajoint as dj
 import pytest
 
-from wl_xpreproc.contracts.paths import OPENIRIS_SYSTEM, XCON_DIRNAME, XEYES_SYSTEM
-from wl_xpreproc.schema import systems_enum
-from wl_xpreproc.schema.systems_enum import Widening
+from wl_xsavefile.contracts.paths import OPENIRIS_SYSTEM, XCON_DIRNAME, XEYES_SYSTEM
+from wl_xsavefile.schema import systems_enum
+from wl_xsavefile.schema.systems_enum import Widening
 
 # What main's DataJoint declared, written out: this code's own constants have
 # moved past it, and the copy below must hold main's shape, not this code's.
@@ -127,7 +127,7 @@ def _narrow_to_main(prefix: str) -> int:
 def _session_parents(prefix: str) -> dict:
     """A Session, and its Subject, under the suite's `prefix`, as
     `tests/schema/test_core.py` inserts them."""
-    from wl_xpreproc.schema import pipeline
+    from wl_xsavefile.schema import pipeline
 
     pipeline.subject.Subject.insert1(
         {"subject": "pico", "sex": "M", "subject_birth_date": datetime.date(2020, 1, 1),
@@ -142,7 +142,7 @@ def _session_parents(prefix: str) -> dict:
 def insert_acquisition_system(to: str, system: str, prefix: str) -> dict:
     """One AcquisitionSystem row under the copy `to`, its Session parents
     copied from `prefix`; returns the row as the copy reads it back."""
-    from wl_xpreproc.schema import core, pipeline
+    from wl_xsavefile.schema import core, pipeline
 
     key = _session_parents(prefix)
     for parent in (pipeline.subject.Subject, pipeline.Session):
@@ -156,7 +156,7 @@ def insert_acquisition_system(to: str, system: str, prefix: str) -> dict:
 
 @pytest.fixture(scope="module")
 def every_schema(dj_conn, prefix):
-    from wl_xpreproc import daemon
+    from wl_xsavefile import daemon
 
     daemon.activate_all(prefix=prefix)
 
@@ -167,7 +167,7 @@ def test_a_fresh_database_is_not_behind(every_schema, prefix):
 
 
 def test_a_copy_of_mains_schema_is_widened_to_what_datajoint_declares(every_schema, prefix):
-    from wl_xpreproc.schema import core, ingest
+    from wl_xsavefile.schema import core, ingest
 
     quarantine = _renamed(ingest.Quarantine.full_table_name, prefix, COPY)
     landed_without = _renamed(ingest.LandedWithout.full_table_name, prefix, COPY)
@@ -223,7 +223,7 @@ def test_each_statement_keeps_the_column_and_rewrites_its_comment():
 
 
 def test_a_database_with_a_member_this_code_lacks_is_refused(every_schema, prefix):
-    from wl_xpreproc.schema import ingest
+    from wl_xsavefile.schema import ingest
 
     copy = "w1_"
     table = _renamed(ingest.LandedWithout.full_table_name, prefix, copy)
@@ -244,20 +244,20 @@ def _behind_by_one(monkeypatch):
 
 
 def test_run_once_refuses_a_database_behind_and_names_the_command(monkeypatch, prefix):
-    from wl_xpreproc import daemon
+    from wl_xsavefile import daemon
 
     _behind_by_one(monkeypatch)
 
     with pytest.raises(systems_enum.SchemaBehind, match="widen-systems --prefix") as raised:
         daemon.run_once(prefix=prefix)
 
-    assert f"wlxpp schemas widen-systems --prefix {prefix} --apply" in str(raised.value)
+    assert f"wlxsf schemas widen-systems --prefix {prefix} --apply" in str(raised.value)
     assert all(statement in str(raised.value) for statement in systems_enum.statements(prefix))
     assert "DataJoint reads a table's columns once per process" in str(raised.value)
 
 
 def test_scan_once_refuses_a_database_behind(monkeypatch, prefix, tmp_path):
-    from wl_xpreproc.ingest import watcher
+    from wl_xsavefile.ingest import watcher
 
     _behind_by_one(monkeypatch)
 
@@ -266,8 +266,8 @@ def test_scan_once_refuses_a_database_behind(monkeypatch, prefix, tmp_path):
 
 
 def test_the_cli_prints_and_applies(every_schema, prefix, capsys):
-    from wl_xpreproc.cli.main import main
-    from wl_xpreproc.schema import core
+    from wl_xsavefile.cli.main import main
+    from wl_xsavefile.schema import core
 
     assert main(["schemas", "widen-systems", "--prefix", prefix]) == 0
     assert "nothing to widen" in capsys.readouterr().out
@@ -298,8 +298,8 @@ def test_the_cli_prints_and_applies(every_schema, prefix, capsys):
 def test_the_databases_are_the_ones_the_pipeline_declares(every_schema, prefix):
     """`DATABASES`, under the suite's prefix, is every database activating
     the whole pipeline binds: each schema module's and each Element's."""
-    from wl_xpreproc import daemon
-    from wl_xpreproc.schema import pipeline
+    from wl_xsavefile import daemon
+    from wl_xsavefile.schema import pipeline
 
     declared = {schema.database for _name, schema in daemon._project_schemas() if schema is not None}
     declared |= {module.schema.database
@@ -312,7 +312,7 @@ def test_a_deployment_whose_prefix_extends_this_one_is_left_alone(every_schema, 
     """A co-hosted deployment under `{prefix}demo_` is another pipeline's:
     this prefix's `behind` does not judge it, and its `widen` does not alter
     it."""
-    from wl_xpreproc.schema import core
+    from wl_xsavefile.schema import core
 
     other = f"{prefix}demo_"
     table = _renamed(core.AcquisitionSystem.full_table_name, prefix, other)
@@ -331,8 +331,8 @@ def test_a_deployment_whose_prefix_extends_this_one_is_left_alone(every_schema, 
 
 
 def test_land_without_refuses_a_database_behind_and_writes_nothing(every_schema, prefix, tmp_path, capsys):
-    from wl_xpreproc.cli.main import main
-    from wl_xpreproc.schema import ingest
+    from wl_xsavefile.cli.main import main
+    from wl_xsavefile.schema import ingest
 
     copy = "w3_"
     table = _renamed(ingest.LandedWithout.full_table_name, prefix, copy)
@@ -347,7 +347,7 @@ def test_land_without_refuses_a_database_behind_and_writes_nothing(every_schema,
         printed = capsys.readouterr()
         assert code == 1
         assert printed.out.startswith("refusing to run: ")
-        assert f"wlxpp schemas widen-systems --prefix {copy} --apply" in printed.out
+        assert f"wlxsf schemas widen-systems --prefix {copy} --apply" in printed.out
         assert "Traceback" not in printed.out + printed.err
         assert _query(f"SELECT COUNT(*) FROM {table}") == ((0,),)
     finally:
@@ -357,7 +357,7 @@ def test_land_without_refuses_a_database_behind_and_writes_nothing(every_schema,
 def _writing_commands(tmp_path):
     """Every CLI command that writes to the pipeline's databases, given what
     it needs to reach its first read or write of them."""
-    from wl_xpreproc.archive.stage import SHARE_MARKER
+    from wl_xsavefile.archive.stage import SHARE_MARKER
 
     session = tmp_path / "2027-03-14_01"
     session.mkdir()
@@ -388,8 +388,8 @@ _WRITING = ("archive", "reclaim", "reclaim-kiosk", "rehydrate", "land-without", 
 
 @pytest.mark.parametrize("command", _WRITING)
 def test_every_writing_command_refuses_a_database_behind(command, monkeypatch, prefix, tmp_path, capsys):
-    from wl_xpreproc.cli.main import main
-    from wl_xpreproc.eye.detect import registry
+    from wl_xsavefile.cli.main import main
+    from wl_xsavefile.eye.detect import registry
 
     _behind_by_one(monkeypatch)
     monkeypatch.setattr(registry, "unavailable_detectors", lambda: {})
@@ -399,5 +399,5 @@ def test_every_writing_command_refuses_a_database_behind(command, monkeypatch, p
     printed = capsys.readouterr()
     assert code == 1, printed.out + printed.err
     assert printed.out.startswith("refusing to run: "), printed.out
-    assert f"wlxpp schemas widen-systems --prefix {prefix} --apply" in printed.out
+    assert f"wlxsf schemas widen-systems --prefix {prefix} --apply" in printed.out
     assert "Traceback" not in printed.out + printed.err

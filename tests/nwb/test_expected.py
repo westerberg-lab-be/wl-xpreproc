@@ -13,7 +13,7 @@ _UTC = datetime.timezone.utc
 
 
 def _session(**tables):
-    from wl_xpreproc.nwb.read import FileIdentity, NwbSession, SeriesInfo
+    from wl_xsavefile.nwb.read import FileIdentity, NwbSession, SeriesInfo
 
     identity = FileIdentity(
         layout=1, identifier="a.2025-01-01_01.montage-1.activation-0", subject="a", session_id="2025-01-01_01",
@@ -33,7 +33,7 @@ def _session(**tables):
 
 
 def test_a_summary_names_each_table_present():
-    from wl_xpreproc.nwb.read_layouts.expected import summary
+    from wl_xsavefile.nwb.read_layouts.expected import summary
 
     out = summary(_session())
 
@@ -45,7 +45,7 @@ def test_a_summary_names_each_table_present():
 
 
 def test_a_digest_holds_to_nine_significant_digits():
-    from wl_xpreproc.nwb.read_layouts.expected import summary
+    from wl_xsavefile.nwb.read_layouts.expected import summary
 
     a = summary(_session(runs={"run_number": np.array([1]), "start_time": np.array([0.1234567891])}))
     b = summary(_session(runs={"run_number": np.array([1]), "start_time": np.array([0.1234567894])}))
@@ -55,7 +55,7 @@ def test_a_digest_holds_to_nine_significant_digits():
 
 
 def test_a_digest_changes_with_a_value_a_name_or_the_order():
-    from wl_xpreproc.nwb.read_layouts.expected import summary
+    from wl_xsavefile.nwb.read_layouts.expected import summary
 
     base = summary(_session())["digests"]["trials"]
     for trials in ({"trial_id": np.array([1, 2]), "outcome": np.array(["CORRECT", "abort"])},
@@ -65,7 +65,7 @@ def test_a_digest_changes_with_a_value_a_name_or_the_order():
 
 
 def test_compare_names_each_table_that_differs():
-    from wl_xpreproc.nwb.read_layouts.expected import compare, summary
+    from wl_xsavefile.nwb.read_layouts.expected import compare, summary
 
     a = summary(_session())
     b = summary(_session(trials={"trial_id": np.array([1, 2]), "outcome": np.array(["correct", "error"])},
@@ -77,7 +77,7 @@ def test_compare_names_each_table_that_differs():
 
 
 def test_compare_holds_the_identity_when_asked():
-    from wl_xpreproc.nwb.read_layouts.expected import compare, summary
+    from wl_xsavefile.nwb.read_layouts.expected import compare, summary
 
     a = summary(_session())
     other = dataclasses.replace(_session().identity, activation_id=3)
@@ -101,7 +101,7 @@ def test_differences_hold_floats_to_a_microsecond_and_the_rest_exactly():
     (the 3.13 suite, 2026-12-08)."""
     import numpy as np
 
-    from wl_xpreproc.nwb.read_layouts.expected import differences
+    from wl_xsavefile.nwb.read_layouts.expected import differences
 
     base = {"session_time": np.array([8.402541937156991, 12.5]), "kind": np.array(["training", "box"]),
             "trial_index": np.array([4, 5])}
@@ -136,7 +136,7 @@ def test_differences_give_a_network_score_the_room_its_single_precision_needs():
 
     import numpy as np
 
-    from wl_xpreproc.nwb.read_layouts.expected import differences
+    from wl_xsavefile.nwb.read_layouts.expected import differences
 
     base = {"start_time": np.array([1.0, 2.0, 3.0]), "reliability": np.array([0.5, 0.7091473738352457, 0.9])}
 

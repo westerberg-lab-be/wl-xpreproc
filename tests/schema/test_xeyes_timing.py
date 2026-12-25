@@ -16,7 +16,7 @@ import os
 import pytest
 
 from tests.identities import new_animal, new_serial
-from wl_xpreproc.contracts.paths import OPENIRIS_SYSTEM, XEYES_SYSTEM
+from wl_xsavefile.contracts.paths import OPENIRIS_SYSTEM, XEYES_SYSTEM
 
 # Under the NI's clock, as `test_partial_sync_box.py` holds OpenIris: the box
 # stops inside the session, so the NI keeps time and its own barcodes place
@@ -35,9 +35,9 @@ REFUSED_WORDS = "x"
 
 def _write_xeyes_session(root, recipe=None):
     """A session folder holding only the synthetic `xeyes/` folder. The session folder."""
-    from wl_xpreproc.synth.recipe import RECIPES
-    from wl_xpreproc.synth.timeline import build_timeline
-    from wl_xpreproc.synth.xeyes import write_xeyes
+    from wl_xsavefile.synth.recipe import RECIPES
+    from wl_xsavefile.synth.timeline import build_timeline
+    from wl_xsavefile.synth.xeyes import write_xeyes
 
     recipe = recipe or RECIPES["xeyes"]
     session_dir = root / recipe.session_id
@@ -53,7 +53,7 @@ def _write_xeyes_session(root, recipe=None):
 def test_placement_inputs_change_when_live_bin_changes(tmp_path):
     """`bridges.placement_inputs` stats each recording's `live.bin` and `live.json`, never the pieces' virtual
     paths, which no file is named: a changed file is a changed input."""
-    from wl_xpreproc.timebase.bridges import placement_inputs
+    from wl_xsavefile.timebase.bridges import placement_inputs
 
     session_dir = _write_xeyes_session(tmp_path)
     recording = session_dir / XEYES_SYSTEM / "1"
@@ -72,9 +72,9 @@ def test_a_piece_that_contradicts_itself_is_refused_in_its_words_with_no_scan(tm
     them, and `scan_system` gives the scans alone."""
     import math
 
-    from wl_xpreproc.eye.xeyes import open_recording
-    from wl_xpreproc.synth.recipe import RECIPES
-    from wl_xpreproc.timebase.segments import RefusedPiece, scan_system, scan_system_and_refusals
+    from wl_xsavefile.eye.xeyes import open_recording
+    from wl_xsavefile.synth.recipe import RECIPES
+    from wl_xsavefile.timebase.segments import RefusedPiece, scan_system, scan_system_and_refusals
 
     # A good mark with no number beside it: a mark and its number disagree.
     recipe = RECIPES["xeyes"].model_copy(update={"xeyes_edits": (("left_fine_x", 10, 11, math.nan),)})
@@ -91,7 +91,7 @@ def test_a_piece_that_contradicts_itself_is_refused_in_its_words_with_no_scan(tm
 def test_an_unreadable_recording_is_refused_in_its_words(tmp_path):
     """Task 4's ruling: a recording that cannot be read is listed as `<n>/0`, and its extractor raises
     `XeyesUnreadable`; that is a refused piece too, never an error of the stage."""
-    from wl_xpreproc.timebase.segments import scan_system_and_refusals
+    from wl_xsavefile.timebase.segments import scan_system_and_refusals
 
     session_dir = _write_xeyes_session(tmp_path)
     live_json = session_dir / XEYES_SYSTEM / "1" / "live.json"
@@ -105,9 +105,9 @@ def test_an_unreadable_recording_is_refused_in_its_words(tmp_path):
 
 def test_only_xeyes_pieces_are_refused_apart(tmp_path, monkeypatch):
     """Every other system's reader error is the stage's, as it was: nothing is caught for it."""
-    from wl_xpreproc.eye.xeyes import PieceRefused
-    from wl_xpreproc.timebase import extract
-    from wl_xpreproc.timebase.segments import scan_system_and_refusals
+    from wl_xsavefile.eye.xeyes import PieceRefused
+    from wl_xsavefile.timebase import extract
+    from wl_xsavefile.timebase.segments import scan_system_and_refusals
 
     eye = tmp_path / OPENIRIS_SYSTEM
     eye.mkdir()
@@ -153,12 +153,12 @@ def landed(dj_conn, prefix, tmp_path_factory):
     - `lab`, lab time with the eye tracker.
 
     Deleted afterwards."""
-    from wl_xpreproc import daemon
-    from wl_xpreproc.eye.xeyes import PieceRefused
-    from wl_xpreproc.schema import pipeline
-    from wl_xpreproc.synth.recipe import LAB_TIME_RECIPE, NI_CLOCK_RECIPE, RECIPES
-    from wl_xpreproc.synth.session import generate_session
-    from wl_xpreproc.timebase import extract
+    from wl_xsavefile import daemon
+    from wl_xsavefile.eye.xeyes import PieceRefused
+    from wl_xsavefile.schema import pipeline
+    from wl_xsavefile.synth.recipe import LAB_TIME_RECIPE, NI_CLOCK_RECIPE, RECIPES
+    from wl_xsavefile.synth.session import generate_session
+    from wl_xsavefile.timebase import extract
 
     from tests.schema.test_eye_populate import _land
     from tests.schema.test_partial_sync_box import _clear_the_ni_barcode_line
@@ -211,13 +211,13 @@ def landed(dj_conn, prefix, tmp_path_factory):
 
 
 def _fit(key) -> dict:
-    from wl_xpreproc.schema import timebase
+    from wl_xsavefile.schema import timebase
 
     return (timebase.SystemTimebase & key & {"system": XEYES_SYSTEM}).fetch1()
 
 
 def _notes(key, code: str) -> list[dict]:
-    from wl_xpreproc.schema import core
+    from wl_xsavefile.schema import core
 
     return (core.EyeRecordingNote & key & {"system": XEYES_SYSTEM, "note_code": code}).to_dicts()
 
@@ -236,8 +236,8 @@ def test_an_xeyes_session_is_placed_by_its_barcodes(landed, profile):
     """Section 7.2: under the sync box's clock the piece is fitted by its barcodes, its rate is `live.json`'s
     `rate_hz`, and its offset carries the recording's start, `PRE_ROLL_S` before session time's, to within one
     image. Its samples are the pulse span, with no holes in a synthetic recording."""
-    from wl_xpreproc.schema import core
-    from wl_xpreproc.synth.xeyes import PRE_ROLL_S, row_count
+    from wl_xsavefile.schema import core
+    from wl_xsavefile.synth.xeyes import PRE_ROLL_S, row_count
 
     key, recipe = landed.key(profile), landed.recipe(profile)
     assert not _timing_errors(landed, profile)
@@ -255,11 +255,11 @@ def test_under_the_ni_an_xeyes_piece_is_fitted_by_the_nis_barcodes(landed):
     """Section 7.2's last line: under the NI's clock `xeyes` is fitted by its barcodes against the NI's own, as
     OpenIris is (`test_partial_sync_box.py`), and its offset carries the true time of its first barcode onto the
     time the NI sampled it, to within one image."""
-    from wl_xpreproc.schema import core, timebase
-    from wl_xpreproc.synth.spikeglx import SPIKEGLX_PRE_ROLL_S
-    from wl_xpreproc.synth.timeline import apply_drift
-    from wl_xpreproc.synth.xeyes import PRE_ROLL_S
-    from wl_xpreproc.timebase import segments
+    from wl_xsavefile.schema import core, timebase
+    from wl_xsavefile.synth.spikeglx import SPIKEGLX_PRE_ROLL_S
+    from wl_xsavefile.synth.timeline import apply_drift
+    from wl_xsavefile.synth.xeyes import PRE_ROLL_S
+    from wl_xsavefile.timebase import segments
 
     key = landed.key("ni")
     assert not _timing_errors(landed, "ni")
@@ -282,8 +282,8 @@ def test_under_the_ni_an_xeyes_piece_is_fitted_by_the_nis_barcodes(landed):
 def test_an_xeyes_piece_is_never_placed_by_an_analog_copy(landed):
     """Section 7.3: under the NI, with one eye file, no copy is looked for, whether its barcodes place it or
     not. Where none does, the piece is rejected for the existing reason, never placed by copy."""
-    from wl_xpreproc.schema import core, timebase
-    from wl_xpreproc.timebase import segments
+    from wl_xsavefile.schema import core, timebase
+    from wl_xsavefile.timebase import segments
 
     for name in ("ni", "dead_ni_line"):
         assert not len(timebase.SystemTimebase.Copy & landed.key(name)), name
@@ -298,8 +298,8 @@ def test_an_xeyes_piece_is_never_placed_by_an_analog_copy(landed):
 def test_a_refused_piece_is_a_rejected_segment_in_its_words(landed):
     """The plan's ruling C18: a refused piece has no segment; its rejection is `xeyes_refused`, and its words
     are an `EyeRecordingNote` `piece_refused` where the piece is."""
-    from wl_xpreproc.schema import core
-    from wl_xpreproc.timebase import segments
+    from wl_xsavefile.schema import core
+    from wl_xsavefile.timebase import segments
 
     key = landed.key("refused")
     assert not _timing_errors(landed, "refused")
@@ -326,8 +326,8 @@ def test_a_session_whose_pieces_are_all_refused_states_live_jsons_rate(landed):
 def test_a_lab_time_session_with_xeyes_is_held_at_tier_d(landed):
     """`timebase/clock.py::unplaced_devices`: lab time places no system, so the eye tracker's piece is left
     out and named, and holds the session at tier D until part 4c."""
-    from wl_xpreproc.schema import core, timebase
-    from wl_xpreproc.timebase import segments
+    from wl_xsavefile.schema import core, timebase
+    from wl_xsavefile.timebase import segments
 
     key = landed.key("lab")
     assert not _timing_errors(landed, "lab")
@@ -342,7 +342,7 @@ def test_a_lab_time_session_with_xeyes_is_held_at_tier_d(landed):
 
 def test_a_fitted_rate_off_by_more_than_1000_ppm_is_a_note_not_a_refusal(landed):
     """Section 15.4: the fit stands, and one note, where `""`, says both rates and how far apart they are."""
-    from wl_xpreproc.schema import core
+    from wl_xsavefile.schema import core
 
     key = landed.key("rate_off")
     assert not _timing_errors(landed, "rate_off")
@@ -365,7 +365,7 @@ def test_a_fitted_rate_within_1000_ppm_has_no_note(landed):
 def test_a_scanned_recordings_notes_are_stored(landed):
     """`Segment.make` stores each note of a recording whose pieces it scanned (here, a recording not closed),
     where its reader says, beside the piece's segment."""
-    from wl_xpreproc.schema import core
+    from wl_xsavefile.schema import core
 
     key = landed.key("rate_near")
     assert len(core.Segment & key & {"system": XEYES_SYSTEM}) == 1

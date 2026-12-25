@@ -11,7 +11,7 @@ _GOOD = {"file_path": "100.nidq.bin", "sample_rate_hz": 49_999.2, "ai_terminatio
 
 
 def _ni_flags(**changes) -> list[tuple]:
-    from wl_xpreproc.listing.entry import build_entry
+    from wl_xsavefile.listing.entry import build_entry
 
     return [(flag["code"], flag["segment_id"]) for flag in build_entry(_facts(**changes))["flags"]]
 
@@ -29,7 +29,7 @@ def test_each_ni_file_is_flagged_for_itself():
 
 
 def test_a_session_with_no_nidq_file_is_flagged_once():
-    from wl_xpreproc.listing.entry import build_entry
+    from wl_xsavefile.listing.entry import build_entry
 
     (flag,) = build_entry(_facts(nidq_missing=True))["flags"]
     assert (flag["code"], flag["segment_id"], flag["run_number"]) == ("nidq_missing", None, None)
@@ -39,8 +39,8 @@ def test_a_session_with_no_nidq_file_is_flagged_once():
 def test_the_codes_are_the_contracts():
     from typing import get_args
 
-    from wl_xpreproc.contracts.protocol import ListedFlagCode
-    from wl_xpreproc.timebase.ni_checks import CODES
+    from wl_xsavefile.contracts.protocol import ListedFlagCode
+    from wl_xsavefile.timebase.ni_checks import CODES
 
     assert set(CODES) <= set(get_args(ListedFlagCode))
 
@@ -55,7 +55,7 @@ def test_the_codes_are_the_contracts():
     # Sessions that have none by design, or whose data is made up.
     ({"kiosk": True}, False), ({"exempt": True}, False)])
 def test_when_a_nidq_file_is_missing(given, missing):
-    from wl_xpreproc.timebase.ni_checks import nidq_missing
+    from wl_xsavefile.timebase.ni_checks import nidq_missing
 
     facts = {"timed": True, "has_spikeglx": given.get("fit_status") is not None, "fit_status": None, "kiosk": False,
              "exempt": False, **given}
@@ -63,7 +63,7 @@ def test_when_a_nidq_file_is_missing(given, missing):
 
 
 def test_probe_files_no_probe_was_read_from_are_flagged_once():
-    from wl_xpreproc.listing.entry import build_entry
+    from wl_xsavefile.listing.entry import build_entry
 
     files = [f"a_g0_t0.imec{n}.ap.bin" for n in range(5)]
     (flag,) = build_entry(_facts(unmatched_probe_files=files))["flags"]

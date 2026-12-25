@@ -17,15 +17,15 @@ import pytest
 from tests.behaviour.helpers import NOW, placed_canonical
 
 STAND_IN = Path(__file__).with_name("stand_in_wlxe.py")
-P1 = "wl-xeval cannot read this file: wl-xpreproc publishes no NWB reader yet (wl-xeval's ask P1)"
+P1 = "wl-xeval cannot read this file: wl-xsavefile publishes no NWB reader yet (wl-xeval's ask P1)"
 
 
 @pytest.fixture
 def setting(tmp_path):
     """`(config, code, xtasks)`: a root, the slow and fast shares, and a
     `Code` whose `wlxe` is the stand-in, launched by this interpreter."""
-    from wl_xpreproc.behaviour.code import BehaviourConfig, Code
-    from wl_xpreproc.nwb.publish import Share
+    from wl_xsavefile.behaviour.code import BehaviourConfig, Code
+    from wl_xsavefile.nwb.publish import Share
 
     wlxe = tmp_path / "bin" / "wlxe"
     wlxe.parent.mkdir()
@@ -52,7 +52,7 @@ def _stand_in(xtasks: Path, mode: str, key: dict, tasks=("popout",)) -> None:
 def _job(key: dict, *, origin="wl_works", task="popout", run_numbers=(1, 2), tree="live") -> dict:
     import datajoint as dj
 
-    from wl_xpreproc.schema import behaviour
+    from wl_xsavefile.schema import behaviour
 
     behaviour.BehaviourJob.insert1({**key, "origin": origin, "task": task if origin == "wl_works" else None,
                                     "run_numbers": json.dumps(list(run_numbers)) if origin == "wl_works" else None,
@@ -62,19 +62,19 @@ def _job(key: dict, *, origin="wl_works", task="popout", run_numbers=(1, 2), tre
 
 
 def _results(job: dict) -> list[dict]:
-    from wl_xpreproc.schema import behaviour
+    from wl_xsavefile.schema import behaviour
 
     return (behaviour.BehaviourResult & {"job_id": job["job_id"]}).to_dicts(order_by="result_id")
 
 
 def _files(result: dict) -> dict[str, dict]:
-    from wl_xpreproc.schema import behaviour
+    from wl_xsavefile.schema import behaviour
 
     return {row["path"]: row for row in (behaviour.BehaviourResult.File & {"result_id": result["result_id"]}).to_dicts()}
 
 
 def _refused(result: dict) -> list[dict]:
-    from wl_xpreproc.schema import behaviour
+    from wl_xsavefile.schema import behaviour
 
     return [{k: row[k] for k in ("path", "n_bytes", "bound", "reason")}
             for row in (behaviour.BehaviourResult.Refused & {"result_id": result["result_id"]}).to_dicts(
@@ -87,7 +87,7 @@ def _placed(subject, prefix, config, **kwargs):
 
 
 def test_ok_freezes_each_task_with_its_hashes(dj_conn, prefix, setting):
-    from wl_xpreproc.behaviour.run import run_job
+    from wl_xsavefile.behaviour.run import run_job
 
     config, code, xtasks = setting
     key = _placed("bhvrun1", prefix, config)
@@ -107,7 +107,7 @@ def test_ok_freezes_each_task_with_its_hashes(dj_conn, prefix, setting):
 
 
 def test_no_declaration_is_not_analysed_with_its_status(dj_conn, prefix, setting):
-    from wl_xpreproc.behaviour.run import run_job
+    from wl_xsavefile.behaviour.run import run_job
 
     config, code, xtasks = setting
     key = _placed("bhvrun2", prefix, config)
@@ -122,7 +122,7 @@ def test_no_declaration_is_not_analysed_with_its_status(dj_conn, prefix, setting
 
 
 def test_exit_3_names_p1(dj_conn, prefix, setting):
-    from wl_xpreproc.behaviour.run import run_job
+    from wl_xsavefile.behaviour.run import run_job
 
     config, code, xtasks = setting
     key = _placed("bhvrun3", prefix, config)
@@ -134,7 +134,7 @@ def test_exit_3_names_p1(dj_conn, prefix, setting):
 
 
 def test_a_refused_file_is_recorded_in_the_readers_words(dj_conn, prefix, setting):
-    from wl_xpreproc.behaviour.run import REFUSED_EXIT, run_job
+    from wl_xsavefile.behaviour.run import REFUSED_EXIT, run_job
 
     config, code, xtasks = setting
     key = _placed("bhvrfd1", prefix, config)
@@ -149,7 +149,7 @@ def test_a_refused_file_is_recorded_in_the_readers_words(dj_conn, prefix, settin
 
 
 def test_exit_5_without_its_line_keeps_stderr(dj_conn, prefix, setting):
-    from wl_xpreproc.behaviour.run import run_job
+    from wl_xsavefile.behaviour.run import run_job
 
     config, code, xtasks = setting
     key = _placed("bhvrfd2", prefix, config)
@@ -162,7 +162,7 @@ def test_exit_5_without_its_line_keeps_stderr(dj_conn, prefix, setting):
 
 
 def test_other_exits_carry_the_stderr_tail(dj_conn, prefix, setting):
-    from wl_xpreproc.behaviour.run import run_job
+    from wl_xsavefile.behaviour.run import run_job
 
     config, code, xtasks = setting
     key = _placed("bhvrun4", prefix, config)
@@ -179,7 +179,7 @@ def test_a_hang_is_killed_with_its_children(dj_conn, prefix, setting):
     """Review Focus 4."""
     import dataclasses
 
-    from wl_xpreproc.behaviour.run import run_job
+    from wl_xsavefile.behaviour.run import run_job
 
     config, code, xtasks = setting
     config = dataclasses.replace(config, timeout_s=3.0)
@@ -202,8 +202,8 @@ def test_a_hang_is_killed_with_its_children(dj_conn, prefix, setting):
 
 @pytest.mark.parametrize("mode", ["oversize", "bad_png"])
 def test_an_oversize_file_and_a_bad_png_are_refused_whole(dj_conn, prefix, setting, mode):
-    from wl_xpreproc.behaviour.run import run_job
-    from wl_xpreproc.schema import behaviour
+    from wl_xsavefile.behaviour.run import run_job
+    from wl_xsavefile.schema import behaviour
 
     config, code, xtasks = setting
     key = _placed(f"bhvr{mode[:4]}", prefix, config)
@@ -221,7 +221,7 @@ def test_an_oversize_file_and_a_bad_png_are_refused_whole(dj_conn, prefix, setti
 
 
 def test_a_side_job_writes_only_its_side_tree(dj_conn, prefix, setting):
-    from wl_xpreproc.behaviour.run import run_job
+    from wl_xsavefile.behaviour.run import run_job
 
     config, code, xtasks = setting
     key = _placed("bhvrun6", prefix, config)
@@ -238,8 +238,8 @@ def test_a_side_job_writes_only_its_side_tree(dj_conn, prefix, setting):
 
 def test_the_file_is_read_where_it_is_now(dj_conn, prefix, setting):
     """Review Focus 5."""
-    from wl_xpreproc.behaviour.run import run_job
-    from wl_xpreproc.nwb.publish import insert_change
+    from wl_xsavefile.behaviour.run import run_job
+    from wl_xsavefile.nwb.publish import insert_change
 
     config, code, xtasks = setting
     key = _placed("bhvrun7", prefix, config)
@@ -255,7 +255,7 @@ def test_the_file_is_read_where_it_is_now(dj_conn, prefix, setting):
 
 
 def test_a_second_run_leaves_the_first_copy_unchanged(dj_conn, prefix, setting):
-    from wl_xpreproc.behaviour.run import run_job
+    from wl_xsavefile.behaviour.run import run_job
 
     config, code, xtasks = setting
     key = _placed("bhvrun8", prefix, config)
@@ -277,7 +277,7 @@ def test_a_second_run_leaves_the_first_copy_unchanged(dj_conn, prefix, setting):
 def test_a_task_the_file_does_not_record_is_wlxes_own_error(dj_conn, prefix, setting):
     """Minor 11: wl-xeval refuses a task the file does not record (exit 1,
     its own words last on stderr); the stand-in does the same."""
-    from wl_xpreproc.behaviour.run import run_job
+    from wl_xsavefile.behaviour.run import run_job
 
     config, code, xtasks = setting
     key = _placed("bhvrun9", prefix, config)
@@ -297,7 +297,7 @@ def _identifier_folder(config, key) -> Path:
 def test_rows_an_earlier_run_left_are_not_this_runs(dj_conn, prefix, setting):
     """Minor 1: wl-xeval keeps the rows of tasks it did not run this time;
     only rows stamped with this run's `created_at` become results."""
-    from wl_xpreproc.behaviour.run import run_job
+    from wl_xsavefile.behaviour.run import run_job
 
     config, code, xtasks = setting
     key = _placed("bhvrn14", prefix, config)
@@ -315,7 +315,7 @@ def test_rows_an_earlier_run_left_are_not_this_runs(dj_conn, prefix, setting):
 def test_a_manifest_with_no_run_stamps_is_one_error(dj_conn, prefix, setting, monkeypatch):
     """Review Focus 1: a manifest from a wl-xeval that stamps no run has no
     row of this run's: one error, never a crash."""
-    from wl_xpreproc.behaviour import run
+    from wl_xsavefile.behaviour import run
 
     config, code, xtasks = setting
     key = _placed("bhvrn15", prefix, config)
@@ -335,7 +335,7 @@ def test_a_manifest_with_no_run_stamps_is_one_error(dj_conn, prefix, setting, mo
 
 
 def test_an_unplaced_file_waits(dj_conn, prefix, setting):
-    from wl_xpreproc.behaviour.run import run_job
+    from wl_xsavefile.behaviour.run import run_job
 
     config, code, xtasks = setting
     key = _placed("bhvrn10", prefix, config, placed=False)
@@ -345,13 +345,13 @@ def test_an_unplaced_file_waits(dj_conn, prefix, setting):
 
 
 def _state(job: dict) -> str:
-    from wl_xpreproc.schema import behaviour
+    from wl_xsavefile.schema import behaviour
 
     return (behaviour.BehaviourJob & {"job_id": job["job_id"]}).fetch1("state")
 
 
 def test_run_job_finishes_the_job_with_its_results(dj_conn, prefix, setting):
-    from wl_xpreproc.behaviour.run import run_job
+    from wl_xsavefile.behaviour.run import run_job
 
     config, code, xtasks = setting
     key = _placed("bhvrn11", prefix, config)
@@ -363,7 +363,7 @@ def test_run_job_finishes_the_job_with_its_results(dj_conn, prefix, setting):
 
 def test_a_file_with_no_tasks_is_one_error(dj_conn, prefix, setting):
     """The review's I1: wlxe exits 0 with a manifest of no rows."""
-    from wl_xpreproc.behaviour.run import run_job
+    from wl_xsavefile.behaviour.run import run_job
 
     config, code, xtasks = setting
     key = _placed("bhvrn12", prefix, config)
@@ -379,7 +379,7 @@ def test_a_file_with_no_tasks_is_one_error(dj_conn, prefix, setting):
 def test_a_failure_while_recording_leaves_one_error_and_no_copies(dj_conn, prefix, setting, monkeypatch):
     """The review's I2: a job's results are written all together or not at
     all, and a copy made for results that were rolled back is removed."""
-    from wl_xpreproc.behaviour import run
+    from wl_xsavefile.behaviour import run
 
     config, code, xtasks = setting
     key = _placed("bhvrn13", prefix, config)
@@ -407,7 +407,7 @@ def test_a_failure_while_recording_leaves_one_error_and_no_copies(dj_conn, prefi
 def test_a_wlxe_that_cannot_start_is_an_error(dj_conn, prefix, setting):
     import dataclasses
 
-    from wl_xpreproc.behaviour.run import run_job
+    from wl_xsavefile.behaviour.run import run_job
 
     config, code, xtasks = setting
     key = _placed("bhvrn14", prefix, config)
@@ -424,7 +424,7 @@ def test_wlxe_runs_away_from_the_daemons_home_and_folder(dj_conn, prefix, settin
     from the daemon's home or working folder."""
     import os
 
-    from wl_xpreproc.behaviour.run import run_job
+    from wl_xsavefile.behaviour.run import run_job
 
     config, code, xtasks = setting
     key = _placed("bhvrn15", prefix, config)
@@ -438,7 +438,7 @@ def test_wlxe_runs_away_from_the_daemons_home_and_folder(dj_conn, prefix, settin
 
 def test_a_child_left_after_a_normal_exit_is_killed(dj_conn, prefix, setting):
     """Review Focus 4, after an exit rather than a hang."""
-    from wl_xpreproc.behaviour.run import run_job
+    from wl_xsavefile.behaviour.run import run_job
 
     config, code, xtasks = setting
     key = _placed("bhvrn16", prefix, config)
@@ -463,7 +463,7 @@ def test_the_manifest_is_read_under_the_lock(dj_conn, prefix, setting, monkeypat
     import fcntl
     import threading
 
-    from wl_xpreproc.behaviour import run
+    from wl_xsavefile.behaviour import run
 
     config, code, xtasks = setting
     key = _placed("bhvrn16", prefix, config)
@@ -498,7 +498,7 @@ def test_the_manifest_is_read_under_the_lock(dj_conn, prefix, setting, monkeypat
 
 def test_a_linked_identifier_folder_is_an_error(dj_conn, prefix, setting):
     """Minor 3: nothing is read through a linked identifier folder."""
-    from wl_xpreproc.behaviour.run import run_job
+    from wl_xsavefile.behaviour.run import run_job
 
     config, code, xtasks = setting
     key = _placed("bhvrn17", prefix, config)
@@ -511,7 +511,7 @@ def test_a_linked_identifier_folder_is_an_error(dj_conn, prefix, setting):
 
 def test_a_linked_task_folder_is_refused_whole(dj_conn, prefix, setting):
     """Minor 3: a linked task folder is one refusal; nothing under it is copied."""
-    from wl_xpreproc.behaviour.run import run_job
+    from wl_xsavefile.behaviour.run import run_job
 
     config, code, xtasks = setting
     key = _placed("bhvrn18", prefix, config)
@@ -525,7 +525,7 @@ def test_a_linked_task_folder_is_refused_whole(dj_conn, prefix, setting):
 
 def test_an_oversize_file_is_refused_unread(dj_conn, prefix, setting, monkeypatch):
     """Minor 4: a file over its bound is refused from its size, never read."""
-    from wl_xpreproc.behaviour.run import run_job
+    from wl_xsavefile.behaviour.run import run_job
 
     config, code, xtasks = setting
     key = _placed("bhvrn19", prefix, config)
@@ -552,7 +552,7 @@ def _command(pid: int) -> str:
 
 def test_a_side_job_starts_from_an_empty_tree(dj_conn, prefix, setting):
     """Minor 8: spec section 5.3's "a fresh, empty side tree", on every run."""
-    from wl_xpreproc.behaviour.run import run_job
+    from wl_xsavefile.behaviour.run import run_job
 
     config, code, xtasks = setting
     key = _placed("bhvrn20", prefix, config)
@@ -571,7 +571,7 @@ def test_the_running_wlxe_is_named_by_a_pid_file(dj_conn, prefix, setting):
     import dataclasses
     import threading
 
-    from wl_xpreproc.behaviour.run import run_job
+    from wl_xsavefile.behaviour.run import run_job
 
     config, code, xtasks = setting
     config = dataclasses.replace(config, timeout_s=2.0)
@@ -604,7 +604,7 @@ def test_the_running_wlxe_is_named_by_a_pid_file(dj_conn, prefix, setting):
 
 def _after_wlxe(monkeypatch, then):
     """`run._run_wlxe` runs the stand-in, then `then()`, before the job reads."""
-    from wl_xpreproc.behaviour import run
+    from wl_xsavefile.behaviour import run
 
     real = run._run_wlxe
 
@@ -619,7 +619,7 @@ def _after_wlxe(monkeypatch, then):
 def test_a_manifest_of_the_wrong_shape_is_one_error(dj_conn, prefix, setting, monkeypatch):
     """The final review's Important 1: a manifest whose rows are not objects
     is one error that finishes the job, never an exception that re-runs it."""
-    from wl_xpreproc.behaviour.run import run_job
+    from wl_xsavefile.behaviour.run import run_job
 
     config, code, xtasks = setting
     key = _placed("bhvrn22", prefix, config)
@@ -640,7 +640,7 @@ def test_a_lock_held_past_the_limit_is_an_error(dj_conn, prefix, setting):
     import dataclasses
     import fcntl
 
-    from wl_xpreproc.behaviour.run import run_job
+    from wl_xsavefile.behaviour.run import run_job
 
     config, code, xtasks = setting
     config = dataclasses.replace(config, timeout_s=2.0)
@@ -669,7 +669,7 @@ def test_wlxe_is_killed_when_its_pid_file_cannot_be_written(dj_conn, prefix, set
     """The final review's minor 3: no wlxe runs unrecorded."""
     import subprocess
 
-    from wl_xpreproc.behaviour import run
+    from wl_xsavefile.behaviour import run
 
     config, code, xtasks = setting
     key = _placed("bhvrn24", prefix, config)
@@ -714,7 +714,7 @@ def test_a_dangling_subject_link_is_one_error(dj_conn, prefix, setting, monkeypa
     """The final review's minor 5: links are refused before the lock is taken."""
     import shutil
 
-    from wl_xpreproc.behaviour.run import run_job
+    from wl_xsavefile.behaviour.run import run_job
 
     config, code, xtasks = setting
     key = _placed("bhvrn25", prefix, config)
@@ -735,7 +735,7 @@ def test_a_dangling_subject_link_is_one_error(dj_conn, prefix, setting, monkeypa
 def test_a_linked_manifest_is_one_error(dj_conn, prefix, setting, monkeypatch):
     """The final review's minor 5: the manifest that decides the outcomes is
     never read through a link."""
-    from wl_xpreproc.behaviour.run import run_job
+    from wl_xsavefile.behaviour.run import run_job
 
     config, code, xtasks = setting
     key = _placed("bhvrn26", prefix, config)
