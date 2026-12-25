@@ -1,9 +1,23 @@
 # Amendments to wl-works
 
-**Thirty are outstanding: one opened 2026-12-24, two opened 2026-12-23, one opened 2026-12-20, two opened 2026-08-22, one 2026-09-28, one 2026-09-29, two 2026-09-30, one 2026-10-01, one 2026-10-05, one 2026-10-14, one 2026-10-18, one 2026-11-07, one 2026-11-20, two 2026-11-24, two 2026-11-28, one 2026-11-29, one 2026-11-30, one 2026-12-01, one 2026-12-02, two 2026-12-03, two 2026-12-05, one 2026-12-07, one 2026-12-14.** The earlier two
+**Thirty-one are outstanding: two opened 2026-12-24, two opened 2026-12-23, one opened 2026-12-20, two opened 2026-08-22, one 2026-09-28, one 2026-09-29, two 2026-09-30, one 2026-10-01, one 2026-10-05, one 2026-10-14, one 2026-10-18, one 2026-11-07, one 2026-11-20, two 2026-11-24, two 2026-11-28, one 2026-11-29, one 2026-11-30, one 2026-12-01, one 2026-12-02, two 2026-12-03, two 2026-12-05, one 2026-12-07, one 2026-12-14.** The earlier two
 batches are closed; their records are kept below, because
 [`specs/2026-08-12-wl-preproc-design.md`](superpowers/specs/2026-08-12-wl-preproc-design.md)
 §14 items 10–11 point at it and a reference that dead-ends teaches nothing.
+
+---
+
+# OPEN — why a run stopped names nobody, and what a trial paid
+
+**Added by the rewards and tokens piece (2026-12-24)**, handoff
+[`handoffs/2026-12-24-rewards-and-tokens.md`](handoffs/2026-12-24-rewards-and-tokens.md). **Ships at that merge**, not
+before. **No schema changes.**
+
+- **The listing's `stopped_because` names a kind, never a person:** `stopped by member (wl.works)` where it said
+  `stopped by <name> (wl.works)`. A warning's `detail` is cleaned the same way. Who acted is still in the fields that
+  give a member's name and account. A page that reads a name out of the sentence must read those fields instead.
+- **An NWB file is at layout 5:** each trial's rewards and token balance, and three new tables. `GET /nwb`'s
+  description does not list them.
 
 ---
 

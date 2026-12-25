@@ -24,6 +24,15 @@ from wl_xsavefile.events.rigtrials import RigRecord, RigTrial
 
 _NONE = "-1 where the trial has no line in the rig's record or its line says none"
 
+# The columns a line's `tokens` gives, one field and two columns (design spec
+# `2026-12-24-rewards-and-tokens-design.md` goal 4): floats, as a balance may be
+# below zero and -1 is one.
+TOKEN_COLUMNS: dict[str, str] = {
+    "tokens_start": "The token balance as the trial started; it may be below zero (NaN for a task with no tokens, or "
+                    "if not recorded).",
+    "tokens_end": "The token balance as the trial's line was written, its gains, losses and any exchange counted; it may be "
+                  "below zero (NaN for a task with no tokens, or if not recorded).",
+}
 # Each column a line's field gives, by that field's name, with its description.
 COLUMNS: dict[str, str] = {
     "rig_outcome": ("How the trial ended in the rig's own word, as its record says (correct, correct_reject, "
@@ -61,6 +70,16 @@ COLUMNS: dict[str, str] = {
     "shaping": ("The training switch as the trial was drawn, as the rig's record says: on, frozen or full ('' if "
                 "not recorded, as before wl-xcon's console settings build)."),
     "fluid_ml": "The fluid it commanded, ml (NaN if not recorded).",
+    "reward_sizes": "Whose amounts the trial's reward sizes were: animal (scaled from the animal's own) or task (the "
+                    "task's own) ('' if not recorded).",
+    "task_amounts_changed": "1 on every trial from the first that a person's change to one of the task's own amounts "
+                            "applied to, for the rest of the session; -1 on every other, or if not recorded, as "
+                            "the rig marks only those.",
+    "pour_wait_s": "How long the trial's start waited for the pour before it, seconds (NaN on a kiosk, or if not "
+                   "recorded).",
+    "run_s": "The run clock a timed reward schedule reads, at the trial's end, seconds: its trials and the intervals "
+             "between them, from the run's start or, for a run going on from one its process stopped in, from that run's; not "
+             "a session time (NaN if not recorded).",
     "color_realized": ("Each color set it drew at a luminance its run had not yet realized, by set name, as the rig "
                        "drew it there on the run's calibration (xy, desaturation, each color's light at full as CIE "
                        "1931 XYZ in cd/m2, and drive levels); a look's light as drawn, at any saturation, is its "
@@ -115,10 +134,12 @@ def places(record: RigRecord | None) -> dict[tuple[int | None, int], int]:
 
 
 def _value(name: str, rig: RigTrial | None, place: dict, unplaced: list[int]):
-    if name == "fluid_ml":
-        return math.nan if rig is None or rig.fluid_ml is None else rig.fluid_ml
+    if name in ("fluid_ml", "pour_wait_s", "run_s"):
+        value = None if rig is None else getattr(rig, name)
+        return math.nan if value is None else value
     if rig is None:
-        return -1 if name in ("shown", "repeat_of", "at_once", "drummed", "stepped", "trial_in_animal") else ""
+        return -1 if name in ("shown", "repeat_of", "at_once", "drummed", "stepped", "trial_in_animal",
+                              "task_amounts_changed") else ""
     if name == "rig_outcome":
         return rig.outcome
     if name == "repeat_of":
@@ -129,7 +150,7 @@ def _value(name: str, rig: RigTrial | None, place: dict, unplaced: list[int]):
             unplaced.append(rig.number)
             return -1
         return found
-    if name in ("shown", "at_once", "drummed", "stepped"):
+    if name in ("shown", "at_once", "drummed", "stepped", "task_amounts_changed"):
         return _flag(getattr(rig, name))
     if name == "trial_in_animal":
         # wl-xcon writes null for one ended animal_changed; -1 here whatever
@@ -167,6 +188,11 @@ def record_columns(trials: list[dict], matched: dict[int, RigTrial],
     for name in COLUMNS:
         if name in carried:
             columns[name] = [_value(name, rig, place, unplaced) for rig in rigs]
+    if "tokens" in carried:
+        for name in TOKEN_COLUMNS:
+            held = [None if rig is None or rig.tokens is None else getattr(rig.tokens, name.removeprefix("tokens_"))
+                    for rig in rigs]
+            columns[name] = [math.nan if value is None else float(value) for value in held]
     if any(rig is not None and rig.planned is not None for rig in rigs):
         for name in PLANNED_COLUMNS:
             columns[name] = [_planned(name, rig) for rig in rigs]

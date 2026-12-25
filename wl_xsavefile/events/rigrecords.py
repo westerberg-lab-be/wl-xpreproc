@@ -43,7 +43,16 @@ row is kept only where its wall-clock `at` falls in the lab day
 and left out. Who acted is kept by kind only, in every column and in the
 stored line itself, which is written again with each actor as its kind
 (`_no_names`): a staff member's name is never stored for a kiosk (the
-intake's global constraint). A rig's records are read as before."""
+intake's global constraint). A rig's records are read as before.
+
+**No person's name in published text** (design spec
+`2026-12-24-rewards-and-tokens-design.md`, goal 1). wl-xcon writes who acted
+into its sentences too (`paid out by {by}`, `stopped by {by}`), where
+`_no_names`, which reads mappings, cannot see it. `session_people` collects the
+name and account of every person in the session's records, and `without_people`
+puts the actor's kind in place of each, wherever it stands as a whole word in
+text a file or the listing publishes. The stored line stays as written on a
+rig; a setting's value (`was`, `now`) is the setting's, and is kept."""
 
 from __future__ import annotations
 
@@ -51,6 +60,8 @@ import collections
 import dataclasses
 import json
 import math
+import re
+from collections.abc import Iterable
 from pathlib import Path
 
 from wl_xsavefile.contracts.paths import XCON_DIRNAME
@@ -176,6 +187,113 @@ def _no_names(value):
     return value
 
 
+# The kinds of an actor that is a person: wl-xcon's `Box` and `Member`
+# (`wl_xcon/actor.py`), and `person`, which this package's own synthetic kiosk
+# writes. `system` is a part of the rig, named as such.
+PERSON_KINDS = ("box", "member", "person")
+# How wl-xcon prints each kind of person (`actor.py`'s `Box` and `Member`).
+_PRINTED = {"(box, unverified)": "box", "(wl.works)": "member"}
+# The sentence `colordef.proposal` adds to a color set's `source` for a color
+# added at a console. A name holding " on " is taken whole: only the date
+# stands between the last one and the version's bracket.
+_DEFINED_BY = re.compile(r"(defined on .*? by )(.*?)( on [^()]*\(wl-xcon )", re.DOTALL)
+# The files whose rows name who acted.
+_ACTOR_FILES = (CONTROLS_NAME, CHANGES_NAME, "warnings.jsonl", "runs.jsonl")
+
+
+def people(rows: Iterable[object]) -> dict[str, str]:
+    """Each `name` and `account` of a person (`PERSON_KINDS`) in `rows`, at
+    any depth, to the actor's kind; `person` for one that two kinds share. A
+    row whose own `by` is text, as wl-xcon wrote it before 2026-10-02, names a
+    `person`, as printed and without its mark. A blank one names nobody."""
+    found: dict[str, str] = {}
+
+    def keep(name: str, kind: str) -> None:
+        name = name.strip()
+        if name:
+            found[name] = kind if found.get(name, kind) == kind else "person"
+
+    def walk(value: object) -> None:
+        if isinstance(value, dict):
+            kind = value.get("kind")
+            if isinstance(kind, str) and kind in PERSON_KINDS:
+                for name in (value.get("name"), value.get("account")):
+                    if isinstance(name, str):
+                        keep(name, kind)
+            for item in value.values():
+                walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+
+    for row in rows:
+        walk(row)
+        if isinstance(row, dict) and isinstance(row.get("by"), str):
+            keep(row["by"], "person")
+            for mark in _PRINTED:
+                keep(row["by"].strip().removesuffix(mark), "person")
+    return found
+
+
+def without_people(value, people: dict[str, str]):
+    """`value` with each of `people` (`people()`) that stands as a whole word
+    in any of its strings replaced by that person's kind, the longest first
+    and in one pass, so a kind put in is never read as a name. A mapping's
+    keys, and anything that is not text, stay as they are."""
+    names = sorted((name for name in people if name.strip()), key=len, reverse=True)
+    if not names:
+        return value
+    pattern = re.compile(r"(?<!\w)(?:" + "|".join(re.escape(name) for name in names) + r")(?!\w)")
+
+    def clean(item):
+        if isinstance(item, str):
+            return pattern.sub(lambda match: people[match.group()], item)
+        if isinstance(item, dict):
+            return {key: clean(held) for key, held in item.items()}
+        if isinstance(item, list):
+            return [clean(held) for held in item]
+        return item
+
+    return clean(value)
+
+
+def color_source(source: str | None, people: dict[str, str]) -> tuple[str | None, bool]:
+    """A color set's `source` with whoever added a color as their kind, and
+    whether it was left out. The person who added it need not be in this
+    session's records, so wl-xcon's own sentence is read (`_DEFINED_BY`); a
+    text that still has its mark of a person after that is in a form unknown
+    here, and is None rather than published."""
+    if source is None:
+        return None, False
+
+    def kind(match: re.Match) -> str:
+        said = next((kind for mark, kind in _PRINTED.items() if match[2].endswith(mark)), "person")
+        return f"{match[1]}{said}{match[3]}"
+
+    cleaned = without_people(_DEFINED_BY.sub(kind, source), people)
+    if any(mark in cleaned for mark in _PRINTED):
+        return None, True
+    return cleaned, False
+
+
+def session_people(session_dir: Path) -> dict[str, str]:
+    """`people` of every row the session's record names an actor in, whatever
+    animal's day or run it is of, and of a kiosk's shared session log, which
+    alone names the staff who stopped a lane. A line that is not JSON names
+    nobody here; its own reader reports it."""
+    from wl_xsavefile.events.kiosk import session_log_rows
+
+    rows = session_log_rows(session_dir)
+    for name in _ACTOR_FILES:
+        path = Path(session_dir) / XCON_DIRNAME / name
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines() if path.is_file() else []:
+            try:
+                rows.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+    return people(rows)
+
+
 def _rows(path: Path, problems: list[str], field: str, what: str) -> list[tuple[int, str, dict]]:
     """Each line of `path` that is a JSON object naming its `field`, with its
     number and its text; each other line is a problem, `what` saying what it
@@ -197,13 +315,29 @@ def _rows(path: Path, problems: list[str], field: str, what: str) -> list[tuple[
     return rows
 
 
+# The keys that hold the task's own words, never an actor or a sentence
+# (`taskd.py`, read at `6606760a`): a name typed as one of them changes none.
+_TASK_WORDS = frozenset({"block", "scope", "size", "from", "to"})
+# A row's own keys that say what it is, never who acted or a sentence.
+_ROW_SAYS = frozenset({"kind", "name", "code", "event", "how", "by", "at", "at_local"}) | _TASK_WORDS
+
+
+def _detail(row: dict, known: frozenset[str], people: dict[str, str]) -> str:
+    """The JSON text of `row`'s fields but the `known`, naming no person."""
+    return _json({key: _no_names(value) if key in _TASK_WORDS else without_people(_no_names(value), people)
+                  for key, value in row.items() if key not in known})
+
+
 def kiosk_day_rows(rows: list[tuple[int, str, dict]], window: tuple[float, float] | None, name: str,
-                   problems: list[str], values: frozenset[str] = frozenset()) -> list[tuple[int, str, dict]]:
+                   problems: list[str], values: frozenset[str] = frozenset(),
+                   people: dict[str, str] | None = None) -> list[tuple[int, str, dict]]:
     """`rows` as a kiosk day keeps them: those whose `at` falls in `window`,
     each with every actor in it as its kind only, its line written again so;
     all of `rows`, as read, where `window` is None (a rig's session). The
     keys in `values` hold a setting's value, never an actor, and are kept
-    whole: a value that is a mapping with a `name` is the setting's."""
+    whole: a value that is a mapping with a `name` is the setting's. Each of
+    `people` is taken out of the row's text too, but not of what says which row
+    it is (`_ROW_SAYS`)."""
     if window is None:
         return rows
     kept = []
@@ -213,7 +347,8 @@ def kiosk_day_rows(rows: list[tuple[int, str, dict]], window: tuple[float, float
             problems.append(f"{name} line {line}: names no instant, so on a kiosk it is on no lab day and is left out")
             continue
         if window[0] <= at < window[1]:
-            cleaned = {key: value if key in values else _no_names(value) for key, value in row.items()}
+            cleaned = {key: value if key in values else _no_names(value) if key in _ROW_SAYS
+                       else without_people(_no_names(value), people or {}) for key, value in row.items()}
             kept.append((line, json.dumps(cleaned), cleaned))
     return kept
 
@@ -226,11 +361,12 @@ def read_rig_records(session_dir: Path) -> RigRecords:
 
     xcon = Path(session_dir) / XCON_DIRNAME
     window = day_window(session_dir)
+    who = session_people(session_dir)
     problems: list[str] = []
     changes = []
     for line, text, row in kiosk_day_rows(_rows(xcon / CHANGES_NAME, problems, "name",
                                                 "not a change naming its setting"), window, CHANGES_NAME, problems,
-                                          frozenset({"was", "now"})):
+                                          frozenset({"was", "now"}), who):
         code, coded = _code(row)
         changes.append(ParameterChange(
             line=line, sequence=_count(row.get("sequence")), name=row["name"],
@@ -239,12 +375,13 @@ def read_rig_records(session_dir: Path) -> RigRecords:
             at=_number(row.get("at"))))
     controls = []
     for line, text, row in kiosk_day_rows(_rows(xcon / CONTROLS_NAME, problems, "kind",
-                                                "not a control naming its kind"), window, CONTROLS_NAME, problems):
+                                                "not a control naming its kind"), window, CONTROLS_NAME, problems,
+                                          people=who):
         code, coded = _code(row)
         controls.append(Control(
             line=line, kind=row["kind"], at=_number(row.get("at")), at_local=_text(row.get("at_local")),
             trial_index=_count(row.get("trial_index")), run_index=_integer(row.get("run")), event_code=code,
-            coded=coded, detail=_json({key: _no_names(value) for key, value in row.items() if key not in _CONTROL_FIELDS}),
+            coded=coded, detail=_detail(row, _CONTROL_FIELDS, who),
             **_actor(row), row=text))
     return RigRecords(changes=tuple(changes), controls=tuple(controls), problems=tuple(problems))
 
@@ -298,10 +435,11 @@ class ChangeFields:
     staged_by_kind: str | None = None
 
 
-def change_fields(rows: list[str]) -> tuple[list[ChangeFields], list[str]]:
+def change_fields(rows: list[str], people: dict[str, str] | None = None) -> tuple[list[ChangeFields], list[str]]:
     """Each stored line's `ChangeFields`, and what could not be read, once
     per field (`events/rigfields.py`'s rule), and each kind outside `KINDS`,
-    once: published as written and counted nowhere (`acts`)."""
+    once: published as written and counted nowhere (`acts`). `people`
+    (`session_people`) are taken out of each `detail`'s text."""
     fields = Fields(("change row", "change rows"))
     out, unknown, unsaid = [], collections.Counter(), 0
     for text in rows:
@@ -322,7 +460,7 @@ def change_fields(rows: list[str]) -> tuple[list[ChangeFields], list[str]]:
             from_draw=fields.read(row, "from", TEXT), block=fields.read(row, "block", TEXT),
             moment=fields.read(row, "moment", WHOLE),
             strobed_nothing="event_code" in row and row["event_code"] is None,
-            detail=_json({key: _no_names(value) for key, value in row.items() if key not in _CHANGE_FIELDS}),
+            detail=_detail(row, _CHANGE_FIELDS, people or {}),
             staged_by_kind=fields.read(staged_by or {}, "kind", TEXT, field="staged_by.kind")))
     return out, [*fields.problems(), *(
         [f"{unsaid} change {'row' if unsaid == 1 else 'rows'}: `kind` is null or empty, so "

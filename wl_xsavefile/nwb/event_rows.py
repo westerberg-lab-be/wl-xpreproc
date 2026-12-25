@@ -11,6 +11,7 @@ stream. Database-free."""
 from __future__ import annotations
 
 from wl_xsavefile.contracts.events import DecodeError, DecodedEvent, Escape, Marker, PayloadEvent
+from wl_xsavefile.contracts.task_codes import event_name
 
 
 def _u32(words: tuple[int, ...]) -> int:
@@ -31,11 +32,8 @@ def _named(event) -> dict:
         elif event.escape is Escape.CONDITION:
             row["condition"] = str(_u32(event.words))
         return row
-    try:
-        name = Marker(event.code).name
-    except ValueError:
-        name = f"CODE_{event.code}"
-    return {"event_type": name, "code": int(event.code), "trial_id": None, "block_id": None, "condition": None}
+    return {"event_type": event_name(event.code), "code": int(event.code), "trial_id": None, "block_id": None,
+            "condition": None}
 
 
 def _in_trial(events: list) -> list[int]:

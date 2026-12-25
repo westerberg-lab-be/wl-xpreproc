@@ -37,6 +37,12 @@ No real session was published before layout 4: only the frozen samples here and 
 The reader looks under both. It refuses a file that has both, or whose number is under the other layouts' label. Read
 files through `wl_xsavefile/nwb/read.py`, not by path.
 
+## v5's case
+
+| case | what it is |
+|---|---|
+| `rewards` | a synthetic session whose rig paid named reward sizes and tokens, two runs of 3 and 2 trials: a capped reward, a trial paying its own reward and an exchange, a pay-out by a person, and a run in debt at -1. The person is in no text of the file |
+
 ## v4's case
 
 | case | what it is |

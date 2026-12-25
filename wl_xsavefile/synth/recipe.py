@@ -306,6 +306,24 @@ class RigControlSpec(BaseModel):
     by: dict | None = Field(default_factory=lambda: {"kind": "box", "name": "synth"})
 
 
+def actor_text(by: dict) -> str:
+    """How wl-xcon prints who acted in a sentence (`wl_xcon/actor.py`,
+    `Box.__str__` and `Member.__str__`)."""
+    return f"{by['name']} (box, unverified)" if by["kind"] == "box" else f"{by['name']} (wl.works)"
+
+
+def reward_controls(by: dict) -> list[dict]:
+    """The control rows of a `rewards` record's first run, as wl-xcon's
+    `taskd.py` writes them: a pay-out by the person `by` before its second
+    trial, on no trial's line, and the exchange its third trial's line holds
+    too (`peripherals.REWARD_TRIALS`). Both strobe `TOKEN_EXCHANGED`, 4148."""
+    paid = {"spent": 2, "kept": 0, "ml": 0.2, "doses": 4, "size": "exchange"}
+    return [{"trial": 2, "kind": "payout", "event_code": 4148, "by": by,
+             "detail": {**paid, "trial_number": 2, "completed": 1, "reason": f"paid out by {actor_text(by)}"}},
+            {"trial": 3, "kind": "exchange", "event_code": 4148, "by": None,
+             "detail": {**paid, "trial_number": 3, "completed": 3, "reason": "every 3 trials"}}]
+
+
 class RigRecordSpec(BaseModel):
     """What wl-xcon's engine build B adds to a session's record (design spec
     `2026-10-14-session-kind-and-warnings-design.md` section 1): the kind,
@@ -343,6 +361,24 @@ class RigRecordSpec(BaseModel):
     # chromaticity, each run's color sets, a block the switch ended and a
     # size scaled. Off by default, so every record without it is byte-identical.
     console: bool = False
+    # Write what wl-xcon's reward structure and token economy add (design spec
+    # `2026-12-24-rewards-and-tokens-design.md`; read at wl-xcon's `6606760a`):
+    # each trial line's rewards and tokens, and each run row's
+    # (`peripherals.REWARD_TRIALS`). `reward_controls` gives the control rows
+    # that go with them. Off by default, so every record without it is
+    # byte-identical.
+    rewards: bool = False
+    # Who stopped the last run, an actor's mapping: its end row says so in
+    # wl-xcon's words, `stopped by {by}` (`taskd.py`). None: it finished.
+    stopped_by: dict | None = None
+
+    @model_validator(mode="after")
+    def _rewards_need_fields(self):
+        if self.rewards and not self.fields:
+            raise PydanticCustomError(
+                "rewards_need_fields",
+                "rewards adds wl-xcon's reward structure to a line's fluid, so it needs fields")
+        return self
 
     @model_validator(mode="after")
     def _console_needs_fields(self):

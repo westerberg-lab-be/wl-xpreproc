@@ -20,7 +20,7 @@ from wl_sync.barcode import encode
 from wl_xsavefile.contracts.manifest import SCHEMA_VERSION, SessionManifest, StartedAtSource
 from wl_xsavefile.contracts.sidecar import BehaviorCameraSidecar, VideoFile
 from wl_xsavefile.synth.faults import mismatch_rig_line
-from wl_xsavefile.synth.recipe import SYNTH_EPOCH, Fault, SessionRecipe
+from wl_xsavefile.synth.recipe import SYNTH_EPOCH, Fault, SessionRecipe, actor_text
 from wl_xsavefile.synth.timeline import apply_drift
 from wl_xsavefile.synth.truth import GroundTruth
 
@@ -236,6 +236,12 @@ CONSOLE_COLOR_SETS = {"isohue": {
                   "xyz": {"red": [150 / 13, 300 / 13, 50 / 13], "green": [100 / 9, 200 / 9, 100 / 9]},
                   "drive": {"red": [0.9, 0.2, 0.1], "green": [0.2, 0.9, 0.1]},
                   "macaque_row": [0.1, 0.8, 0.1]}]}}
+#: The color set of a `rewards` record, whose `source` says who added a color at
+#: a console before this session (wl-xcon's `colordef.proposal`): someone none of
+#: the session's own rows names.
+REWARD_COLOR_SETS = {"isohue": {**CONSOLE_COLOR_SETS["isohue"], "source": (
+    "synthetic. red: xy (x 0.3, y 0.6), defined on rig1 by Sample Colorist (wl.works) on 2024-01-15 (wl-xcon 0.1), "
+    "proposed for review.")}}
 #: The special trials the synthetic rig's task declares, as a start row records
 #: them (the pop-out revision, XC-543; `taskd.py`'s start row).
 CONSOLE_SPECIALS = {"target_absent": {"share": "target_absent_percent", "structure": "target_absent"}}
@@ -306,6 +312,82 @@ def _trial_fields(index: int, previous: str | None, design: str = "balanced", co
     return fields
 
 
+def _reward(size: str, ml: float, **fields) -> dict:
+    """One entry of a line's `rewards` but its `at`, as wl-xcon's
+    `sizes.Entry.as_record` writes it: a pour of whole 0.05 mL doses."""
+    doses = round(ml / 0.05)
+    return {"size": size, "kind": "animal", "why": "default", "ml": ml, "uncapped_ml": ml, "exact_ml": ml,
+            "capped": False, "doses": doses, "form": "pour", "groups": [doses], "gap_s": 0.0, "delay_s": 0.0, **fields}
+
+
+def _token(kind: str, count: int, reason: str, frame: int | None = 120, **fields) -> dict:
+    return {"kind": kind, "count": count, "reason": reason, "frame": frame, **fields}
+
+
+# What each trial of a `rewards` record paid and what its tokens did, by its
+# run's parity and its index within the run: its rewards, its balance at its
+# start and end, and its changes. In an even run a person pays out two tokens
+# before the second trial, whose size is capped, and the third pays its own
+# reward and an exchange (`recipe.reward_controls`); an odd run, of a task with
+# its own amounts, goes into debt, to -1. A later trial pays nothing and leaves the balance where it is.
+REWARD_TRIALS: dict[int, tuple[tuple[list[dict], int, int, list[dict]], ...]] = {
+    0: (([_reward("reward_correct", 0.2)], 0, 2, [_token("gain", 2, "correct")]),
+        ([_reward("jackpot", 0.3, why="chance 1 in 10", uncapped_ml=0.5, exact_ml=0.33, capped=True, form="pulses",
+                  groups=[3, 3], gap_s=0.2)], 0, 2,
+         [_token("gain", 1, "action:star", 60), _token("gain", 1, "correct"), _token("refused", 1, "correct")]),
+        ([_reward("reward_correct", 0.2), _reward("exchange", 0.2, why="exchange", delay_s=0.5)], 2, 0,
+         [_token("loss", -1, "action:square", 45), _token("gain", 1, "correct"), _token("refused", 1, "correct"),
+          _token("exchange", -2, "every 3 trials", None, spent=2, kept=0)])),
+    1: (([], 0, -1, [_token("loss", -1, "action:square", 45)]),),
+}
+
+
+def _reward_trial(run_index: int, index: int) -> tuple[list[dict], int, int, list[dict]]:
+    held = REWARD_TRIALS[run_index % 2]
+    return held[index] if index < len(held) else ([], held[-1][2], held[-1][2], [])
+
+
+def _reward_fields(run_index: int, index: int, end_s: float, at: Callable[[float], float]) -> dict:
+    """A line's reward and token keys, its rewards earned at the trial's end;
+    `fluid_ml` is their sum. A person changes one of the second run's task's
+    own amounts before its second trial, so every line from there on is
+    marked."""
+    rewards, start, end, changes = _reward_trial(run_index, index)
+    return {"fluid_ml": math.fsum(paid["ml"] for paid in rewards), "reward_sizes": REWARD_KINDS[run_index % 2],
+            "rewards": [{**paid, "at": at(end_s)} for paid in rewards], "pour_wait_s": 0.0 if index else 0.25,
+            "run_s": 3.0 * (index + 1), "tokens": {"start": start, "end": end, "changes": changes},
+            **({"task_amounts_changed": True} if (run_index, index) > (1, 0) else {})}
+
+
+# Whose amounts an even and an odd run's sizes are.
+REWARD_KINDS = ("animal", "task")
+
+
+def _reward_declarations(run_index: int) -> dict:
+    """What a run's start row says of its rewards and tokens, as wl-xcon's
+    `taskd.py` writes it: its sizes as they pay at its start, one rule, and its
+    task's token declaration (`task.Tokens`, in `declarations.canonical`'s
+    shape), what each says cut to what `REWARD_TRIALS` shows."""
+    odd = run_index % 2 == 1
+    sizes = [_reward("reward_correct", 0.2), _reward("exchange", 0.1)] if odd else [
+        _reward("reward_correct", 0.2),
+        _reward("jackpot", 0.3, uncapped_ml=0.5, exact_ml=0.33, capped=True, form="pulses", groups=[3, 3], gap_s=0.2),
+        _reward("exchange", 0.1, delay_s=0.5)]
+    return {
+        "rewards": {
+            "kind": REWARD_KINDS[run_index % 2], "default": "reward_correct",
+            "sizes": [{**{key: value for key, value in size.items() if key not in ("kind", "why")}, "maximum": 0.33,
+                       "unit": "mL", "base": "reward_correct" if size["capped"] else None,
+                       "multiple": 2.5 if size["capped"] else None} for size in sizes],
+            "rules": [] if odd else [{"rule": "jackpot", "kind": "chance", "size": "jackpot",
+                                      "settings": {"one_in": 10}}]},
+        "tokens": {"class": "Tokens", "fields": {
+            "gain": {} if odd else {"correct": 2}, "loss": {}, "max_balance": 2, "debt": odd, "debt_warn_trials": 10,
+            "triggers": [{"class": "EveryN", "fields": {"n": 3}}],
+            "exchange": {"class": "TokenExchange", "fields": {"per_token": True, "size": "exchange"}}}},
+        "tokens_from": {"balance": 0, "completed": 0}}
+
+
 def write_rig_trials(path: Path, recipe: SessionRecipe, truth: GroundTruth) -> None:
     """Stands in for wl-xcon's `xcon/trials.jsonl`: one JSON object per line,
     per trial, with the subject on every line. In wl-xcon's shape since its
@@ -341,6 +423,8 @@ def write_rig_trials(path: Path, recipe: SessionRecipe, truth: GroundTruth) -> N
             "condition": condition,
             "params": params,
             **(_trial_fields(index, previous.get(trial.block_id), design, console, special) if fields else {}),
+            **(_reward_fields(trial.block_id - 1, index, trial.end_s, rig_clock(recipe))
+               if fields and recipe.rig_record.rewards else {}),
         })
         previous[trial.block_id] = condition
     if Fault.MISMATCHED_RIG_LINE in recipe.faults:
@@ -442,6 +526,15 @@ def write_rig_runs(xcon_dir: Path, recipe: SessionRecipe, truth: GroundTruth) ->
                          "stopped_because": "every block is finished", "stop_kind": "completed"})
         if rig is not None and rig.fields:
             rows[-1].update(_end_fields(recipe, truth, run_index, faulted))
+        if rig is not None and rig.rewards:
+            start = next(row for row in reversed(rows) if row["event"] == "start")
+            start.update(_reward_declarations(run_index), color_sets=REWARD_COLOR_SETS)
+            balance = _reward_trial(run_index, spec.n_trials - 1)[2]
+            rows[-1].update(token_balance=balance, lost_at_end=max(balance, 0), tokens_held=0)
+        if rig is not None and rig.stopped_by is not None and run_index == len(truth.blocks) - 1:
+            rows[-1].update(stopped_because=f"stopped by {actor_text(rig.stopped_by)}", stop_kind="operator")
+            if "end_reason" in rows[-1]:
+                rows[-1]["end_reason"] = None
         if rig is not None and rig.paradigms:
             start = next(row for row in reversed(rows) if row["event"] == "start")
             start.update(_paradigm_start(recipe, run_index, start.get("versions")))

@@ -9,6 +9,8 @@ so every writer is tested without either."""
 from __future__ import annotations
 
 import dataclasses
+import json
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -149,7 +151,18 @@ def request_ethics(payload: dict) -> tuple[str | None, str | None]:
     return metadata.get("ethics_approval"), metadata.get("nts_identifier")
 
 
-def _rig_record(session_key: dict, run_numbers: set[int]) -> dict | None:
+def published_detail(detail: str | None, people: dict[str, str], as_json: bool = False) -> str | None:
+    """A stored warning's sentence, or with `as_json` a control's `detail`,
+    naming no one: cleaned as it was stored (`events/rigrecords.py`), and again
+    here for a row stored before it was."""
+    from wl_xsavefile.events.rigrecords import without_people
+
+    if detail is None or not as_json:
+        return without_people(detail, people)
+    return json.dumps(without_people(json.loads(detail), people), sort_keys=True)
+
+
+def _rig_record(session_key: dict, run_numbers: set[int], people: dict[str, str]) -> dict | None:
     """What wl-xcon's record says the session was (`core.SessionRecord`,
     `core.AcceptedWarning`), and its training records (`core.ParameterChange`,
     `core.RigControl`), or None when wl-xcon did not run it. The warnings are
@@ -162,7 +175,8 @@ def _rig_record(session_key: dict, run_numbers: set[int]) -> dict | None:
     first; decision 6 of the second). Each change's kind, act and the rest of
     what wl-xcon's engine build C3 adds are read from its stored line (design
     spec `2026-11-07-rig-record-fields-design.md` section 7), and what could
-    not be read is in `change_notes`."""
+    not be read is in `change_notes`. `people` (`rigrecords.session_people`)
+    are taken out of every detail's text."""
     from wl_xsavefile.events.rigrecords import change_fields
     from wl_xsavefile.schema import core
 
@@ -175,7 +189,7 @@ def _rig_record(session_key: dict, run_numbers: set[int]) -> dict | None:
     (row,) = rows
     changes = [change for change in (core.ParameterChange & session_key).to_dicts(order_by="change_line")
                if the_files(change)]
-    fields, change_notes = change_fields([change["row"] for change in changes])
+    fields, change_notes = change_fields([change["row"] for change in changes], people)
     recorded = any(row[column] is not None for column in ("calibration_id", "calibration_standard",
                                                           "calibration_measured_on"))
     return {
@@ -184,7 +198,7 @@ def _rig_record(session_key: dict, run_numbers: set[int]) -> dict | None:
             "id": row["calibration_id"],
             "standard": None if row["calibration_standard"] is None else bool(row["calibration_standard"]),
             "measured_on": row["calibration_measured_on"], "cones": row["calibration_cones"]},
-        "warnings": [{"code": warning["code"], "detail": warning["detail"],
+        "warnings": [{"code": warning["code"], "detail": published_detail(warning["detail"], people),
                       "accepted_in": [kind for kind in (warning["accepted_in"] or "").split(",") if kind],
                       "how": warning["how"], "run_number": warning["run_number"], "at_local": warning["at_local"]}
                      for warning in (core.AcceptedWarning & session_key).to_dicts(order_by="warning_number")
@@ -198,8 +212,9 @@ def _rig_record(session_key: dict, run_numbers: set[int]) -> dict | None:
             for change, these in zip(changes, fields, strict=True)],
         "change_notes": change_notes,
         "controls": [
-            {name: control[name] for name in ("session_time", "time_source", "at", "kind", "run_number",
-                                              "trial_index", "detail", "by_kind")}
+            {**{name: control[name] for name in ("session_time", "time_source", "at", "kind", "run_number",
+                                                 "trial_index", "by_kind")},
+             "detail": published_detail(control["detail"], people, as_json=True)}
             for control in (core.RigControl & session_key).to_dicts(order_by="control_line") if the_files(control)],
     }
 
@@ -499,9 +514,21 @@ def _order_notes(key: dict, session_key: dict, role: str, run_rows: list[dict]) 
     return notes
 
 
+def _rig_clock(session_key: dict) -> Callable[[float], float] | None:
+    """The session time of an instant on the rig's clock, by the session's fit
+    (`core.RigClock`), or None where none was fitted."""
+    from wl_xsavefile.events.rigtiming import RigClock
+    from wl_xsavefile.schema import core
+
+    fits = (core.RigClock & session_key).to_dicts()
+    if not fits:
+        return None
+    return RigClock(**{field.name: fits[0][field.name] for field in dataclasses.fields(RigClock)}).session_time
+
+
 def _conditions(trials: list[dict], events: list[dict], runs: list[dict], record,
                 directions: frozenset[str] = frozenset(), run_directions: dict[int, frozenset[str]] | None = None,
-                session_trial_ids: set[int] | None = None,
+                session_trial_ids: set[int] | None = None, rig_clock: Callable[[float], float] | None = None,
                 ) -> tuple[list[dict], list[str], dict[str, list[dict]]]:
     """Each trial's condition and the settings that varied, and each run's
     conditions and trial counts, from the rig's own record joined by trial
@@ -513,11 +540,14 @@ def _conditions(trials: list[dict], events: list[dict], runs: list[dict], record
     summary taking those of the runs it holds. Returns the
     file's conditions, the notes on what did not join, and
     the stimulus tables' rows (design spec
-    `2026-11-07-rig-record-fields-design.md` section 4)."""
+    `2026-11-07-rig-record-fields-design.md` section 4), and the reward and
+    token tables' (`nwb/rewards.py`), each reward timed by `rig_clock`, the
+    session time of the rig's POSIX seconds, or None where none was fitted."""
     import collections
 
     from wl_xsavefile.nwb.conditions import block_conditions, join, long_names, stream_codes, trial_columns
     from wl_xsavefile.schema.main_sequence import CONDITION_WIDTH
+    from wl_xsavefile.nwb.rewards import reward_rows
     from wl_xsavefile.nwb.stimuli import stimulus_rows
     from wl_xsavefile.nwb.trial_record import places, record_columns
 
@@ -527,7 +557,8 @@ def _conditions(trials: list[dict], events: list[dict], runs: list[dict], record
     names, settings = trial_columns(trials, matched, codes)
     columns, record_notes = record_columns(trials, matched, places(record))
     stimuli, stimulus_objects, stimulus_notes = stimulus_rows(trials, matched)
-    notes += record_notes + stimulus_notes + long_names(matched, CONDITION_WIDTH)
+    rewards, reward_notes = reward_rows(trials, matched, rig_clock)
+    notes += record_notes + stimulus_notes + reward_notes + long_names(matched, CONDITION_WIDTH)
     for position, trial in enumerate(trials):
         trial["condition"] = names[position]
         trial["settings"] = {key: values[position] for key, values in settings.items()}
@@ -543,7 +574,7 @@ def _conditions(trials: list[dict], events: list[dict], runs: list[dict], record
         own = directions if run_directions is None else run_directions.get(run["run_number"], frozenset())
         run["conditions"] = block_conditions(inside, matched, codes, own)
     return (block_conditions(trials, matched, codes, directions), notes,
-            {"stimuli": stimuli, "stimulus_objects": stimulus_objects})
+            {"stimuli": stimuli, "stimulus_objects": stimulus_objects, **rewards})
 
 
 def _timebase(session_key: dict, provenance: dict, clock: dict, session_clock: str) -> dict:
@@ -1318,6 +1349,7 @@ def gather(activation_key: dict) -> Gathered:
     blocks = _blocks(run_rows, session_key)
     for block in blocks:
         block["n_trials"] = sum(1 for trial in trials if trial["block_id"] == block["block_number"])
+    from wl_xsavefile.events.rigrecords import session_people
     from wl_xsavefile.events.rigruns import read_rig_runs
     from wl_xsavefile.events.rigtrials import read_rig_trials
     from wl_xsavefile.nwb.run_record import run_record
@@ -1331,11 +1363,11 @@ def gather(activation_key: dict) -> Gathered:
     # where none of them has its number (the older minors' final review, C1).
     session_trial_ids = {int(row["trial_id"]) for row in core.measured_trials(session_key)}
     conditions, condition_notes, rig_tables = _conditions(trials, events, run_out, record, directions, run_directions,
-                                                          session_trial_ids)
+                                                          session_trial_ids, _rig_clock(session_key))
     run_tables, run_notes = run_record(run_out, blocks, rig_runs, places(record))
     rig_tables.update(run_tables)
     condition_notes += run_notes
-    rig_record = _rig_record(session_key, {row["run_number"] for row in run_rows})
+    rig_record = _rig_record(session_key, {row["run_number"] for row in run_rows}, session_people(session_dir))
     if rig_record is not None:
         condition_notes += rig_record["change_notes"]
     # A demo says it is one, at the end of its description (the demo marking).

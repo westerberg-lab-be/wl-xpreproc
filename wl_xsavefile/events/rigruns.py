@@ -38,6 +38,13 @@ vocabulary). Its rows carry no subject, so the session's `config.json` is
 checked instead: a record whose `config.json` names another subject is not
 read at all. It names the animal's folder (`Ziggy`), which is the same animal
 as its ID (`ziggy`): `contracts/animals.py`.
+
+**Why a run stopped names no one**: wl-xcon's sentence says who (`stopped by
+{by}`), and the file and the listing publish it, so each person in it is their
+actor's kind (`rigrecords.session_people`; design spec
+`2026-12-24-rewards-and-tokens-design.md`, goal 1). A color set's `source`
+says who added a color, in this session or an earlier one, and is cleaned the
+same way (`rigrecords.color_source`).
 """
 
 from __future__ import annotations
@@ -53,6 +60,7 @@ from wl_xsavefile.contracts.kiosk import LAB_ZONE, KioskDay, read_kiosk_day
 from wl_xsavefile.contracts.paths import XCON_DIRNAME
 from wl_xsavefile.events.kiosk import day_lines, read_numbered
 from wl_xsavefile.events.rigfields import ANY, BOOLEAN, MAPPING, OBJECTS, TEXT, TEXTS, WHOLE, Fields
+from wl_xsavefile.events.rigrecords import color_source, session_people, without_people
 
 RECORD_NAME = "runs.jsonl"
 CONFIG_NAME = "config.json"
@@ -205,6 +213,11 @@ class RigRun:
     # pop-out revision's XC-543, accepted 2026-11-19). Its keys arrive sorted,
     # as the rig writes every row: the order of the draw is the task's.
     specials: dict | None = None
+    # What its rows say of its rewards and tokens (`_REWARD_START`,
+    # `_REWARD_END`), by the rows' own names: only the keys they carry, each
+    # None where unreadable; None for a run whose rows carry none (design spec
+    # `2026-12-24-rewards-and-tokens-design.md`, goal 5).
+    reward_record: dict | None = None
     # The end row's, since C2a and C2b.
     rig_trials: int | None = None  # a trial and its drummed repeats one
     presentations: int | None = None  # its trial lines
@@ -239,6 +252,12 @@ class RigRun:
     own_number: int | None = None
 
 
+# A run's reward and token fields (wl-xcon's `taskd.py`, read at `6606760a`):
+# the start row's declarations and what the run carried from the one it goes on
+# from, and the end row's balance, the tokens lost with it or held for a
+# pay-out, and what a pay-out of them would pay.
+_REWARD_START = {"rewards": MAPPING, "tokens": MAPPING, "reward_rules_from": MAPPING, "tokens_from": MAPPING}
+_REWARD_END = {"token_balance": WHOLE, "tokens_held": WHOLE, "lost_at_end": WHOLE, "held_exchange": OBJECTS}
 # A new-form start row's fields beside `task_file`, and its `versions`' (the
 # paradigms piece). wl-xcon writes each of them on every such row.
 _PARADIGM_START = ("task_code", "paradigm_home", "paradigm_also_in", "config", "config_settings", "config_changed")
@@ -400,6 +419,28 @@ def _kiosk_runs(session_dir: Path, subject: str, day: KioskDay, fields: dict[int
     return kept
 
 
+def _color_sets(sets: dict | None, people: dict[str, str], unsaid: list[int]) -> dict | None:
+    """A run's color sets with no person in any `source`
+    (`rigrecords.color_source`); `unsaid` gains one if any was left out."""
+    if sets is None:
+        return None
+    out, left_out = {}, False
+    for name, held in sets.items():
+        if isinstance(held, dict) and isinstance(held.get("source"), str):
+            source, dropped = color_source(held["source"], people)
+            held, left_out = {**held, "source": source}, left_out or dropped
+        out[name] = held
+    if left_out:
+        unsaid.append(1)
+    return out
+
+
+def _left_out(rows: int) -> list[str]:
+    if not rows:
+        return []
+    return [f"{rows} run {'row' if rows == 1 else 'rows'}: a color set's `source` may name a person, so it is left out"]
+
+
 def read_rig_runs(session_dir: Path, subject: str) -> RigRuns | None:
     """This session's runs from `<session>/xcon/runs.jsonl`, or `None` when
     the session has no such record.
@@ -430,6 +471,8 @@ def read_rig_runs(session_dir: Path, subject: str) -> RigRuns | None:
     fields: dict[int, dict] = {}
     problems = []
     optional = Fields(("run row", "run rows"))
+    who = session_people(session_dir)
+    unsaid: list[int] = []  # one for each start row with a source left out
     for where, line in lines:
         if not line.strip():
             continue
@@ -451,6 +494,11 @@ def read_rig_runs(session_dir: Path, subject: str) -> RigRuns | None:
                             "the first is kept")
             continue
         run["seen"].add(row["event"])
+        of_rewards = {name: optional.read(row, name, kind)
+                      for name, kind in (_REWARD_START if row["event"] == "start" else _REWARD_END).items()
+                      if name in row}
+        if of_rewards:
+            run["reward_record"] = {**(run.get("reward_record") or {}), **of_rewards}
         if row["event"] == "start":
             run["task"] = _text(row.get("task"))
             run["calibration"] = _text(row.get("calibration"))
@@ -465,7 +513,8 @@ def read_rig_runs(session_dir: Path, subject: str) -> RigRuns | None:
                        generated=optional.read(row, "generated", ANY),
                        directions=optional.read(row, "directions", TEXTS),
                        start_block=optional.read(row, "start_block", TEXT),
-                       left=optional.read(row, "left", MAPPING), color_sets=optional.read(row, "color_sets", MAPPING),
+                       left=optional.read(row, "left", MAPPING),
+                       color_sets=_color_sets(optional.read(row, "color_sets", MAPPING), who, unsaid),
                        specials=optional.read(row, "specials", MAPPING))
             run["carries"] |= {name for name in ("plan", "plan_form", "seed", "draws", "generated", "directions",
                                                  "start_block", "left", "color_sets", "specials") if name in row} | ({"task_hash"} if task_hash is not None else set())
@@ -479,7 +528,7 @@ def read_rig_runs(session_dir: Path, subject: str) -> RigRuns | None:
                     problems.append(f"{RECORD_NAME}: run {row['run']}'s start row has {_names(stray)} but no "
                                     "`task_file`, so it is not read")
         else:
-            run["stopped_because"] = _text(row.get("stopped_because"))
+            run["stopped_because"] = without_people(_text(row.get("stopped_because")), who)
             run["stop_kind"] = _text(row.get("stop_kind"))
             run["end_at"] = _instant(row.get("at"))
             run.update(rig_trials=optional.read(row, "trials", WHOLE),
@@ -499,6 +548,6 @@ def read_rig_runs(session_dir: Path, subject: str) -> RigRuns | None:
                                    **{name: value for name, value in run.items() if name not in ("seen", "carries")}},
                                 carries=frozenset(run["carries"]))
                          for run in fields.values()), key=lambda run: run.number))
-    return RigRuns(runs=runs, problems=(*problems, *optional.problems()),
+    return RigRuns(runs=runs, problems=(*problems, *optional.problems(), *_left_out(len(unsaid))),
                    run_numbers={index: run["number"] for index, run in sorted(fields.items())
                                 if "start" in run["seen"]})

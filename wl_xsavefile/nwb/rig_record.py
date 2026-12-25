@@ -24,6 +24,11 @@ account, issuer or token (its decision 6).
 (`nwb/run_record.py`), by `add_rig_tables`, which makes the module if the
 session has no record of its own.
 
+**What each trial paid and why, and its tokens** (design spec
+`2026-12-24-rewards-and-tokens-design.md`): `rewards` and `token_changes`, from
+the trial lines (`nwb/rewards.py`), and `reward_runs`, from the run rows
+(`nwb/run_record.py`), by the same.
+
 Written only for a session wl-xcon ran (`gather.py::_rig_record`)."""
 
 from __future__ import annotations
@@ -40,12 +45,12 @@ from wl_xsavefile.nwb.columns import column
 
 DESCRIPTION = ("What wl-xcon's record says the session was: the kind it was run as, the display calibration it "
                "opened with, the warnings it accepted, its training records, the changes it applied and the controls "
-               "it was sent, where each trial's stimuli were, and what each run owed. Carried as the rig wrote "
-               "them.")
+               "it was sent, where each trial's stimuli were, what each trial paid, and what each run owed. "
+               "Carried as the rig wrote them.")
 # The module's description when only the trial lines' and run rows' tables
 # make it, for a session with no record of its own (the final review's M3).
-TABLES_DESCRIPTION = ("What wl-xcon's record says beyond the stream: where each trial's stimuli were, and what each "
-                      "run owed. Carried as the rig wrote them.")
+TABLES_DESCRIPTION = ("What wl-xcon's record says beyond the stream: where each trial's stimuli were, what each "
+                      "trial paid, and what each run owed. Carried as the rig wrote them.")
 
 _POSITION = (
     ("x_deg", "Its cyclopean per-axis position across, degrees, atan(X/D) (NaN if none). Through the stereoscope "
@@ -175,6 +180,60 @@ TABLES: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
          ("possible_avoidance", "1 when flagged as possible avoidance, 0 when not, -1 if not recorded."),
          ("drummed", "Its drummed tries."),
          ("failing", "Its failed tries in a row while being drummed as the run ended."))),
+    "rewards": (
+        "Each reward a trial's line lists, from the rig's record (xcon/trials.jsonl, wl-xcon's XC-802), in the order "
+        "paid; a trial that paid none has no row. A trial's fluid_ml is the sum of its rows' ml. Fluid no trial's line "
+        "holds is in the controls table, whose description says which.",
+        (("trial_id", "The trial."),
+         ("reward", "Its place among the trial's rewards, from 0."),
+         ("size", "The reward size paid, by its name in the task ('' if not recorded)."),
+         ("size_kind", "Whose amounts its sizes are: animal (scaled from the animal's own) or task (the task's own) "
+                       "('' if not recorded)."),
+         ("why", "What chose it, as the rig wrote it: default, named (by the task's trial), a rule (as condition "
+                 "easy, chance 1 in 10, streak of 3, schedule every 5) or exchange (tokens) ('' if not recorded)."),
+         ("ml", "The fluid it paid, ml (NaN if not recorded)."),
+         ("uncapped_ml", "The amount asked before any cap, ml (NaN if not recorded)."),
+         ("exact_ml", "The amount after any cap and before rounding to whole doses, ml (NaN if not recorded)."),
+         ("capped", "1 when a cap lowered it, 0 when not, -1 if not recorded."),
+         ("doses", "The whole doses it was poured in (-1 for a rig with no dose calibration, or if not recorded)."),
+         ("form", "How it was given: pour or pulses ('' if not recorded)."),
+         ("groups", "The doses of each group, one group for a pour, in order, as JSON text ('[]' for a rig with no "
+                    "dose calibration, '' if not recorded)."),
+         ("gap_s", "The time between its groups, seconds (NaN if not recorded)."),
+         ("delay_s", "The wait declared before its first dose, seconds (NaN if not recorded)."),
+         ("session_time", "When it was earned, in session seconds: the rig's own instant through its clock fitted "
+                          "to the recording, not when a dose fell (NaN without that fit, or if not recorded)."))),
+    "token_changes": (
+        "Each change of a trial's token balance its line lists, in order, from the rig's record (xcon/trials.jsonl, "
+        "wl-xcon's XC-802). A trial's counts but the refused ones sum to its tokens_end minus its tokens_start.",
+        (("trial_id", "The trial."),
+         ("change", "Its place among the trial's changes, from 0."),
+         ("kind", "gain, loss, exchange (tokens turned into fluid) or refused (tokens the balance did not take, being "
+                  "at its maximum or its task allowing no debt) ('' if not recorded)."),
+         ("count", "The tokens it changed the balance by, negative for a loss or an exchange; for refused, the tokens "
+                   "not taken (NaN if not recorded)."),
+         ("reason", "What made it, as the rig wrote it ('' if not recorded)."),
+         ("frame", "The trial's frame it came at (-1 for an exchange paid after the trial, or if not "
+                   "recorded)."),
+         ("spent", "An exchange's tokens spent (NaN for any other kind, or if not recorded)."),
+         ("kept", "An exchange's tokens left (NaN for any other kind, or if not recorded)."))),
+    "reward_runs": (
+        "What each run's start and end rows say of its rewards and tokens (xcon/runs.jsonl, wl-xcon's XC-802): one row "
+        "for each run that says any of it.",
+        (("run_number", "The run."),
+         ("rewards", "Its reward sizes and rules as declared and as resolved for the animal at its start, as JSON text "
+                     "('' if not recorded)."),
+         ("tokens", "Its task's token rules as declared, as JSON text ('' for a task with no tokens, or if not "
+                    "recorded)."),
+         ("reward_rules_from", "What its reward rules carried from the run it goes on from, one its process stopped "
+                               "in, as JSON text ('' for a run that goes on from none, or if not recorded)."),
+         ("tokens_from", "The token balance, and the completed trials its exchange counts from, that it started with, "
+                         "as JSON text ('' for a task with no tokens, or if not recorded)."),
+         ("token_balance", "The balance as it ended, which may be below zero (NaN if not recorded)."),
+         ("lost_at_end", "The tokens lost as it ended, no fluid paid for them (-1 if not recorded)."),
+         ("tokens_held", "The tokens still held for a pay-out as it ended (-1 if not recorded)."),
+         ("held_exchange", "What a pay-out of the held tokens would pay, for each balance from 1, as JSON text ('' if none, "
+                           "or not recorded)."))),
 }
 
 
@@ -312,18 +371,29 @@ def _add_changes(module, changes: list[dict]) -> None:
         ]))
 
 
+CONTROLS_DESCRIPTION = (
+    "Each console control the rig was sent, from wl-xcon's controls.jsonl, timed by the code it strobed or, for one "
+    "that strobed nothing, by the rig's clock fitted to the recording. The rig writes its token rows here too: tokens "
+    "(a person gave or took tokens), exchange (tokens turned into fluid), payout (a person paid held tokens out), "
+    "payout_refused, tokens_lost, exchange_owed (a kiosk's exchange waits, nothing spent) and exchange_refused (its why "
+    "says the reason, most often that the balance buys nothing; whether tokens were spent is said by an exchange row, "
+    "never by this one). Fluid given by a reward (by hand) or a payout is in no trial's fluid_ml, nor is "
+    "that of an exchange whose trial has no line: its ml, in detail, is the only record of it here. An exchange whose "
+    "trial has a line is in that trial's fluid_ml and rewards rows, so it is not to be added again.")
+
+
 def _add_controls(module, controls: list[dict]) -> None:
-    module.add(DynamicTable(name="controls", description=(
-        "Each console control the rig was sent, from wl-xcon's controls.jsonl, timed by the code it strobed or, "
-        "for one that strobed nothing, by the rig's clock fitted to the recording."), columns=[
+    module.add(DynamicTable(name="controls", description=CONTROLS_DESCRIPTION, columns=[
             column("session_time", "When, in session seconds (NaN if untimed).",
                    [_time(control["session_time"]) for control in controls]),
             column("time_source", "How its time was found: code, or rig_clock for the rig's clock fit ('' if "
                                   "untimed).", [control["time_source"] or "" for control in controls]),
             column("rig_at", "The rig's own instant, POSIX seconds on its wall clock: its bookkeeping, not a time "
                              "on the session's clock (NaN if none).", [_time(control["at"]) for control in controls]),
-            column("kind", "The control: pause, resume, mark, note, schedule, cancel, scheduled_stop, stop, end or "
-                           "reward, as written.", [control["kind"] for control in controls]),
+            column("kind", "The control: pause, resume, mark, note, schedule, cancel, scheduled_stop, stop, end, "
+                           "reward, size (a reward size added or changed), tokens, exchange, exchange_owed, "
+                           "exchange_refused, payout, payout_refused or tokens_lost, as written.",
+                   [control["kind"] for control in controls]),
             column("run_number", "The run it happened in (-1: none, or a run the recording did not measure).",
                    [-1 if control["run_number"] is None else control["run_number"] for control in controls]),
             column("trial_index", "Its trial within that run, from 0, as wl-xcon counts them: the one it happened "

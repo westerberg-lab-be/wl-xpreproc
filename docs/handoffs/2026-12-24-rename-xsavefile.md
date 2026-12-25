@@ -36,7 +36,7 @@ other layouts' label. Every earlier frozen file, built today, differs from what 
 the texts that name the package, and the two frozen files of one session (v3's `xeyes`, v4's `xeyes-relabelled`)
 differ in nothing else (`tests/schema/test_nwb_frozen_rebuild.py`).
 
-`feat/eye-maps-per-rerun` claims layout 3 and becomes layout 5 when it merges.
+`feat/eye-maps-per-rerun` claims layout 3 and becomes layout 6 when it merges (rewards and tokens take 5).
 
 ## The aliases
 

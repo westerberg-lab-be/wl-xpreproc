@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 
 def _record(tmp_path, rows, config=None):
     (tmp_path / "xcon").mkdir()
@@ -461,3 +463,105 @@ def test_a_paradigm_also_in_it_cannot_read_is_none_not_empty(tmp_path):
                                             _new_start(1, paradigm_also_in=[1]), _new_end(1, None)]), "s")
     assert [run.paradigm_also_in for run in runs.runs] == [None, None]
     assert runs.problems == ("2 run rows: `paradigm_also_in` is not a list of text, so it is read as none",)
+
+
+def test_why_a_run_stopped_names_no_one(tmp_path):
+    """wl-xcon writes `stopped by {by}`, `session ended by {by}` and `scheduled
+    stop (...) set by {by}` (its `taskd.py`), and the runs table and the listing
+    publish the sentence (design spec `2026-12-24-rewards-and-tokens-design.md`,
+    goal 1): the actor of the act's own control row is named by kind."""
+    from wl_xsavefile.events.rigruns import read_rig_runs
+
+    record = _record(tmp_path, [_start(0, "rf_map"), _end(0, "stopped by Example Person (wl.works)", "operator")])
+    (tmp_path / "xcon" / "controls.jsonl").write_text(json.dumps(
+        {"kind": "stop", "by": {"kind": "member", "name": "Example Person", "account": "e-1"}}) + "\n")
+    (run,) = read_rig_runs(record, "pico").runs
+    assert run.stopped_because == "stopped by member (wl.works)"
+
+
+def test_a_runs_reward_record_is_the_keys_its_rows_carry(tmp_path):
+    """The start row's declarations and what the run carried from the one it
+    goes on from; the end row's balance, and a held run's exchange entries
+    (wl-xcon's `taskd.py`, read at `6606760a`); None for a run whose rows carry
+    none of them (design spec `2026-12-24-rewards-and-tokens-design.md`, goal
+    5)."""
+    from wl_xsavefile.events.rigruns import read_rig_runs
+
+    rewards = {"kind": "animal", "default": "reward_correct", "sizes": [{"size": "reward_correct", "ml": 0.2}],
+               "rules": []}
+    tokens = {"class": "Tokens", "fields": {"gains": {"correct": 1}}}
+    carried = {"seed": 7, "run": 0, "paid_in_row": 1, "paid_trials": 4, "run_s": 30.0, "last_timed_pick_s": None}
+    held = [{"balance": 1, "size": "exchange", "ml": 0.1}]
+    end = json.loads(_end(1, "every block is finished", "completed"))
+    record = read_rig_runs(_record(tmp_path, [
+        _start(0, "old"), _end(0, "done", "completed"),
+        _start(1, "bank", rewards=rewards, tokens=tokens, tokens_from={"balance": 2, "completed": 5},
+               reward_rules_from=carried),
+        json.dumps({**end, "token_balance": 1, "tokens_held": 1, "lost_at_end": 0, "held_exchange": held}),
+        _start(2, "plain", rewards=rewards)]), "pico")
+    old, bank, plain = record.runs
+    assert record.problems == () and old.reward_record is None
+    assert bank.reward_record == {"rewards": rewards, "tokens": tokens, "reward_rules_from": carried,
+                                  "tokens_from": {"balance": 2, "completed": 5}, "token_balance": 1,
+                                  "tokens_held": 1, "lost_at_end": 0, "held_exchange": held}
+    assert plain.reward_record == {"rewards": rewards}
+
+
+def test_a_reward_field_of_a_run_row_it_cannot_read_is_none_and_said(tmp_path):
+    from wl_xsavefile.events.rigruns import read_rig_runs
+
+    end = json.loads(_end(0, "done", "completed"))
+    record = read_rig_runs(_record(tmp_path, [
+        _start(0, "bank", rewards=[1]), json.dumps({**end, "token_balance": -1, "lost_at_end": 1.5,
+                                                    "held_exchange": {}})]), "pico")
+    assert record.runs[0].reward_record == {"rewards": None, "token_balance": -1, "lost_at_end": None,
+                                            "held_exchange": None}
+    assert [problem.split("`")[1] for problem in record.problems] == ["held_exchange", "lost_at_end", "rewards"]
+
+
+def _defined(who, on="2026-12-01", rig="rig1"):
+    return f"a sentence. teal: dkl (azimuth 90), defined on {rig} by {who} on {on} (wl-xcon 0.1), proposed for review."
+
+
+def test_a_color_sets_source_names_no_one_who_defined_a_color(tmp_path):
+    """wl-xcon's `colordef.proposal` writes `defined on <rig> by <who> on <date>
+    (wl-xcon <version>)` into a set's `source` for each color added at a
+    console, and every later run's start row carries it: who added it need not
+    be in this session's records at all."""
+    from wl_xsavefile.events.rigruns import read_rig_runs
+
+    source = " ".join(_defined(who, rig=rig) for who, rig in (
+        ("Example Person (wl.works)", "rig1"), ("jo on by lee (box, unverified)", "rig2"), ("", "rig1")))
+    record = _record(tmp_path, [_start(0, "popout", color_sets={"isohue": {**ISOHUE, "source": source}}),
+                                _end(0, "done", "completed")])
+    runs = read_rig_runs(record, "pico")
+    said = runs.runs[0].color_sets["isohue"]
+    assert said == {**ISOHUE, "source": " ".join(
+        _defined(who, rig=rig) for who, rig in (("member", "rig1"), ("box", "rig2"), ("person", "rig1")))}
+    assert runs.problems == ()
+
+
+@pytest.mark.parametrize("source", ["added by Example Person (wl.works), 2026", "jo lee (box, unverified) chose it"])
+def test_a_color_sets_source_that_may_still_name_someone_is_left_out_and_said(tmp_path, source):
+    """A sentence in a form this reader does not know, with wl-xcon's own mark
+    of a person after a name: the text is not published at all."""
+    from wl_xsavefile.events.rigruns import read_rig_runs
+
+    runs = read_rig_runs(_record(tmp_path, [_start(0, "popout", color_sets={"isohue": {**ISOHUE, "source": source}}),
+                                            _end(0, "done", "completed")]), "pico")
+    assert runs.runs[0].color_sets == {"isohue": {**ISOHUE, "source": None}}
+    assert runs.problems == ("1 run row: a color set's `source` may name a person, so it is left out",)
+
+
+@pytest.mark.parametrize(("by", "says", "reads"), [
+    ("oldname", "stopped by oldname", "stopped by person"),
+    ("jo lee (box, unverified)", "stopped by jo lee (box, unverified)", "stopped by person"),
+    ("jo lee (box, unverified)", "stopped by jo lee", "stopped by person")])
+def test_a_record_whose_by_is_plain_text_names_no_one_either(tmp_path, by, says, reads):
+    """wl-xcon wrote `by` as text before 2026-10-02 (its `actor.read`)."""
+    from wl_xsavefile.events.rigruns import read_rig_runs
+
+    record = _record(tmp_path, [_start(0, "rf_map"), _end(0, says, "operator")])
+    (tmp_path / "xcon" / "controls.jsonl").write_text(json.dumps({"kind": "stop", "by": by}) + "\n")
+    (run,) = read_rig_runs(record, "pico").runs
+    assert run.stopped_because == reads

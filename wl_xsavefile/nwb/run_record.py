@@ -14,6 +14,7 @@ the run's own trial lines."""
 from __future__ import annotations
 
 import json
+import math
 
 from wl_xsavefile.events.rigruns import RigRun, RigRuns, task_code_notes
 
@@ -113,6 +114,20 @@ BLOCK_COLUMNS: dict[str, str] = {
 }
 
 
+# The `reward_runs` table's columns, by the run row's own keys (design spec
+# `2026-12-24-rewards-and-tokens-design.md` goal 5).
+_REWARD_TEXT = ("rewards", "tokens", "reward_rules_from", "tokens_from")
+
+
+def _reward_run(number: int, held: dict) -> dict:
+    balance = held.get("token_balance")
+    return {"run_number": number, **{name: _text(held.get(name)) for name in _REWARD_TEXT},
+            # A float, as a balance may be below zero and -1 is one.
+            "token_balance": math.nan if balance is None else float(balance),
+            "lost_at_end": _whole(held.get("lost_at_end")), "tokens_held": _whole(held.get("tokens_held")),
+            "held_exchange": _text(held.get("held_exchange"))}
+
+
 def _text(value) -> str:
     return "" if value is None else json.dumps(value, sort_keys=True)
 
@@ -160,13 +175,14 @@ def run_record(runs: list[dict], blocks: list[dict], rig_runs: RigRuns | None,
                place: dict[tuple[int | None, int], int]) -> tuple[dict[str, list[dict]], list[str]]:
     """Sets each of the file's runs' `plan` and `end_reason` and its `record`
     (its runs-table columns), and each measured block's `ended` and `record`;
-    returns the rows of the `unopened_blocks`, `shortfalls` and
-    `condition_counts` tables, and the notes."""
+    returns the rows of the `unopened_blocks`, `shortfalls`,
+    `condition_counts` and `reward_runs` tables, and the notes."""
     by_number = {} if rig_runs is None else {rig.number: rig for rig in rig_runs.runs}
     files = [(run, by_number.get(run["run_number"])) for run in runs]
     carried = set().union(*(rig.carries for _, rig in files if rig is not None))
     trial_id, notes = _Trials(place), []
-    tables: dict[str, list[dict]] = {"unopened_blocks": [], "shortfalls": [], "condition_counts": []}
+    tables: dict[str, list[dict]] = {"unopened_blocks": [], "shortfalls": [], "condition_counts": [],
+                                    "reward_runs": []}
     measured = {block["block_number"]: block for block in blocks}
     for run, rig in files:
         run["plan"] = None if rig is None else rig.plan
@@ -178,6 +194,8 @@ def run_record(runs: list[dict], blocks: list[dict], rig_runs: RigRuns | None,
         if rig is None:
             continue
         number = run["run_number"]
+        if rig.reward_record is not None:
+            tables["reward_runs"].append(_reward_run(number, rig.reward_record))
         named, ends = set(), {}
         for end in rig.block_ends:
             fields = {"ended": end.ended or "", "ended_by": end.by_kind or "",

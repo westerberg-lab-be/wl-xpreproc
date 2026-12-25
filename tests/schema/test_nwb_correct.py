@@ -35,7 +35,7 @@ def shares(tmp_path_factory):
     for tier, name in (("slow", "hdd"), ("fast", "nvme")):
         mount = tmp_path_factory.mktemp(f"nwbfix-{tier}")
         (mount / NWB_DIR).mkdir()
-        made[tier] = Share(tier=tier, mount=mount, host="wl-serv-nas0", name=name)
+        made[tier] = Share(tier=tier, mount=mount, host="wl-serv-nas0", name=name, headroom_bytes=0)
     return made
 
 

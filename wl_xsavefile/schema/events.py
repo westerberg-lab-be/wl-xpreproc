@@ -59,6 +59,7 @@ from wl_xsavefile.contracts.events import (
     SimpleEvent,
 )
 from wl_xsavefile.contracts.kiosk import read_kiosk_day
+from wl_xsavefile.contracts.task_codes import event_name
 from wl_xsavefile.events.assemble import AssembledBlock, AssembledTrial, assemble
 from wl_xsavefile.events.kiosk import (
     animal_trial_numbers,
@@ -614,15 +615,11 @@ def populate_session(key: dict, session_dir: Path) -> None:
             continue
 
         if isinstance(item, SimpleEvent):
-            try:
-                event_type = Marker(item.code).name
-            except ValueError:
-                # contracts/events.py's own range table reserves 256-4095 for
-                # task-specific events outside the frozen Marker set. No
-                # fixture in this repository emits one today (checked:
-                # synth/timeline.py names only Marker and Escape values), so
-                # this fallback is defensive and, so far, unexercised.
-                event_type = f"CODE_{item.code}"
+            # A Marker's name, a named task code's or `CODE_<code>`
+            # (`contracts/task_codes.py`); `sync_event_types()` projects the
+            # Markers alone, so any other is made sure of here.
+            event_type = event_name(item.code)
+            if event_type not in Marker.__members__:
                 _ensure_event_type(event_type)
             event_rows.append(
                 {**session_key, "event_type": event_type, "event_start_time": item.time_s}

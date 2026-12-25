@@ -112,9 +112,9 @@ def _record_columns(rows: list[dict], descriptions: dict[str, str]) -> list:
 
 
 def _trial_columns() -> dict[str, str]:
-    from wl_xsavefile.nwb.trial_record import COLUMNS, PLANNED_COLUMNS
+    from wl_xsavefile.nwb.trial_record import COLUMNS, PLANNED_COLUMNS, TOKEN_COLUMNS
 
-    return {**COLUMNS, **PLANNED_COLUMNS}
+    return {**COLUMNS, **TOKEN_COLUMNS, **PLANNED_COLUMNS}
 
 
 def _run_columns() -> dict[str, str]:

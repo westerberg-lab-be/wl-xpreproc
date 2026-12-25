@@ -445,3 +445,116 @@ def test_a_light_it_cannot_read_is_none_and_said_by_its_path(tmp_path):
     assert stimulus.as_drawn.light_xyz_cd_m2 is None and stimulus.objects_as_drawn[0].light_xyz_cd_m2 is None
     for path in ("stimuli[].light_xyz_cd_m2", "stimuli[].objects[].light_xyz_cd_m2"):
         assert any(path in problem for problem in record.problems), path
+
+
+# --- the reward structure and tokens (design spec `2026-12-24-rewards-and-tokens-design.md`)
+
+def _reward(**fields):
+    """One entry of a line's `rewards`, as wl-xcon's `sizes.Entry.as_record`
+    writes it (read at its `6606760a`): every key, always."""
+    return {"size": "reward_correct", "kind": "animal", "why": "default", "ml": 0.2, "uncapped_ml": 0.2,
+            "exact_ml": 0.2, "capped": False, "doses": 4, "form": "pour", "groups": [4], "gap_s": 0.0, "delay_s": 0.0,
+            "at": 1773478800.25, **fields}
+
+
+def _paid(index, rewards, tokens=None, **fields):
+    """A line of wl-xcon's reward build: its new keys beside the six."""
+    return json.dumps({**json.loads(_line(index)), "fluid_ml": 0.2, "reward_sizes": "animal", "rewards": rewards,
+                       "pour_wait_s": 0.0, "run_s": 12.5, "tokens": tokens, **fields})
+
+
+def test_a_line_says_each_reward_it_paid_in_the_order_paid(tmp_path):
+    from wl_xsavefile.events.rigtrials import Reward, read_rig_trials
+
+    exchange = _reward(size="exchange", why="exchange", ml=0.3, uncapped_ml=0.5, exact_ml=0.33, capped=True, doses=6,
+                       form="pulses", groups=[3, 3], gap_s=0.2, delay_s=0.5, at=1773478801.5)
+    record = read_rig_trials(_record(tmp_path, [
+        _paid(0, []), _paid(1, [_reward(doses=None, groups=[])]), _paid(2, [_reward(), exchange], fluid_ml=0.5)]), "pico")
+    none, one, two = record.trials
+    assert record.problems == () and none.rewards == ()
+    assert one.rewards == (Reward(size="reward_correct", kind="animal", why="default", ml=0.2, uncapped_ml=0.2,
+                                  exact_ml=0.2, capped=False, doses=None, form="pour", groups=(), gap_s=0.0,
+                                  delay_s=0.0, at=1773478800.25),)
+    assert [reward.size for reward in two.rewards] == ["reward_correct", "exchange"]
+    assert two.rewards[1] == Reward(size="exchange", kind="animal", why="exchange", ml=0.3, uncapped_ml=0.5,
+                                    exact_ml=0.33, capped=True, doses=6, form="pulses", groups=(3, 3), gap_s=0.2,
+                                    delay_s=0.5, at=1773478801.5)
+    assert (two.reward_sizes, two.pour_wait_s, two.run_s, two.tokens) == ("animal", 0.0, 12.5, None)
+    assert {"rewards", "tokens", "reward_sizes", "pour_wait_s", "run_s"} <= two.carries
+    assert "task_amounts_changed" not in two.carries and two.task_amounts_changed is None
+
+
+def test_the_mark_of_a_tasks_own_amount_and_a_lanes_wait(tmp_path):
+    """`task_amounts_changed` is on a line only as true; a kiosk lane's
+    `pour_wait_s` is null."""
+    from wl_xsavefile.events.rigtrials import read_rig_trials
+
+    record = read_rig_trials(_record(tmp_path, [_paid(0, [], task_amounts_changed=True, pour_wait_s=None)]), "pico")
+    (trial,) = record.trials
+    assert (trial.task_amounts_changed, trial.pour_wait_s, record.problems) == (True, None, ())
+    assert {"task_amounts_changed", "pour_wait_s"} <= trial.carries
+
+
+def test_a_line_says_its_token_balance_and_each_change(tmp_path):
+    from wl_xsavefile.events.rigtrials import TokenChange, Tokens, read_rig_trials
+
+    changes = [{"kind": "gain", "count": 3, "reason": "correct", "frame": 90},
+               {"kind": "loss", "count": -1, "reason": "condition:left", "frame": 90},
+               {"kind": "refused", "count": 2, "reason": "action:star", "frame": 41},
+               {"kind": "exchange", "count": -4, "reason": "every 5 trials and end of block", "frame": None,
+                "spent": 4, "kept": 0}]
+    record = read_rig_trials(_record(tmp_path, [
+        _paid(0, [], {"start": 2, "end": 0, "changes": changes}),
+        _paid(1, [], {"start": 0, "end": -1, "changes": [
+            {"kind": "loss", "count": -1, "reason": "error", "frame": 12}]})]), "pico")
+    first, second = record.trials
+    assert record.problems == ()
+    assert first.tokens == Tokens(start=2, end=0, changes=(
+        TokenChange(kind="gain", count=3, reason="correct", frame=90, spent=None, kept=None),
+        TokenChange(kind="loss", count=-1, reason="condition:left", frame=90, spent=None, kept=None),
+        TokenChange(kind="refused", count=2, reason="action:star", frame=41, spent=None, kept=None),
+        TokenChange(kind="exchange", count=-4, reason="every 5 trials and end of block", frame=None, spent=4, kept=0)))
+    assert (second.tokens.start, second.tokens.end) == (0, -1)
+
+
+def test_a_reward_field_it_cannot_read_is_none_and_said_by_its_path(tmp_path):
+    """A `rewards` that is no list of objects is not recorded, not none paid;
+    a reward missing its size keeps its place and the rest."""
+    from wl_xsavefile.events.rigtrials import read_rig_trials
+
+    unsized = _reward(ml="0.2", groups=[4, "x"], capped=1)
+    del unsized["size"]
+    record = read_rig_trials(_record(tmp_path, [
+        _paid(0, "none"), _paid(1, [unsized]), _paid(2, [], {"start": "2", "end": 1, "changes": 3}),
+        _paid(3, [], [1])]), "pico")
+    unlisted, odd, counted, untold = record.trials
+    assert unlisted.rewards is None and "rewards" in unlisted.carries
+    assert (odd.rewards[0].size, odd.rewards[0].ml, odd.rewards[0].groups, odd.rewards[0].capped) == (
+        None, None, None, None)
+    assert odd.rewards[0].uncapped_ml == 0.2
+    assert (counted.tokens.start, counted.tokens.end, counted.tokens.changes) == (None, 1, None)
+    assert untold.tokens is None
+    assert [problem.split("`")[1] for problem in record.problems] == [
+        "rewards", "rewards[].capped", "rewards[].groups", "rewards[].ml", "tokens", "tokens.changes", "tokens.start"]
+
+
+def test_a_line_before_the_reward_structure_carries_none_of_it(tmp_path):
+    from wl_xsavefile.events.rigtrials import read_rig_trials
+
+    (trial,) = read_rig_trials(_record(tmp_path, [_line(0)]), "pico").trials
+    assert trial.carries == frozenset() and (trial.rewards, trial.tokens, trial.reward_sizes) == (None, None, None)
+
+
+def test_a_name_that_is_also_a_sizes_or_conditions_word_changes_no_reward(tmp_path):
+    """wl-xcon writes no actor into a reward or a token change (`sizes.py`,
+    `tokens.py`, read at its `6606760a`), so they are kept as written: a box
+    name typed as `easy` once turned the size `easy` into `box`."""
+    from wl_xsavefile.events.rigtrials import read_rig_trials
+
+    session = _record(tmp_path, [_paid(0, [_reward(size="easy", why="condition easy")], {
+        "start": 0, "end": 1, "changes": [{"kind": "gain", "count": 1, "reason": "condition:easy", "frame": 3}]})])
+    (tmp_path / "xcon" / "controls.jsonl").write_text(
+        json.dumps({"kind": "pause", "by": {"kind": "box", "name": "easy"}}) + "\n")
+    (trial,) = read_rig_trials(session, "pico").trials
+    assert (trial.rewards[0].size, trial.rewards[0].why, trial.tokens.changes[0].reason) == (
+        "easy", "condition easy", "condition:easy")

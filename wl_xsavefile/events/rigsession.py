@@ -176,11 +176,13 @@ def _setup(value: object, problems: list[str]) -> RigSetup | None:
     return RigSetup(view=_text(value.get("view")), half_field_deg=(halves[0], halves[1]))
 
 
-def _warning(row: dict, line: int) -> RigWarning:
+def _warning(row: dict, line: int, people: dict[str, str]) -> RigWarning:
+    from wl_xsavefile.events.rigrecords import without_people
+
     accepted_in = row.get("accepted_in")
     by = row.get("by") if isinstance(row.get("by"), dict) else {}
     return RigWarning(
-        code=str(row["code"]), detail=_text(row.get("detail")),
+        code=str(row["code"]), detail=without_people(_text(row.get("detail")), people),
         accepted_in=tuple(str(kind) for kind in accepted_in) if isinstance(accepted_in, list) else (),
         session_kind=_text(row.get("session_kind")), how=_text(row.get("how")),
         run_index=_integer(row.get("run")), at=_number(row.get("at")), at_local=_text(row.get("at_local")),
@@ -217,7 +219,7 @@ def read_rig_session(session_dir: Path, subject: str) -> RigSession | None:
     setup = _setup(config.get("setup"), problems)
     demo = _demo(config["demo"], problems) if "demo" in config else None
     from wl_xsavefile.events.kiosk import day_window
-    from wl_xsavefile.events.rigrecords import kiosk_day_rows
+    from wl_xsavefile.events.rigrecords import kiosk_day_rows, session_people
 
     rows = []
     record = xcon / WARNINGS_NAME
@@ -236,7 +238,9 @@ def read_rig_session(session_dir: Path, subject: str) -> RigSession | None:
         rows.append((number_of_line, line, row))
     # A kiosk day's warnings are its own day's, by kind only, as its training
     # records are (`events/rigrecords.py`).
-    warnings = [_warning(row, number_of_line) for number_of_line, _line, row
-                in kiosk_day_rows(rows, day_window(session_dir), WARNINGS_NAME, problems)]
+    # No sentence names a person (`session_people`).
+    who = session_people(session_dir)
+    warnings = [_warning(row, number_of_line, who) for number_of_line, _line, row
+                in kiosk_day_rows(rows, day_window(session_dir), WARNINGS_NAME, problems, people=who)]
     return RigSession(kind=kind, calibration=calibration, warnings=tuple(warnings), problems=tuple(problems),
                       setup=setup, demo=demo)

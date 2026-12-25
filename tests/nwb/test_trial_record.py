@@ -181,3 +181,40 @@ def test_a_trial_ended_animal_changed_is_minus_one_whatever_its_line_says():
     line = _rig(6, 1, trial_in_animal=4, identity_source="camera", lab_day=datetime.date(2024, 3, 10))
     columns, _notes = record_columns(_trials(6), {6: dataclasses.replace(line, outcome="animal_changed")}, {})
     assert columns["trial_in_animal"] == [-1]
+
+
+def test_the_reward_columns_are_written_only_where_a_line_carries_them():
+    """Design spec `2026-12-24-rewards-and-tokens-design.md`, goal 4. A
+    balance of exactly -1 is a balance: a trial that has none, or whose task
+    declares no tokens, is NaN."""
+    from wl_xsavefile.events.rigtrials import Tokens
+    from wl_xsavefile.nwb.trial_record import record_columns
+
+    matched = {1: _rig(1, 0, reward_sizes="task", task_amounts_changed=True, pour_wait_s=0.0, run_s=4.5,
+                       tokens=Tokens(start=0, end=-1)),
+               2: _rig(2, 1, reward_sizes="animal", pour_wait_s=None, run_s=None, tokens=None)}
+    columns, notes = record_columns(_trials(1, 2, 3), matched, {})
+    assert columns["reward_sizes"] == ["task", "animal", ""] and columns["task_amounts_changed"] == [1, -1, -1]
+    assert columns["pour_wait_s"][0] == 0.0 and columns["run_s"][0] == 4.5
+    assert (columns["tokens_start"][0], columns["tokens_end"][0]) == (0.0, -1.0)
+    assert all(type(value) is float for name in ("tokens_start", "tokens_end") for value in columns[name])
+    for name in ("pour_wait_s", "run_s", "tokens_start", "tokens_end"):
+        assert all(math.isnan(value) for value in columns[name][1:]), name
+    assert notes == [] and "tokens" not in columns and "rewards" not in columns
+    old = record_columns(_trials(1), {1: _rig(1, 0, fluid_ml=0.1)}, {})[0]
+    assert sorted(old) == ["fluid_ml", "rig_outcome"]
+
+
+def test_every_column_a_line_gives_is_one_the_trials_table_writes():
+    """`nwb/intervals.py` writes the columns it has a description for, in that
+    order, and leaves any other out without a word: `tokens_start` and
+    `tokens_end` were computed and never written (2026-12-24)."""
+    from wl_xsavefile.events.rigtrials import OPTIONAL, Tokens
+    from wl_xsavefile.nwb.intervals import _trial_columns
+    from wl_xsavefile.nwb.trial_record import record_columns
+
+    line = RigTrial(number=1, index=0, outcome="correct", block="main", condition="c", params={}, run=0,
+                    planned=Planned(), tokens=Tokens(), carries=frozenset({*OPTIONAL, "stimuli", "rewards", "tokens"}))
+    columns, _notes = record_columns(_trials(1), {1: line}, {})
+    assert {"tokens_start", "tokens_end", "planned_cycle", "run_s"} <= set(columns)
+    assert set(columns) - set(_trial_columns()) == set()
