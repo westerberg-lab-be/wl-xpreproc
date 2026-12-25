@@ -481,7 +481,7 @@
     },
     "stepped": {
      "kind": "int",
-     "means": "1 when its outcome counted on its block's staircase, 0 when it moved nothing on it (a special trial, a value a person held, an outcome that is neither success nor failure, or a frozen trial); -1 where its block has no staircase, the trial has no line, or its line does not say. One special trial does count, as a failure: a catch trial the animal broke (catch_break), in a run whose software is recorded; before that it moved nothing."
+     "means": "1 when its outcome counted on its block's staircase, 0 when it moved nothing on it (a special trial, a value a person held, an outcome that is neither success nor failure, or a frozen trial); -1 where its block has no staircase, the trial has no line, or its line does not say. A normal trial's catch_break, a catch trial the animal broke, is a failure among them in a run whose software is recorded; in an earlier run it may not be."
     },
     "counting": {
      "kind": "str",
@@ -561,7 +561,7 @@
     },
     "rig_rt_s": {
      "kind": "float",
-     "means": "The rig's own online estimate of the reaction time, seconds, as its task declares it: in the pop-out search, from the frame GO_CUE was strobed on to the frame SACCADE_ONSET was. Counted in the display's frames, so a refresh the display missed is not in it. Never the measured one: read that from the detected saccades (NaN where the trial had none, or if not recorded)."
+     "means": "The rig's own online estimate of the reaction time, seconds, as its task declares it: in the pop-out search, from the frame GO_CUE was strobed on to the frame SACCADE_ONSET was. Counted in the display's frames, so a refresh the display missed is not in it. On a dot of an eye calibration it is the time to look at the dot, so leave those trials out of an average. Never the measured one: read that from the detected saccades (NaN where the trial had none, or if not recorded)."
     },
     "tokens_start": {
      "kind": "float",
@@ -1297,7 +1297,7 @@
     },
     "wrong": {
      "kind": "int",
-     "means": "Its wrong answers only: a wrong target, a false alarm and, in a run whose software is recorded, a break on a catch trial. An abort, no response and leaving the target early are in neither right nor wrong, though a staircase counts them as failures, so right and wrong can be fewer than the trials. For a percentage correct, count each trial's rig_outcome."
+     "means": "What the rig judged wrong: a wrong target, a false alarm, an early or late response or error; no response, in a task that makes withholding an answer (a detection task's miss); a broken hold or a failure to look at the fixation point, in a block that scores them; and a break on a catch trial, in a run whose software is recorded (in an earlier run it may not be). Any other trial, an abort always, is in neither right nor wrong, even where a staircase counts it as a failure, so right and wrong can be fewer than the trials. For a percentage correct, count each trial's rig_outcome."
     },
     "right_first": {
      "kind": "int",

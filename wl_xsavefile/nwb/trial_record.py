@@ -47,9 +47,9 @@ COLUMNS: dict[str, str] = {
     "stepped": ("1 when its outcome counted on its block's staircase, 0 when it moved nothing on it (a special "
                 "trial, a value a person held, an outcome that is neither success nor failure, or a frozen "
                 "trial); -1 where its "
-                "block has no staircase, the trial has no line, or its line does not say. One special trial does "
-                "count, as a failure: a catch trial the animal broke (catch_break), in a run whose software is "
-                "recorded; before that it moved nothing."),
+                "block has no staircase, the trial has no line, or its line does not say. A normal "
+                "trial's catch_break, a catch trial the animal broke, is a failure among them in a run whose software "
+                "is recorded; in an earlier run it may not be."),
     "counting": ("What the trial did to its condition's count, as the rig's record (xcon/trials.jsonl) says: "
                  "counted, spent, owed or unpaid. What it paid, never its answer, which outcome is ('' if none)."),
     "shown": f"1 when the trial's stimulus appeared, 0 when not; {_NONE}.",
@@ -84,8 +84,9 @@ COLUMNS: dict[str, str] = {
              "a session time (NaN if not recorded).",
     "rig_rt_s": "The rig's own online estimate of the reaction time, seconds, as its task declares it: in the pop-out "
                 "search, from the frame GO_CUE was strobed on to the frame SACCADE_ONSET was. Counted "
-                "in the display's frames, so a refresh the display missed is not in it. Never the measured one: read "
-                "that from the detected saccades (NaN where the trial had none, or if not recorded).",
+                "in the display's frames, so a refresh the display missed is not in it. On a dot of an eye "
+                "calibration it is the time to look at the dot, so leave those trials out of an average. Never the "
+                "measured one: read that from the detected saccades (NaN where the trial had none, or if not recorded).",
     "color_realized": ("Each color set it drew at a luminance its run had not yet realized, by set name, as the rig "
                        "drew it there on the run's calibration (xy, desaturation, each color's light at full as CIE "
                        "1931 XYZ in cd/m2, and drive levels); a look's light as drawn, at any saturation, is its "

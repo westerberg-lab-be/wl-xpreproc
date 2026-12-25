@@ -40,6 +40,10 @@ def test_every_trial_is_the_one_the_script_played(session, expected):
     trials, said = session.trials, expected["trials"]
     assert list(trials["trial_id"]) == [trial["trial_number"] for trial in said]
     assert list(trials["rig_outcome"]) == [trial["outcome"] for trial in said]
+    blocks = dict(zip(session.blocks["block_number"], session.blocks["block_type"], strict=True))
+    assert [blocks[number] for number in trials["block_id"]] == [trial["block"] for trial in said]
+    assert list(trials["condition"]) == [trial["condition"] for trial in said]
+    assert list(trials["run_number"]) == [trial["run"] + 1 for trial in said]
     assert list(trials["trial_kind"]) == [trial["trial_kind"] for trial in said]
     assert list(trials["counting"]) == [trial["counting"] or "" for trial in said]
     assert list(trials["shown"]) == [int(trial["shown"]) for trial in said]
@@ -70,7 +74,7 @@ def test_each_conditions_right_and_wrong_answers(built, expected):
         table = handle.read().processing["rig_record"]["condition_counts"]
         counts, says = table.to_dataframe(), table["wrong"].description
     names = ["trials", "presentations", "right", "wrong", "right_first"]
-    assert counts[["condition", *names]].values.tolist() == [
-        [condition["condition"], *(condition[name] for name in names)] for condition in expected["conditions"]]
+    assert counts[["run_number", "block", "condition", *names]].values.tolist() == [
+        [condition["run"] + 1, condition["block"], condition["condition"], *(condition[name] for name in names)] for condition in expected["conditions"]]
     assert (counts["right"] + counts["wrong"] < counts["trials"]).all()
-    assert "no response" in says and "outcome" in says
+    assert "no response, in a task that makes withholding an answer" in says and "rig_outcome" in says

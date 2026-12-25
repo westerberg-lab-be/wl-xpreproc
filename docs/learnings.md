@@ -74,6 +74,10 @@ came from a class name. With that pin, every real session's online map would hav
 - **Cost:** a Critical in the final review of `fix/calibration-valid-frames` (2026-12-08), caught before merge.
 - **Rule:** before pinning a name, path or code another repository writes, read the line in its code that writes
   it, and the test that holds it, and cite both in the constant's comment.
+- **What a value means, too, not only its name.** Two column texts for layout 7 were written from wl-xcon's notes and were
+  wrong: its notes said what a count leaves out in the pop-out, and the text said it of every task, the first animal task
+  among them, where a miss does count. Both samples passed, since neither holds the case. Read the function that computes
+  the value before publishing a sentence about it (the branch's review, 2026-12-25, before the merge).
 
 ## A scaling ratio timed with the collector on can cross its bound
 

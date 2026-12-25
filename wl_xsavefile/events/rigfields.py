@@ -13,6 +13,7 @@ from __future__ import annotations
 import collections
 import dataclasses
 import math
+import re
 from collections.abc import Callable
 
 
@@ -107,18 +108,25 @@ def _drawn(value):
     return None, False
 
 
-#: What wl-xcon says of the program that ran (its XC-340), each with its type;
-#: any may be null, "not known". Only these are kept: the object is published,
-#: and a field this reader does not know could name a computer or a person.
-_PROGRAM = {"name": _text, "version": _text, "commit": _text, "clean": _boolean}
+#: What wl-xcon says of the program that ran (its XC-340), each with its form;
+#: any may be null, "not known". Only these are kept, and only in these forms:
+#: the object is published, and a field this reader does not know, a version's
+#: local label (`+...`) or a path in place of a commit could name a computer
+#: or a person.
+_PROGRAM = {"name": re.compile(r"wl-[a-z0-9-]+"), "version": re.compile(r"[0-9][0-9A-Za-z.]*"),
+            "commit": re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")}
 
 
 def _program(value):
     if value is None:
         return None, True
-    if isinstance(value, dict) and all(read(value.get(name))[1] for name, read in _PROGRAM.items()):
-        return {name: value.get(name) for name in _PROGRAM}, True
-    return None, False
+    if not isinstance(value, dict) or not _boolean(value.get("clean"))[1]:
+        return None, False
+    for name, form in _PROGRAM.items():
+        said = value.get(name)
+        if said is not None and not (isinstance(said, str) and form.fullmatch(said)):
+            return None, False
+    return {name: value.get(name) for name in (*_PROGRAM, "clean")}, True
 
 
 BOOLEAN = Kind(_boolean, "true, false or null")
@@ -132,8 +140,8 @@ MAPPING = Kind(_mapping, "an object or null")
 XY = Kind(_xy, "a pair of finite numbers or null")
 XYZ = Kind(_xyz, "three finite numbers or null")
 DRAWN = Kind(_drawn, "an object naming each drawn setting's source")
-PROGRAM = Kind(_program, "an object with a text `name`, `version` and `commit` and a true or false `clean`, each "
-                         "or null")
+PROGRAM = Kind(_program, "an object with a `name` (wl-...), a `version` (numbers and letters), a full `commit` "
+                         "and a true or false `clean`, each or null")
 ANY = Kind(lambda value: (value, True), "a value")
 
 

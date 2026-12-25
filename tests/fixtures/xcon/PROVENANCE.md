@@ -1,6 +1,6 @@
 # wl-xcon session records, for the graft
 
-Each folder holds one session's `xcon/` folder as wl-xcon wrote it, copied byte for byte; `manifest-demo-testmonk`
+Each folder holds one session's `xcon/` folder as wl-xcon wrote it, copied byte for byte; `manifest-demo-testmonk`,
 `token-sample` and `popout-sample` hold the whole session folder, its manifest included. The graft
 (`wl_xsavefile/synth/graft.py`, `tools/graft_xcon_session.py`) builds a synthetic sync-box session
 around each, and `docs/fixtures/nwb/v1/` freezes the files built from the first four (design spec

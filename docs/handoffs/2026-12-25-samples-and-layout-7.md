@@ -13,15 +13,16 @@ It also sent two sessions whose right answers it worked out from their scripts, 
 |---|---|
 | runs, `software` | the program that ran the run, as JSON text: `name`, `version`, `commit`, `clean`. A null `commit`, or a `clean` that is not true, is "exact program not known" |
 | trials, `rig_rt_s` | the rig's online estimate of the reaction time, seconds, by its own frame count. Never the measured one: that is the detected saccades' |
-| trials, `stepped` | the text only: a broken catch trial counts on a staircase, as a failure, in a run with `software` |
-| `rig_record/condition_counts`, `wrong` | the text only: wrong answers. An abort, no response and leaving the target early are in neither `right` nor `wrong` |
+| trials, `stepped` | the text only: a normal trial's `catch_break` counts on a staircase, as a failure, in a run with `software`. A special trial still moves nothing |
+| `rig_record/condition_counts`, `wrong` | the text only: what the rig judges wrong. No response is in it only in a task that makes withholding an answer (the detection tasks), a broken hold or no fixation only in a block that scores them, an abort never |
 
 Both columns are there only where the record has them, so an older session's file gains nothing but the number and the
 two texts.
 
 - **`software` is each run's, not the session's.** A session resumed by another version goes on in a new run.
-  `config.json` has the opening program's too, which is not read: it is the first run's unless no run was started.
-- **Only its four fields are kept.** The files are published, and a field added later could name a computer or a person.
+  `config.json` has the opening program's too, which is not read.
+- **Only its four fields are kept, each in its own form** (a full commit, a version with no local label). The files are
+  published, and anything else could name a computer or a person. Another form is read as not known, and said.
 - **For percent correct, count each trial's `rig_outcome`**, not `right` and `wrong`.
 
 ## What the samples prove
@@ -32,7 +33,9 @@ and balance, each token change, hand tokens, exchanges, pay-outs and tokens lost
 reaction time to one frame, and each condition's counts. This closes the rewards handoff's first open item, "no wl-xcon
 session with tokens has been read".
 
-The pop-out sample has no `catch_break`: there a broken catch trial ends `false_alarm`.
+**What they do not prove:** neither has a `catch_break` (in the pop-out a broken catch trial ends `false_alarm`), nor a
+task that makes withholding an answer. The texts of `stepped` and `wrong` rest on wl-xcon's code at `c637719f`
+(`taskd.py`'s `stepping`, `scheduler.py`'s `_answer` and `_scored`), not on its notes, which say less than the code does.
 
 ## What each reader sees
 

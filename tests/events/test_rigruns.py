@@ -605,7 +605,9 @@ def test_only_the_programs_four_fields_are_kept(tmp_path):
         _SOFTWARE, {"name": "wl-xcon", "version": None, "commit": None, "clean": None}]
 
 
-@pytest.mark.parametrize("wrong", ["wl-xcon", {**_SOFTWARE, "clean": "yes"}, {**_SOFTWARE, "commit": 7}])
+@pytest.mark.parametrize("wrong", ["wl-xcon", {**_SOFTWARE, "clean": "yes"}, {**_SOFTWARE, "commit": 7},
+                                   {**_SOFTWARE, "commit": "a folder/wl-xcon"}, {**_SOFTWARE, "commit": "c" * 39},
+                                   {**_SOFTWARE, "version": "0.0.1+a-computer"}, {**_SOFTWARE, "name": "a computer"}])
 def test_a_program_that_cannot_be_read_is_not_known_and_said(tmp_path, wrong):
     from wl_xsavefile.events.rigruns import read_rig_runs
 

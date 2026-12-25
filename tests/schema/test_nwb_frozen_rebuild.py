@@ -272,11 +272,9 @@ LAYOUT_5_REWORDED = frozenset({"processing/rig_record@description", "processing/
 #: What layout 6 reworded in a file whose runs declared color sets: what a set's source says of who added a color.
 LAYOUT_6_REWORDED = "intervals/runs/color_sets@description"
 
-#: What layout 7 says right, by its place in a file, each with its object and column in the declaration: which trials
-#: move a staircase, and what a condition's `wrong` counts.
-LAYOUT_7_REWORDED = {
-    "intervals/trials/stepped@description": ("/intervals/trials", "stepped"),
-    "processing/rig_record/condition_counts/wrong@description": ("/processing/rig_record/condition_counts", "wrong")}
+#: What layout 7 says right: which trials move a staircase, and what a condition's `wrong` counts.
+LAYOUT_7_REWORDED = frozenset({"intervals/trials/stepped@description",
+                               "processing/rig_record/condition_counts/wrong@description"})
 
 
 def _same(value, now) -> bool:
@@ -438,14 +436,11 @@ def test_an_earlier_file_is_byte_stable_but_for_layout(rebuilt, case):
         assert new[LAYOUT_6_REWORDED] == load(LAYOUT)["objects"]["/intervals/runs"]["optional"]["color_sets"]["means"]
         assert new[LAYOUT_6_REWORDED].startswith(old[LAYOUT_6_REWORDED].removesuffix(end))
         skip.add(LAYOUT_6_REWORDED)
-    # Layout 7's two, in its declaration's words; the first keeps what it said before.
-    for name, (table, column) in LAYOUT_7_REWORDED.items():
-        if name in new:
-            from wl_xsavefile.nwb.read_layouts.declared import load
-
-            declared = load(LAYOUT)["objects"][table]
-            assert new[name] == {**declared["required"], **declared["optional"]}[column]["means"], name
-            assert new[name].startswith(old[name].removesuffix(".")), name
-            skip.add(name)
+    # Layout 7's two must be the words its own frozen file has, so nothing since has moved them.
+    (layout_7,) = FOLDERS["popout"].glob("*.nwb")
+    said = _every_value(layout_7)
+    for name in LAYOUT_7_REWORDED & set(new):
+        assert new[name] == said[name], name
+    skip |= LAYOUT_7_REWORDED
     assert _moved(old, new, skip=frozenset(skip)) == []
     assert sum("@" in name for name in old) > 100, "the attributes are compared"

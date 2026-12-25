@@ -48,6 +48,7 @@ def _details(tables, kind):
 def test_every_trials_outcome_balance_and_fluid(tables, expected):
     trials = tables["trials"]
     assert trials["trial_id"].tolist() == [trial["trial_number"] for trial in expected["trials"]]
+    assert trials["run_number"].tolist() == [trial["run"] + 1 for trial in expected["trials"]]
     assert trials["rig_outcome"].tolist() == [trial["outcome"] for trial in expected["trials"]]
     assert trials["tokens_start"].tolist() == [trial["start"] for trial in expected["trials"]]
     assert trials["tokens_end"].tolist() == [trial["end"] for trial in expected["trials"]]
