@@ -149,8 +149,134 @@ def test_a_lost_cartridge_takes_its_sessions_off_the_safe_list(pair, nas, write,
     swap(label_a)
     with pytest.raises(run.WrongCartridge, match="marked lost"):
         write()
+    # Found again it counts for nothing until it has been read.
     run.mark(label_a, "open", "found", prefix=prefix)
+    assert not _on_tape(one, prefix)
+    swap(label_b)
+    assert write().wants.startswith(f"load {label_a}")
+    swap(label_a)
+    result = write()
+    assert len(result.checked) == 1 and result.written == [] and result.wants is None
     assert _on_tape(one, prefix)
+
+
+def test_a_cartridge_found_again_without_its_sessions_gets_them_anew(pair, nas, write, swap, shelf, prefix):
+    label_a, label_b = pair()
+    one = nas.archive("tprunG")
+    write(), swap(label_b), write()
+    run.mark(label_a, "damaged", "unreadable", prefix=prefix)
+    for path in (shelf._shelf / label_a / "sets").glob("*/a.bin"):
+        path.write_bytes(b"dbta")
+    run.mark(label_a, "open", "found", prefix=prefix)
+    swap(label_a)
+    result = write()
+    assert "reads back otherwise" in result.failed[0] and len(result.written) == 1 and _on_tape(one, prefix)
+
+
+def test_a_move_changes_no_state_and_needs_no_reading(pair, nas, write, swap, prefix):
+    label_a, label_b = pair()
+    one = nas.archive("tprunH")
+    write(), swap(label_b), write()
+    assert run.mark(label_b, None, "moved", place="offsite", prefix=prefix) == "open"
+    assert _on_tape(one, prefix) and Record.read(prefix).cartridges[label_b].place == "offsite"
+    run.mark(label_a, "damaged", "unreadable", prefix=prefix)
+    assert run.mark(label_a, None, "moved", place="offsite", prefix=prefix) == "damaged"
+    assert not _on_tape(one, prefix)
+
+
+def test_a_cartridge_is_read_again_and_a_clock_set_back_hides_nothing(pair, nas, write, swap, shelf, prefix,
+                                                                      monkeypatch):
+    import datetime
+
+    label_a, label_b = pair()
+    one = nas.archive("tprunI")
+    write(), swap(label_b), write()
+    assert len(run.check_loaded(shelf, prefix=prefix).checked) == 1 and _on_tape(one, prefix)
+    for path in (shelf._shelf / label_b / "sets").glob("*/a.bin"):
+        path.write_bytes(b"dbta")
+    earlier = run.now_utc() - datetime.timedelta(hours=1)
+    monkeypatch.setattr(run, "now_utc", lambda: earlier)
+    assert "reads back otherwise" in run.check_loaded(shelf, prefix=prefix).failed[0]
+    assert not _on_tape(one, prefix)
+
+
+def test_when_both_sides_are_lost_the_session_goes_to_a_new_pair(pair, nas, write, swap, prefix):
+    label_a, label_b = pair()
+    one = nas.archive("tprunJ")
+    write(), swap(label_b), write()
+    for label in (label_a, label_b):
+        run.mark(label, "lost", "missing", prefix=prefix)
+    label_c, label_d = pair()
+    assert len(write().written) == 1
+    swap(label_d)
+    assert write().wants is None and _on_tape(one, prefix)
+
+
+def test_one_copy_left_asks_for_another(pair, nas, write, swap, prefix):
+    label_a, label_b = pair()
+    nas.archive("tprunK")
+    write(), swap(label_b), write()
+    run.mark(label_a, "lost", "missing", prefix=prefix)
+    assert f"wlxsf tape copy {label_b}" in write().wants
+
+
+def test_after_a_lost_record_an_old_cartridge_is_no_new_one(pair, nas, write, swap, shelf, tape, prefix):
+    label_a, label_b = pair()
+    nas.archive("tprunL")
+    write()
+    for table in (tape.TapeCheck, tape.TapeCopy, tape.TapeSet.File, tape.TapeSet, tape.CartridgeChange, tape.Cartridge):
+        table().delete_quick()
+    before = sorted((shelf._shelf / label_a).rglob("*"))
+    with pytest.raises(ForeignCartridge, match="rebuild"):
+        run.new_pair(shelf, "folder", prefix=prefix)
+    # Two others are labelled first: the old one is still not taken for one.
+    for blank in ("x", "y"):
+        swap(blank)
+        run.new_pair(shelf, "folder", prefix=prefix)
+    swap(label_a)
+    with pytest.raises(ForeignCartridge, match="not in the record as its label says"):
+        write()
+    assert sorted((shelf._shelf / label_a).rglob("*")) == before
+
+
+def test_a_medium_error_is_counted_and_the_cartridge_is_given_up(pair, nas, write, monkeypatch, tape, prefix):
+    import errno
+
+    label_a, _ = pair()
+    nas.archive("tprunM", day=1), nas.archive("tprunM", day=2)
+
+    def broken(drive, source, entries, begin):
+        begin()
+        raise OSError(errno.EIO, "Input/output error", "/somebody/secret")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(run, "write_set", broken)
+        for _ in range(MAX_ATTEMPTS + 3):
+            result = write()
+    assert len(tape.TapeCopy()) == MAX_ATTEMPTS  # one set a run, and then none
+    assert "Mark it damaged" in result.failed[-1]
+    assert not any("secret" in row["reason"] for row in tape.TapeCheck.to_dicts())
+    assert write().written == []
+
+
+def test_a_cartridge_that_is_full_without_saying_so_takes_one_try(pair, nas, write, swap, shelf, tape, prefix,
+                                                                  monkeypatch):
+    label_a, label_b = pair()
+    nas.archive("tprunN", n_bytes=50_000)
+    write(), swap(label_b), shelf.mount(), shelf.charge(60_000)
+    monkeypatch.setattr(type(shelf), "free_bytes", lambda self: 100_000)
+    assert "is full" in write().failed[0]
+    assert "new-pair" in write().wants and len(tape.TapeCopy & {"label": label_b}) == 1
+
+
+def test_names_that_differ_in_case_only_are_two_files(pair, nas, write, tape):
+    from wl_xsavefile.tape.write import FileEntry
+
+    pair()
+    entries = (FileEntry("Notes.txt", 1, "a" * 64), FileEntry("notes.txt", 1, "b" * 64))
+    source = run.Source(kind="archive", owner="tprunO", version="v", root=nas.root)
+    set_id, _ = run._begin(tape, source, entries, None, 1, "WL0001A")
+    assert len(tape.TapeSet.File & {"set_id": set_id}) == 2
 
 
 def test_a_full_pair_is_closed_and_its_second_side_still_catches_up(pair, nas, write, swap, prefix):
@@ -192,11 +318,11 @@ def test_a_cartridge_that_fills_early_strands_nothing(pair, nas, write, swap, sh
     swap(label_b)
     shelf.mount()
     shelf.charge(60_000)
-    assert "full" in write().failed[0]
+    result = write()
+    assert result.failed == [] and "new-pair" in result.wants
     assert not _on_tape(one, prefix)
-    for _ in range(3):
-        wanted = write().wants
-    assert "new-pair" in wanted
+    # Also for the record alone, which `status` reads.
+    assert Record.read(prefix).room(label_b) < 50_000
     label_c, label_d = pair()
     write()
     assert _on_tape(one, prefix)

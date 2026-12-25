@@ -17,11 +17,25 @@ Branch `feat/tape-record`. Design: `docs/superpowers/specs/2026-12-25-storage-an
 **Where the build differs from its plan**
 - `TapeCopy` is an attempt, recorded before its first byte. Without a check it is no copy, but its room is counted.
 - A set moves to a later pair when its own has no room left for it.
-- An NWB file's version is its last published or corrected change and its size, since annotations leave no record.
+- An NWB file's version is its content, since annotations leave no record. `NwbContent` keeps the digest, so that only
+  files that were touched are read again.
+- A check counts only from after a cartridge's last return from `lost`, `damaged` or `retired`: until then its copies are
+  unread, and the next `write` with it loaded reads them.
+- A cartridge found to take less than its maker says has that recorded (`usable_bytes`).
 - A cartridge's index lists files for its own sets only, others by digest.
 - A set is copied to a replacement only when it has fewer than two good copies.
 
+**Found by the independent review, and fixed:** 2 serious faults (a cartridge marked good again counted unread; a changed
+NWB file of the same size stayed "on tape") and 9 important ones. `tests/tape` has a test for each.
+
+**Left for later**
+- The lock is one for each drive folder, not for each machine (part 8, with the real drive).
+- The folder drive does not count the room its indexes take.
+- The test that cuts the power does not cut inside a pair's labelling or a replacement; two tests cut each of those once.
+- A session that moved to a later pair and lost one copy, when the NAS no longer has it, is named by `status` but needs
+  part 2: restored to the NAS, it is written again.
+
 **For the next parts**
-- Part 3 must read `Record.on_tape` for the exact version on the NAS, and turn itself off after `rebuild`.
+- Part 3 must read `Record.on_tape` for the version on the NAS worked out then, and turn itself off after `rebuild`.
 - Video becomes another `kind` of set, from another source in `sources.py`.
 - `tape-manifest` and `archive/tape.py` go when the real drive comes (part 8).

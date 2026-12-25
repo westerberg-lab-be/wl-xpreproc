@@ -74,6 +74,19 @@ def test_a_cartridge_that_disagrees_changes_nothing(two_pairs, tape, shelf, swap
     assert _all(tape) == before
 
 
+def test_what_was_written_before_the_record_was_read_back_is_refused(two_pairs, tape, shelf, swap, prefix):
+    _forget(tape)
+    swap("WL0001A")
+    rebuild(shelf, prefix=prefix)
+    row = tape.TapeSet.to_dicts(order_by="set_id")[0]
+    _forget(tape)
+    tape.TapeSet.insert1({**row, "set_id": row["set_id"] + 50})
+    before = _all(tape)
+    with pytest.raises(Disagrees, match="after the record was lost"):
+        rebuild(shelf, prefix=prefix)
+    assert _all(tape) == before
+
+
 def test_an_index_this_software_does_not_know_is_refused(pair, shelf, prefix, monkeypatch):
     pair()
     with pytest.raises(Disagrees, match="no whole index"):
@@ -114,6 +127,42 @@ def test_a_lost_cartridge_is_replaced_from_its_partner_alone(pair, nas, shelf, s
     swap(label_a)
     with pytest.raises(run.WrongCartridge, match="marked lost"):
         run.write_loaded(shelf, nas.root, {}, prefix=prefix)
+
+
+def test_a_replacement_labelled_before_the_run_was_cut_short_is_used(pair, nas, shelf, swap, tmp_path, prefix,
+                                                                     monkeypatch):
+    label_a, label_b = pair()
+    nas.archive("tprb4")
+    for label in (label_a, label_b):
+        swap(label)
+        run.write_loaded(shelf, nas.root, {}, prefix=prefix)
+    run.mark(label_a, "lost", "missing", prefix=prefix)
+    _replace(shelf, label_b, tmp_path / "staging", prefix)
+    swap("blank")
+    with monkeypatch.context() as patch:
+        patch.setattr(run, "record_cartridge", lambda *a: (_ for _ in ()).throw(RuntimeError("power")))
+        with pytest.raises(RuntimeError):
+            _replace(shelf, label_b, tmp_path / "staging", prefix)
+    assert _replace(shelf, label_b, tmp_path / "staging", prefix).wants is None
+
+
+def test_a_disk_too_small_or_failing_is_not_the_cartridges_fault(pair, nas, shelf, swap, tmp_path, prefix,
+                                                                 monkeypatch, tape):
+    import shutil
+
+    label_a, label_b = pair()
+    nas.archive("tprb5")
+    for label in (label_a, label_b):
+        swap(label)
+        run.write_loaded(shelf, nas.root, {}, prefix=prefix)
+    run.mark(label_a, "lost", "missing", prefix=prefix)
+    with monkeypatch.context() as patch:
+        patch.setattr(run.shutil, "disk_usage", lambda path: shutil._ntuple_diskusage(10, 10, 0))
+        assert "no room" in _replace(shelf, label_b, tmp_path / "staging", prefix).failed[0]
+    with monkeypatch.context() as patch:
+        patch.setattr(run.shutil, "copytree", lambda *a: (_ for _ in ()).throw(shutil.Error([("/somebody", "x", "y")])))
+        assert "cartridge is good" in _replace(shelf, label_b, tmp_path / "staging", prefix).failed[0]
+    assert len(tape.TapeCheck & "good = 0") == 0
 
 
 def test_a_bad_file_on_the_partner_is_named_and_no_longer_a_copy(pair, nas, shelf, swap, tmp_path, prefix):

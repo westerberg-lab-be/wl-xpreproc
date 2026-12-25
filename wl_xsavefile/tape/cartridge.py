@@ -1,8 +1,8 @@
 """What a cartridge says about itself: its label, and its index.
 
-**The index can make the record again.** It lists this cartridge's sets with
-every file and checksum, the same for the cartridges before it, and what was
-recorded that decides a deletion (design spec
+**The index can make the record again.** It lists every cartridge, set, copy
+and check known when it was written, and each file of this cartridge's own
+sets, with what was recorded that decides a deletion (design spec
 `2026-12-25-storage-and-tape-design.md`, sections 6 and 10). It is written
 beside the older ones, never over them: a tape gives no room back, and a
 write cut short must leave the last good one.
@@ -20,6 +20,8 @@ from pathlib import Path
 import blake3 as _blake3
 
 LABEL_NAME = "wlxsf-cartridge.json"
+# A label being written. One cut short leaves the cartridge blank.
+_LABEL_PART = "wlxsf-cartridge.part"
 INDEX_DIR = "index"
 SETS_DIR = "sets"
 LABEL_SCHEMA = "wlxsf-cartridge/1"
@@ -62,7 +64,7 @@ def read_label(root: Path) -> Label | None:
     without a label of ours raises `ForeignCartridge`."""
     path = root / LABEL_NAME
     if not path.exists():
-        found = sorted(entry.name for entry in root.iterdir())
+        found = sorted(entry.name for entry in root.iterdir() if entry.name != _LABEL_PART)
         if found:
             raise ForeignCartridge(f"the cartridge has no label of ours and is not blank: it holds {found[0]!r}")
         return None
@@ -80,7 +82,14 @@ def write_label(root: Path, label: Label) -> None:
     existing = read_label(root)
     if existing is not None:
         raise ForeignCartridge(f"the cartridge is already labelled {existing.label}")
-    (root / LABEL_NAME).write_text(json.dumps({"schema": LABEL_SCHEMA, **asdict(label)}, indent=1), encoding="utf-8")
+    part = root / _LABEL_PART
+    part.write_text(json.dumps({"schema": LABEL_SCHEMA, **asdict(label)}, indent=1), encoding="utf-8")
+    part.rename(root / LABEL_NAME)
+
+
+def is_unused(root: Path) -> bool:
+    """Whether a labelled cartridge holds nothing but its label."""
+    return not (root / INDEX_DIR).exists() and not (root / SETS_DIR).exists()
 
 
 def _digest(index: dict) -> str:

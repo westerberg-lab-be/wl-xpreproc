@@ -465,7 +465,10 @@ learnings:
       branch added fields to, failing at merge with no conflict to show it;
       and BMD's random chain turning a last-digit difference between macOS
       and Linux into other events, found by building the case in a Linux
-      container and comparing the two files.
+      container and comparing the two files; and MySQL's default collation
+      calling Notes.txt and notes.txt the same key, so number rows and never
+      key them on a path; and a cartridge marked found counting as checked
+      without being read, so only a check from after a return counts.
 
 tools:
   - name: kiosk-lane-whole-lines

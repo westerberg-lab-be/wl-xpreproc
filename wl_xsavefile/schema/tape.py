@@ -9,7 +9,7 @@ schema.
 
 **No status column**, as in `schema/archive.py`: whether a set is safe is
 computed from its copies, their checks and the cartridges' states
-(`tape/sets.py`).
+(`tape/record.py`).
 
 **No person, and no sentence a person wrote.** Everything here goes on every
 cartridge's index, and nobody can take it off again.
@@ -50,7 +50,10 @@ class CartridgeChange(dj.Manual):
     ---
     state : enum('open','full','lost','damaged','retired')
     place : enum('lab','offsite','elsewhere')
-    reason : enum('made','no_room','moved','missing','found','unreadable','replaced','worn')
+    reason : enum('made','no_room','moved','missing','found','unreadable','replaced','worn','measured')
+    # What it takes in all, where it was found to take less than its maker
+    # says; the latest that is given holds.
+    usable_bytes = null : bigint unsigned
     # wl.works' id of the request; it keeps who asked and in what words.
     request_id = '' : varchar(64)
     """
@@ -69,9 +72,8 @@ class TapeSet(dj.Manual):
     # An archive: subject @ session_datetime. Leftovers: the kiosk session's
     # id. An NWB file: its activation's key, joined by slashes.
     owner : varchar(255)
-    # Which version: an archive's manifest digest; an NWB file's latest
-    # published or corrected change_seq and its size, as annotations are
-    # appended to a published file without a record.
+    # Which version: its content, as `digest` has it. An NWB file changes
+    # without a record when an annotation is appended to it.
     version : varchar(64)
     # blake3 over sorted (relative path, blake3) pairs, as
     # `archive/store.py::manifest_digest` works it out.
@@ -85,10 +87,12 @@ class TapeSet(dj.Manual):
 
     class File(dj.Part):
         definition = """
-        # Key: (set_id, relative_path).
+        # Key: (set_id, file_no). Not the path: MySQL calls `Notes.txt` and
+        # `notes.txt` the same.
         -> master
-        relative_path : varchar(512)
+        file_no : int unsigned       # in the order of the paths, from 1
         ---
+        relative_path : varchar(512)
         n_bytes : bigint unsigned
         blake3 : char(64)
         """
@@ -121,6 +125,20 @@ class TapeCheck(dj.Manual):
     ---
     good : tinyint
     reason = '' : varchar(255)   # which file, and what was wrong with it
+    """
+
+
+@schema
+class NwbContent(dj.Manual):
+    definition = """
+    # What a published NWB file and its description last held, so that a run
+    # reads only the ones that were touched since. A convenience: it is on no
+    # cartridge, and an empty table costs one reading of each file.
+    # Key: (owner).
+    owner : varchar(255)         # as in TapeSet
+    ---
+    signature : varchar(255)     # both files' size, inode and time of change
+    digest : char(64)
     """
 
 

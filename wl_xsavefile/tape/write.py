@@ -68,6 +68,12 @@ def entries_of(source: Source) -> tuple[FileEntry, ...]:
                  for name in names)
 
 
+def cause(error: OSError) -> str:
+    """What went wrong, without the path: this text goes on cartridges, and a
+    path can hold a person's name."""
+    return error.strerror or type(error).__name__
+
+
 def digest_of(entries: Iterable[FileEntry]) -> str:
     """`manifest_digest` of a tree with just these files."""
     digest = _blake3.blake3()
@@ -93,8 +99,18 @@ def _copy(drive: Drive, source: Path, target: Path, entry: FileEntry) -> None:
     """One file, hashed as it is read."""
     digest = _blake3.blake3()
     target.parent.mkdir(parents=True, exist_ok=True)
-    with source.open("rb") as reader, target.open("xb") as writer:
-        while block := reader.read(_BLOCK_BYTES):
+
+    def blocks():
+        # Its own errors are the source's, never the cartridge's.
+        try:
+            with source.open("rb") as reader:
+                while block := reader.read(_BLOCK_BYTES):
+                    yield block
+        except OSError as error:
+            raise SourceNotProven(f"{entry.relative_path} cannot be read: {cause(error)}") from error
+
+    with target.open("xb") as writer:
+        for block in blocks():
             digest.update(block)
             drive.charge(len(block))
             writer.write(block)
@@ -143,6 +159,20 @@ def check_set(drive: Drive, folder: str, entries: tuple[FileEntry, ...]) -> str 
             if blake3_file(root / name) != entry.blake3:
                 return f"{name} reads back otherwise than it was written"
         except OSError as error:
-            return f"{name} cannot be read: {error.strerror}"
+            return f"{name} cannot be read: {cause(error)}"
     extra = sorted(found - {entry.relative_path for entry in entries})
     return f"{extra[0]} was never written there by us" if extra else None
+
+
+def read_back(drive: Drive, folder: str, digest: str) -> str | None:
+    """A copy written earlier, read from the medium and compared with its
+    set's digest, for which no list of its files is needed."""
+    drive.unmount()
+    root = drive.mount() / SETS_DIR / folder
+    if not root.is_dir():
+        return f"{folder} is missing from the cartridge"
+    try:
+        found = digest_of(entries_of(Source(kind="", owner="", version="", root=root)))
+    except OSError as error:
+        return f"a file cannot be read: {cause(error)}"
+    return None if found == digest else "it reads back otherwise than it was written"

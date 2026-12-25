@@ -372,3 +372,19 @@ gave the same rows.
   compare the two files value by value.
 - **A watcher that waits on two runs in a loop ends with the last command's exit code.** This one ended 0 with a failed
   run in it. Read each run's conclusion.
+
+## MySQL calls `Notes.txt` and `notes.txt` the same
+
+The default collation compares text without case or accents, also in a primary key. Two files of one folder whose names
+differ only so cannot both be rows.
+
+- **Cost:** none yet; the independent review of the tape record found it (2026-12-25).
+- **Rule:** never key a table on a path or a name somebody else chose. Number the rows (`TapeSet.File.file_no`).
+
+## A record of "good" needs to know since when
+
+The tape record took a cartridge's checks as good again as soon as somebody marked it found, without reading it. The test
+for "a lost cartridge" even asserted that.
+
+- **Cost:** none; found by the review before the merge (2026-12-25). It would have allowed the only copy to be deleted.
+- **Rule:** when something can leave and come back, only what was checked after its return counts.

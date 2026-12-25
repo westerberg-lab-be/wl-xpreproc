@@ -94,12 +94,28 @@ def test_a_correction_and_an_annotation_are_new_versions_and_a_move_is_not(publi
     first = version()
     record_change(one["key"], "moved", one["place"])
     assert version() == first
-    record_change(one["key"], "corrected", one["place"])
-    corrected = version()
-    assert corrected != first
     with one["path"].open("ab") as handle:
         handle.write(b"annotated")
-    assert version() != corrected
+    annotated = version()
+    assert annotated != first
+    # The same size, and other bytes.
+    with one["path"].open("r+b") as handle:
+        handle.seek(-9, 2)
+        handle.write(b"ANNOTATED")
+    changed = version()
+    assert changed not in (first, annotated)
+    one["path"].with_suffix(".json").write_text("{}")
+    assert version() not in (first, annotated, changed)
+
+
+def test_a_file_is_read_again_only_when_it_was_touched(published, nas, tmp_path, prefix, monkeypatch):
+    from wl_xsavefile.tape import sources as module
+
+    published("tpnwb6")
+    shares = {"hdd": tmp_path / "hdd"}
+    (first,), _ = _nwb(nas, shares, prefix)
+    monkeypatch.setattr(module, "entries_of", lambda source: pytest.fail("read again"))
+    assert _nwb(nas, shares, prefix)[0][0].key == first.key
 
 
 def test_a_file_being_corrected_waits_and_one_that_differs_is_refused(published, nas, pair, shelf, tmp_path, prefix):

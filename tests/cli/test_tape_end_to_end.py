@@ -16,7 +16,8 @@ def tape(dj_conn, prefix):
 
     archive.activate(prefix=prefix), tape.activate(prefix=prefix)
     yield tape
-    for table in (tape.TapeCheck, tape.TapeCopy, tape.TapeSet.File, tape.TapeSet, tape.CartridgeChange, tape.Cartridge):
+    for table in (tape.TapeCheck, tape.TapeCopy, tape.TapeSet.File, tape.TapeSet, tape.CartridgeChange, tape.Cartridge,
+                  tape.NwbContent):
         table().delete_quick()
 
 

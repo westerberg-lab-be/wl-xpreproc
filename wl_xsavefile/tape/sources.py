@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from wl_xsavefile.schema import DEFAULT_PREFIX
-from wl_xsavefile.tape.write import Source
+from wl_xsavefile.tape.write import Source, cause, digest_of, entries_of
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,11 +60,35 @@ def _nwb_proof(key: dict, path: Path) -> str | None:
     return f"{path} is being corrected" if nwb_schema.NwbCorrecting & key else None
 
 
+class _Changing(Exception):
+    """A file was written to while it was read."""
+
+
+def _content(tape, owner: str, root: Path, names: tuple[str, ...]) -> str:
+    """The digest of these files, read only when one of them was touched
+    since it was last worked out."""
+    def signature() -> str:
+        stats = [(root / name).stat() for name in names]
+        return " ".join(f"{one.st_size}-{one.st_ino}-{one.st_mtime_ns}" for one in stats)
+
+    seen = signature()
+    known = (tape.NwbContent & {"owner": owner}).to_dicts()
+    if known and known[0]["signature"] == seen:
+        return known[0]["digest"]
+    digest = digest_of(entries_of(Source(kind="nwb", owner=owner, version="", root=root, files=names)))
+    if signature() != seen:
+        raise _Changing
+    tape.NwbContent.insert1({"owner": owner, "signature": seen, "digest": digest}, replace=True)
+    return digest
+
+
 def _nwb_files(nwb_shares: dict[str, Path], prefix: str) -> tuple[list[Waiting], list[str]]:
     from wl_xsavefile.nwb.publish import description_path, key_of, placement_history
     from wl_xsavefile.schema import nwb as nwb_schema
+    from wl_xsavefile.schema import tape
 
     nwb_schema.activate(prefix=prefix)
+    tape.activate(prefix=prefix)
     correcting = [key_of(row) for row in nwb_schema.NwbCorrecting.to_dicts()]
     waiting, problems = [], []
     for name, history in sorted(placement_history().items()):
@@ -78,19 +102,22 @@ def _nwb_files(nwb_shares: dict[str, Path], prefix: str) -> tuple[list[Waiting],
         path = nwb_shares[last["share"]] / last["path"]
         described = description_path(path)
         try:
-            n_bytes = path.stat().st_size
             names = (path.name, described.name) if described.exists() else (path.name,)
-            n_all = n_bytes + (described.stat().st_size if len(names) == 2 else 0)
+            n_bytes = sum((path.parent / name).stat().st_size for name in names)
+            # Its content is its version: a move between shares is no new
+            # one, and an annotation or a corrected description is, also when
+            # the size stays.
+            digest = _content(tape, owner, path.parent, names)
         except OSError as error:
-            problems.append(f"nwb {owner}: {path} cannot be read: {error.strerror}")
+            problems.append(f"nwb {owner}: {path} cannot be read: {cause(error)}")
             continue
-        # A move between shares is no new version; bytes appended to the
-        # file, which nothing records, are.
-        change = max(row["change_seq"] for row in history if row["kind"] != "moved")
+        except _Changing:
+            problems.append(f"nwb {owner}: {path} was written to while it was read: the next run looks again")
+            continue
         waiting.append(Waiting(
-            Source(kind="nwb", owner=owner, version=f"{change}-{n_bytes}", root=path.parent, files=names,
+            Source(kind="nwb", owner=owner, version=digest, root=path.parent, files=names, digest=digest,
                    proof=lambda key=key, path=path: _nwb_proof(key, path)),
-            last["session_datetime"], n_all))
+            last["session_datetime"], n_bytes))
     return waiting, problems
 
 

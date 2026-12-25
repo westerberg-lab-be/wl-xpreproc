@@ -25,7 +25,7 @@ def test_from_two_blank_cartridges_to_a_session_on_tape(wlxsf, nas):
     nas.archive("tpcli1")
     root = ("--nas-root", str(nas.root))
     code, out = wlxsf("status", *root)
-    assert code == 0 and "1 of 1 not on tape" in out and "new-pair" in out
+    assert code == 3 and "1 of 1 not on tape" in out and "new-pair" in out
     assert wlxsf("write", *root, cartridge="x")[0] == 3
     assert wlxsf("new-pair", cartridge="x") == (0, "labelled WL0001A\nnext: load a blank cartridge for WL0001B\n")
     assert wlxsf("new-pair", cartridge="y") == (0, "labelled WL0001B\n")
@@ -37,12 +37,21 @@ def test_from_two_blank_cartridges_to_a_session_on_tape(wlxsf, nas):
     assert code == 0 and "next" not in out
     code, out = wlxsf("status", *root)
     assert code == 0 and "0 of 1 not on tape" in out and "nothing to load" in out
+    code, out = wlxsf("check", cartridge="x")
+    assert code == 0 and "read again, and whole: archive tpcli1" in out
+    # Only one copy is left, and the session is on the NAS no more.
+    wlxsf("mark", "WL0001A", "lost", "--reason", "missing")
+    nas.forget(nas.keys[0])
+    code, out = wlxsf("status", *root)
+    assert code == 1 and "not found on the NAS" in out and "wlxsf tape copy WL0001B" in out
 
 
 def test_a_cartridge_is_marked_and_a_sentence_is_refused(wlxsf, tape):
     wlxsf("new-pair", cartridge="x"), wlxsf("new-pair", cartridge="y")
     assert wlxsf("mark", "WL0001A", "full", "--reason", "moved", "--place", "offsite")[0] == 0
     assert "WL0001A: full, offsite" in wlxsf("status")[1]
+    assert wlxsf("mark", "WL0001A", "--reason", "moved", "--place", "lab") == (0, "WL0001A: full, lab\n")
+    assert wlxsf("mark", "WL0001A", "--reason", "moved")[0] == 1
     assert wlxsf("mark", "WL0001A", "lost", "--reason", "left in a car")[0] == 2
     assert wlxsf("mark", "WL0009A", "lost", "--reason", "missing")[0] == 1
 

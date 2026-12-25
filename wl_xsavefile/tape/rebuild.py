@@ -32,6 +32,7 @@ class Rebuilt:
     without_files: list[int] = field(default_factory=list)
     load_for_files: list[str] = field(default_factory=list)
     holds: list[list[str]] = field(default_factory=list)
+    written_at: str = ""
 
 
 def _moments(row: dict, *names: str) -> dict:
@@ -47,8 +48,8 @@ def _rows(tape, index: dict) -> list[tuple[type, tuple[str, ...], list[dict]]]:
         cartridges.append(row)
     for one in index["sets"] + index["elsewhere"]:
         row = _moments(one, "chosen_at")
-        files += [{"set_id": one["set_id"], "relative_path": path, "n_bytes": size, "blake3": digest}
-                  for path, size, digest in row.pop("files", [])]
+        files += [{"set_id": one["set_id"], "file_no": number, "relative_path": path, "n_bytes": size,
+                   "blake3": digest} for number, (path, size, digest) in enumerate(row.pop("files", []), start=1)]
         for copy in row.pop("copies"):
             key = {"set_id": one["set_id"], "label": copy["label"], "attempt": copy["attempt"]}
             copies.append(_moments({**key, "folder": copy["folder"], "begun_at": copy["begun_at"]}, "begun_at"))
@@ -56,7 +57,7 @@ def _rows(tape, index: dict) -> list[tuple[type, tuple[str, ...], list[dict]]]:
         sets.append(row)
     copy_key = ("set_id", "label", "attempt")
     return [(tape.Cartridge, ("label",), cartridges), (tape.CartridgeChange, ("label", "changed_at"), changes),
-            (tape.TapeSet, ("set_id",), sets), (tape.TapeSet.File, ("set_id", "relative_path"), files),
+            (tape.TapeSet, ("set_id",), sets), (tape.TapeSet.File, ("set_id", "file_no"), files),
             (tape.TapeCopy, copy_key, copies), (tape.TapeCheck, (*copy_key, "checked_at"), checks)]
 
 
@@ -74,13 +75,22 @@ def rebuild(drive: Drive, *, prefix: str = DEFAULT_PREFIX) -> Rebuilt:
     if index["schema"] != INDEX_SCHEMA or index["label"] != label.label:
         raise Disagrees(f"its index is of {index['label']}, as {index['schema']}; this software reads {INDEX_SCHEMA} "
                         f"of {label.label}")
-    found = Rebuilt(label=label.label, holds=index["holds"])
+    found = Rebuilt(label=label.label, holds=index["holds"], written_at=index["written_at"])
     # One transaction: a refusal halfway takes everything back.
     with dj.conn().transaction:
+        known = {(row["kind"], row["owner"], row["version"]): row["set_id"] for row in tape.TapeSet.to_dicts()}
+        for one in index["sets"] + index["elsewhere"]:
+            other = known.get((one["kind"], one["owner"], one["version"]), one["set_id"])
+            if other != one["set_id"]:
+                raise Disagrees(f"{one['kind']} {one['owner']} is set {one['set_id']} on the cartridge and {other} in "
+                                "the record: something was written after the record was lost and before it was read "
+                                "back. A person has to settle it")
         for table, key, rows in _rows(tape, index):
-            wanted = [{name: row[name] for name in key} for row in rows]
-            held = {tuple(row[name] for name in key): row
-                    for row in ((table & wanted).to_dicts() if wanted else [])}
+            # By the sets' numbers, and never one condition for each row: a
+            # set can have thousands of files.
+            numbers = sorted({row["set_id"] for row in rows}) if "set_id" in key else []
+            within = table & f"set_id IN ({', '.join(map(str, numbers))})" if numbers else table
+            held = {tuple(row[name] for name in key): row for row in (within.to_dicts() if rows else [])}
             new = []
             for row in rows:
                 there = held.get(tuple(row[name] for name in key))

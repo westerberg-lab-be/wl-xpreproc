@@ -57,11 +57,12 @@ def add_parser(subparsers, absolute_path: Callable[[str], Path]) -> None:
     copied.add_argument("--staging", type=absolute_path, required=True,
                         help="a folder on a disk, through which the sessions pass from one cartridge to the other")
     copied.add_argument("--kind", default="folder")
+    action("check", "read every session on the loaded cartridge again", drive=True)
     action("rebuild", "read a lost record back from the loaded cartridge", drive=True)
     action("status", "what waits, which cartridge to load, and every cartridge", nas=True)
     marked = action("mark", "record what happened to a cartridge")
     marked.add_argument("label")
-    marked.add_argument("state", choices=STATES)
+    marked.add_argument("state", choices=STATES, nargs="?", default=None, help="its new state; without it, it stays")
     marked.add_argument("--reason", choices=REASONS, required=True)
     marked.add_argument("--place", choices=PLACES, default=None)
 
@@ -93,9 +94,17 @@ def _status(args) -> int:
     print(f"{len(left)} of {len(waiting)} not on tape, {sum(one.n_bytes for one in left) / 1e12:.2f} TB")
     for problem in problems:
         print(f"problem: {problem}")
+    short = record.short(one.key for one in waiting)
+    here = {one.key for one in waiting}
+    for row in short:
+        held = ", ".join(sorted(record.copied_to(row.set_id))) or "none"
+        nas = "" if row.key in here else ", and it was not found on the NAS"
+        print(f"fewer than two good copies: {row.kind} {row.owner}, on {held}{nas}")
     wanted = wants(record, waiting)
     print(f"next: {wanted}" if wanted else "next: nothing to load")
-    return FAILED if problems else OK
+    if problems or any(row.key not in here for row in short):
+        return FAILED
+    return WANTS_ANOTHER if wanted else OK
 
 
 def _rebuild(drive, prefix: str) -> int:
@@ -107,6 +116,7 @@ def _rebuild(drive, prefix: str) -> int:
         print(f"refused, and nothing was changed: {error}")
         return FAILED
     print(f"read {found.label}: {found.added} new row(s)")
+    print(f"it knows nothing after {found.written_at}: mark again what was lost, damaged or retired since")
     if found.without_files:
         print(f"next: {len(found.without_files)} set(s) still lack their list of files: load "
               f"{', '.join(found.load_for_files)}")
@@ -118,17 +128,20 @@ def _rebuild(drive, prefix: str) -> int:
 def run(args) -> int:
     from wl_xsavefile.tape.cartridge import ForeignCartridge
     from wl_xsavefile.tape.drive import DriveError, FolderDrive
-    from wl_xsavefile.tape.run import WrongCartridge, mark, new_pair, replace_partner, write_loaded
+    from wl_xsavefile.tape.run import WrongCartridge, check_loaded, mark, new_pair, replace_partner, write_loaded
 
     if args.action == "status":
         return _status(args)
     if args.action == "mark":
+        if args.state is None and args.place is None:
+            print("refused: give a new state, or --place, or both")
+            return FAILED
         try:
-            mark(args.label, args.state, args.reason, place=args.place, prefix=args.prefix)
+            state = mark(args.label, args.state, args.reason, place=args.place, prefix=args.prefix)
         except ValueError as error:
             print(f"refused: {error}")
             return FAILED
-        print(f"{args.label}: {args.state}")
+        print(f"{args.label}: {state}" + (f", {args.place}" if args.place else ""))
         return OK
     try:
         with _only_one(args.drive_folder):
@@ -143,7 +156,9 @@ def run(args) -> int:
                     return OK
                 if args.action == "rebuild":
                     return _rebuild(drive, args.prefix)
-                if args.action == "copy":
+                if args.action == "check":
+                    result = check_loaded(drive, prefix=args.prefix)
+                elif args.action == "copy":
                     result = replace_partner(drive, args.label, args.staging, args.kind, prefix=args.prefix)
                 else:
                     result = write_loaded(drive, args.nas_root, dict(args.nwb_share), prefix=args.prefix)
@@ -158,15 +173,20 @@ def run(args) -> int:
     except (ForeignCartridge, DriveError) as error:
         print(f"refused: {error}")
         return FAILED
+    except OSError as error:
+        print(f"failed: {error}")
+        return FAILED
     if result is None:
         print("not checked: no --nas-root given, so nothing was written")
         return NOT_CHECKED
     for line in result.written:
         print(f"written and checked: {line}")
+    for line in result.checked:
+        print(f"read again, and whole: {line}")
     for line in result.failed:
         print(f"failed: {line}")
     if result.wants:
         print(f"next: {result.wants}")
     if result.failed:
         return FAILED
-    return WANTS_ANOTHER if result.wants and not result.written else OK
+    return WANTS_ANOTHER if result.wants and not (result.written or result.checked) else OK
