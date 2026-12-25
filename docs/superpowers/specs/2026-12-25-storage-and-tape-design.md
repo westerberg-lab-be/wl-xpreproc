@@ -90,10 +90,13 @@ Kept forever whatever the setting:
 | One full-size image a camera every 10 s, fit for labeling | 4 **assumed** |
 | The recording card's file: raw sound of both microphones, the shaking sensor, photodiodes and the rest | 7 |
 | The camera computer's own copy of the sound, with the barcode | 1.4 |
+| Skin brightness of the face in every image, for the heart rate: only a live measure has it, as compression may erase the beat; breathing; booth temperature, humidity and door (the owner's additions to wl-xspectator, 2026-12-25; the list may grow) | small |
 | Per-frame records, settings, events, calibrations and their errors, head shape and its marks, model versions | small |
 
 - **Missing, damaged or unknown setting: nothing is deleted.** The tracker records `original` with "not given". The
   session is flagged and listed until a person decides.
+- **A setting without video means nothing.** wl-xcon writes it in every `config.json`, a kiosk animal's too. Only a
+  session that recorded video is judged by it.
 - **A closed session can be raised**, never lowered: `small` to `original` while the originals exist. The choice is
   ours, beside the holds; wl-xcon's record stays as written.
 - **Only a deletion that was meant is published as one.** The NWB file is made before anything is deleted, so it states
@@ -106,7 +109,7 @@ Kept forever whatever the setting:
 software suggests as time passes **[my call]**: the first session whose eye data is accepted, one after about six
 months, one each year after that, and the first after a change of eye camera, lens or position. The person running the
 animal confirms, or picks another. For every session the outcome is recorded: not suggested, waiting, confirmed or
-declined. Waiting, and no outcome at all, both keep the originals; the daily report repeats the question.
+declined. Waiting, and no outcome at all, both keep the originals. A session opened at `original` is not suggested; the daily report repeats the question.
 
 **The small copy is checked twice** (D11):
 - **Once, before the first original is deleted**, on real images of several animals: pupil size and center and both
