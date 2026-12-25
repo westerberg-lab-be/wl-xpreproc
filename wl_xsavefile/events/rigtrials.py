@@ -366,6 +366,11 @@ OPTIONAL: dict[str, Kind] = {
     # staircase (null where the block has none): the pop-out revision's
     # XC-543, accepted 2026-11-19, its `kind` renamed `trial_kind` at our ask.
     "trial_kind": TEXT, "stepped": BOOLEAN,
+    # The eye map in force as the trial started (0 with no map, null in a
+    # session with no gaze; `events/eyemaps.py`), and, on a trial run while
+    # the task stood aside, what it was for: `eye_calibration`, a rerun of the
+    # dots (wl-xcon's calibration block, its names settled 2026-12-13).
+    "mapping_version": WHOLE, "interlude": TEXT,
     # The reward structure's: whose amounts the sizes are (animal or task);
     # true on every line from the first trial a person's change to a task's own
     # amount applied to, and on no other line at all; how long the trial's
@@ -405,6 +410,8 @@ class RigTrial:
     shaping: str | None = None
     trial_kind: str | None = None
     stepped: bool | None = None
+    mapping_version: int | None = None
+    interlude: str | None = None  # its `index` is -1, which no other line of its run is joined by
     reward_sizes: str | None = None
     task_amounts_changed: bool | None = None
     pour_wait_s: float | None = None
@@ -442,6 +449,12 @@ def _lab_day(value: object) -> datetime.date | None:
         return datetime.date.fromisoformat(value) if isinstance(value, str) else None
     except ValueError:
         return None
+
+
+def _name(value: object) -> str:
+    """A block's or condition's name; '' for the null of a trial of none, a
+    rerun of the eye-calibration dots."""
+    return "" if value is None else str(value)
 
 
 def read_rig_trials(session_dir: Path, subject: str) -> RigRecord | None:
@@ -510,7 +523,7 @@ def read_rig_trials(session_dir: Path, subject: str) -> RigRecord | None:
         carries = frozenset(name for name in (*OPTIONAL, *_NESTED, *(KIOSK_FIELDS if kiosk else ()))
                             if name in row)
         trials.append(RigTrial(number=number, index=row["index"], outcome=str(row["outcome"]),
-                               block=str(row["block"]), condition=str(row["condition"]), params=row["params"],
+                               block=_name(row["block"]), condition=_name(row["condition"]), params=row["params"],
                                run=fields.read(row, "run", WHOLE),
                                **{name: fields.read(row, name, kind) for name, kind in OPTIONAL.items()},
                                stimuli=_stimuli(row, fields), rewards=_rewards(row, fields),

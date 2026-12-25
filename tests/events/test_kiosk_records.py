@@ -226,7 +226,11 @@ def test_whole_lines_counts_a_mended_row_once(tmp_path):
 
 
 # Fields the kiosk reading adds; a rig session holds None in each.
-NEW_FIELDS = {"trial_in_animal", "identity_source", "lab_day", "own_number"}
+KIOSK_FIELDS = {"trial_in_animal", "identity_source", "lab_day", "own_number"}
+# Fields eye maps adds to a trial line (one eye map per rerun of the dots); a
+# rig session without a calibration rerun holds None in each.
+EYE_MAP_FIELDS = {"mapping_version", "interlude"}
+NEW_FIELDS = KIOSK_FIELDS | EYE_MAP_FIELDS
 # Fields the readers gained since the digest was taken (design spec
 # `2026-12-24-rewards-and-tokens-design.md`): left out of it only where they
 # hold None, so a record from before them must still read None in each.
@@ -249,7 +253,7 @@ def _canonical(value):
 
 def rig_digest(session_dir, subject):
     """A sha256 of everything the three readers return for a rig session,
-    every field but those the kiosk reading adds."""
+    every field but those the kiosk reading and eye maps add."""
     from wl_xsavefile.events.rigruns import read_rig_runs
     from wl_xsavefile.events.rigtrials import read_rig_trials
     from wl_xsavefile.timebase.labtime import read_clock_rows, read_lab_timeline
@@ -279,3 +283,4 @@ def test_a_rig_session_reads_exactly_as_before():
     assert all((trial.trial_in_animal, trial.identity_source, trial.lab_day, trial.staff_asserted)
                == (None, None, None, False) for trial in trials)
     assert all(run.own_number is None for run in runs)
+    assert all((trial.mapping_version, trial.interlude) == (None, None) for trial in trials)

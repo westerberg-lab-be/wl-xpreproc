@@ -851,6 +851,13 @@ def _rows_of(pieces: list, values) -> np.ndarray:
     return found[0] if len(found) == 1 else np.concatenate(found)
 
 
+def _calibration_rows(eye: str, maps: list) -> list[dict]:
+    """Every map of one eye (`eye.session_maps`), one it has none for
+    included, with its reason, as `nwb.eye._calibration_table` takes them."""
+    return [{**{k: v for k, v in entry.row.items() if k not in ("subject", "session_datetime")}, "eye": eye,
+             "map_number": entry.number, "start_s": entry.start_s} for entry in maps]
+
+
 def _xeyes(session_key: dict, pieces: list, keep: np.ndarray, edges: Edges, blocks: BlockSet, placed: list,
            validity_idx: int) -> tuple[dict, list[str]]:
     """What a wl-xeyes session's file adds to the eye (design spec
@@ -859,7 +866,6 @@ def _xeyes(session_key: dict, pieces: list, keep: np.ndarray, edges: Edges, bloc
     calibration and mask, and the pieces; and the notes naming what of
     coarse the database does not hold, which the file then leaves out,
     never refusing (Task 11's ruling)."""
-    from wl_xsavefile.eye.calibration import apply_map
     from wl_xsavefile.nwb.eye import EYES
     from wl_xsavefile.schema import detect
     from wl_xsavefile.schema import eye as eye_schema
@@ -867,19 +873,18 @@ def _xeyes(session_key: dict, pieces: list, keep: np.ndarray, edges: Edges, bloc
     notes: list[str] = []
     marks = {eye: _rows_of(pieces, lambda piece, eye=eye: piece.marks(eye))[keep] for eye in EYES}
     raw = {eye: _rows_of(pieces, lambda piece, eye=eye: piece.coarse(eye))[keep] for eye in EYES}
-    rows = {row["eye"]: row for row in (eye_schema.CoarseCalibration & session_key).to_dicts()}
+    maps = {eye: eye_schema.session_maps(session_key, eye, "coarse") for eye in EYES}
     calibration = None
     gaze, validity = {}, {}
-    if not rows:
+    if not any(maps.values()):
         notes.append(COARSE_UNCALIBRATED_NOTE)
     else:
-        calibration = [{"eye": eye, **{k: v for k, v in row.items() if k not in ("subject", "session_datetime", "eye")}}
-                       for eye, row in sorted(rows.items())]
+        calibration = [row for eye in sorted(maps) for row in _calibration_rows(eye, maps[eye])]
     for eye in EYES:
-        map_ = eye_schema._map_from_row(rows[eye]) if eye in rows else None
-        if map_ is None:
+        parts = detect.mapped(pieces, placed, maps[eye])
+        if all(part.map_ is None for part in parts):
             continue
-        gaze[eye] = apply_map(map_, raw[eye])
+        gaze[eye] = _under_maps(raw[eye], keep, parts)
         masked = detect.CoarseValidity & {**session_key, "eye": eye, "paramset_type": "eye_validity",
                                           "validity_paramset_idx": validity_idx}
         if not masked:
@@ -890,6 +895,21 @@ def _xeyes(session_key: dict, pieces: list, keep: np.ndarray, edges: Edges, bloc
                                             if r["label"] in MASK_LABELS], edges, blocks, placed)
     return {"marks": marks, "coarse": {"raw": raw, "gaze": gaze}, "calibration_coarse": calibration,
             "validity_coarse": validity, "pieces": eye_piece_rows([one.segment for one in pieces])}, notes
+
+
+def _under_maps(raw: np.ndarray, keep: np.ndarray, parts: list) -> np.ndarray:
+    """`raw`, a signal in pixels at the kept rows (`keep`, over every row), in
+    degrees under each row's own part's map (`detect.mapped`), NaN where the
+    part has none."""
+    from wl_xsavefile.eye.calibration import apply_map
+
+    out, start = np.full(raw.shape, np.nan), 0
+    for part in parts:
+        stop = start + int(np.count_nonzero(keep[part.rows]))
+        if part.map_ is not None:
+            out[start:stop] = apply_map(part.map_, raw[start:stop])
+        start = stop
+    return out
 
 
 def _pupil(pieces: list, eye: str) -> np.ndarray:
@@ -974,16 +994,17 @@ def _eye(session_key: dict, session_dir: Path, blocks: BlockSet, validity_idx: i
     gaze, pupil, calibration, validity, repairs, calibrated = {}, {}, [], {}, {}, []
     for eye in EYES:
         pupil[eye] = _pupil(pieces, eye)[keep]
-        rows = (eye_schema.EyeCalibration & {**session_key, "eye": eye}).to_dicts()
-        map_ = eye_schema._map_from_row(rows[0]) if rows else None
-        if map_ is None:
+        maps = eye_schema.session_maps(session_key, eye)
+        parts = detect.mapped(pieces, placed, maps)
+        if all(part.map_ is None for part in parts):
             gaze[eye] = None
             continue
         calibrated.append(eye)
-        calibration.append({"eye": eye, **{k: v for k, v in rows[0].items() if k not in ("subject", "session_datetime", "eye")}})
-        # The gaze the mask and every detector read: repaired over the span's
-        # rows alone, piece by piece (`detect.session_gaze`).
-        repaired_gaze, repaired = detect.session_gaze(pieces, placed, eye, map_, piece.fs_hz, validity_params)
+        calibration += _calibration_rows(eye, maps)
+        # The gaze the mask and every detector read: each map's rows under it,
+        # repaired over the span's rows alone, part by part
+        # (`detect.session_gaze`).
+        repaired_gaze, repaired = detect.session_gaze(pieces, parts, eye, piece.fs_hz, validity_params)
         gaze[eye] = repaired_gaze[keep]
         # Each piece's repairs alone, so none reaches across a gap.
         repairs[eye] = _runs_to_intervals([(bound.start + start, bound.start + stop) for bound in bounds
@@ -1349,9 +1370,12 @@ def gather(activation_key: dict) -> Gathered:
     blocks = _blocks(run_rows, session_key)
     for block in blocks:
         block["n_trials"] = sum(1 for trial in trials if trial["block_id"] == block["block_number"])
+    from wl_xsavefile.events.eyemaps import read_eye_maps
     from wl_xsavefile.events.rigrecords import session_people
     from wl_xsavefile.events.rigruns import read_rig_runs
     from wl_xsavefile.events.rigtrials import read_rig_trials
+    from wl_xsavefile.nwb.eye import map_notes
+    from wl_xsavefile.nwb.rig_record import eye_map_rows
     from wl_xsavefile.nwb.run_record import run_record
     from wl_xsavefile.nwb.trial_record import places
 
@@ -1367,9 +1391,15 @@ def gather(activation_key: dict) -> Gathered:
     run_tables, run_notes = run_record(run_out, blocks, rig_runs, places(record))
     rig_tables.update(run_tables)
     condition_notes += run_notes
+    map_log = read_eye_maps(session_dir)
+    rig_tables["eye_map_log"] = eye_map_rows(map_log)
+    if map_log is not None:
+        condition_notes += [f"the rig's eye-map record, {problem}, so it is left out" for problem in map_log.problems]
     rig_record = _rig_record(session_key, {row["run_number"] for row in run_rows}, session_people(session_dir))
     if rig_record is not None:
         condition_notes += rig_record["change_notes"]
+    if eye is not None:
+        condition_notes += map_notes(eye.get("calibration", []))
     # A demo says it is one, at the end of its description (the demo marking).
     demo = next(({"gaze": row["gaze"], "noise_deg": row["noise_deg"],
                   "stand_in_housings": None if row["stand_in_housings"] is None else bool(row["stand_in_housings"])}

@@ -1,0 +1,99 @@
+{
+  "left": {
+    "yaw_deg": 25.0,
+    "pitch_deg": 10.0,
+    "kappa": 0.04
+  },
+  "right": {
+    "yaw_deg": 5.0,
+    "pitch_deg": 2.0,
+    "kappa": 0.01
+  },
+  "raw": "P1 less P4, arbitrary units",
+  "model": "wl_xcon.simeye.Optics.raw",
+  "sample_noise_deg": 0.02,
+  "fixation_scatter_deg": 0.2,
+  "p4_limit_deg": 20.0,
+  "drift": [
+    {
+      "from_n": 10800,
+      "at": 1798157571.0041666,
+      "moved_deg": [
+        0.5,
+        -0.3
+      ],
+      "total_deg": [
+        0.5,
+        -0.3
+      ]
+    },
+    {
+      "from_n": 16320,
+      "at": 1798157605.5041666,
+      "moved_deg": [
+        -0.6,
+        0.5
+      ],
+      "total_deg": [
+        -0.1,
+        0.2
+      ]
+    }
+  ],
+  "p4_at": {
+    "left": [
+      318.0,
+      236.0
+    ],
+    "right": [
+      331.0,
+      244.0
+    ]
+  },
+  "head_sway": 1.5,
+  "lost": [
+    {
+      "which": "both",
+      "from_s": 6.0,
+      "to_s": 6.025,
+      "flicker_s": null,
+      "why": "no P1"
+    },
+    {
+      "which": "left",
+      "from_s": 13.0,
+      "to_s": 13.025,
+      "flicker_s": null,
+      "why": "P4 lost"
+    },
+    {
+      "which": "right",
+      "from_s": 20.0,
+      "to_s": 20.025,
+      "flicker_s": null,
+      "why": "P4 lost"
+    },
+    {
+      "which": "both",
+      "from_s": 27.0,
+      "to_s": 27.025,
+      "flicker_s": null,
+      "why": "no P1"
+    },
+    {
+      "which": "left",
+      "from_s": 34.0,
+      "to_s": 34.025,
+      "flicker_s": null,
+      "why": "no P1"
+    },
+    {
+      "which": "right",
+      "from_s": 41.0,
+      "to_s": 41.025,
+      "flicker_s": null,
+      "why": "no P1"
+    }
+  ],
+  "samples_hz": 240.0
+}

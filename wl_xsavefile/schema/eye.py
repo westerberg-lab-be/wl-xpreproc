@@ -36,6 +36,8 @@ by which eye folder holds data, and `eye.piece.eye_piece` opens each of its
 
 from __future__ import annotations
 
+import collections
+import dataclasses
 import datetime
 from dataclasses import dataclass
 from pathlib import Path
@@ -52,11 +54,14 @@ from wl_xsavefile.contracts.events import (
     decode_dva,
 )
 from wl_xsavefile.eye.calibration import (
+    Calibration,
     CalibrationMap,
     CalibrationModel,
     CalibrationSource,
     _conditioning,
     apply_map,
+    borrow,
+    fit_own,
     n_terms,
     read_online_map,
     resolve_calibration,
@@ -65,6 +70,7 @@ from wl_xsavefile.eye.calibration import (
 from wl_xsavefile.eye.gaze import Signal, hold_inputs, hold_point
 from wl_xsavefile.eye.piece import EyePiece, eye_piece
 from wl_xsavefile.eye.span import Span, clip_to_span, eye_span, inside_span, rows_inside
+from wl_xsavefile.eye.stretches import Stretch, TrialAt, find_stretches, stretch_of
 from wl_xsavefile.contracts.paths import (
     EYE_SYSTEMS,
     OPENIRIS_SYSTEM,
@@ -413,8 +419,7 @@ _NO_SEGMENT_REASONS = {
 def is_calibration_block(task_code: int | None) -> bool:
     """Whether a block whose `BLOCK_START` carries `task_code` is a whole
     calibration block: only by the gaze-calibration task's code, read at call
-    time, and never while wl-xtasks has not allocated it (the paradigms
-    piece; codes 1-7, 7 having been `CALIBRATION`, were retired 2026-12-03)."""
+    time (codes 1-7, 7 having been `CALIBRATION`, were retired 2026-12-03)."""
     from wl_xsavefile.contracts import events
 
     code = events.GAZE_CALIBRATION_TASK_CODE
@@ -425,6 +430,8 @@ def is_calibration_block(task_code: int | None) -> bool:
 class EyeCalibration(dj.Computed):
     definition = """
     # Raw Purkinje geometry to degrees, per eye. Design spec section 6.
+    # The session's FIRST map. One calibrated again partway has its later maps
+    # in LaterMap: read both through `session_maps`, never this row alone.
     # Key: (subject, session_datetime, eye).
     -> pipeline.Session
     eye : enum('left','right')
@@ -475,7 +482,7 @@ class EyeCalibration(dj.Computed):
     validation_error_deg=null : double
     n_points                    : int unsigned
     # A block is a calibration block by the gaze-calibration task's code
-    # (`is_calibration_block`), none until wl-xtasks allocates it (2026-12-03).
+    # (`is_calibration_block`).
     n_from_calibration_block    : int unsigned
     n_from_task_fixation        : int unsigned
     # `wl_xsavefile.eye.calibration._conditioning` of this session's own target
@@ -527,6 +534,48 @@ class EyeCalibration(dj.Computed):
         ---
         n_points         : int unsigned
         residual_deg_rms : double
+        """
+
+    class LaterMap(dj.Part):
+        definition = """
+        # Each map after the first: a person ran the eye-calibration dots
+        # again and put the new map in use (design spec
+        # 2026-12-13-eye-maps-per-rerun-design.md). map_number counts from 2.
+        # The map holds from start_s, the start of first_trial_id, the first
+        # task trial the rig ran on it (the rig's map version rig_version), to
+        # the next map's. Every column from calibration_source on is the
+        # master's, of this map.
+        # Key: (subject, session_datetime, eye, map_number).
+        -> master
+        map_number : tinyint unsigned
+        ---
+        start_s        : double
+        first_trial_id : int unsigned
+        rig_version    : int unsigned
+        calibration_source : enum('fitted','online','carried_forward','refused')
+        calibration_model=null : enum('affine','second_order')
+        gx_const=null : double
+        gx_dx=null    : double
+        gx_dy=null    : double
+        gx_dx2=null   : double
+        gx_dy2=null   : double
+        gx_dxdy=null  : double
+        gy_const=null : double
+        gy_dx=null    : double
+        gy_dy=null    : double
+        gy_dx2=null   : double
+        gy_dy2=null   : double
+        gy_dxdy=null  : double
+        validation_error_deg=null : double
+        n_points                    : int unsigned
+        n_from_calibration_block    : int unsigned
+        n_from_task_fixation        : int unsigned
+        conditioning=null           : double
+        conditioning_second_order=null : double
+        residual_deg_rms=null       : double
+        residual_deg_max=null       : double
+        carried_from_session_datetime=null : datetime
+        reason=''                   : varchar(255)
         """
 
     @property
@@ -644,8 +693,10 @@ class EyeCalibration(dj.Computed):
         CALLER of one decode rather than a second, independently drifting
         implementation of it.
         """
-        rows, block_rows = _calibrate(key, "fine")
+        rows, later_rows, block_rows = _calibrate(key, "fine")
         self.insert(rows)
+        if later_rows:
+            self.LaterMap.insert(later_rows)
         if block_rows:
             self.BlockResidual.insert(block_rows)
 
@@ -667,6 +718,9 @@ class CoarseCalibration(dj.Computed):
 
     class BlockResidual(dj.Part):
         definition = EyeCalibration.BlockResidual.definition
+
+    class LaterMap(dj.Part):
+        definition = EyeCalibration.LaterMap.definition
 
     @property
     def key_source(self):
@@ -695,8 +749,10 @@ class CoarseCalibration(dj.Computed):
         """Both eyes' coarse map for one session, by `EyeCalibration.make()`'s
         chain from the same dots, less the online map, carrying forward only
         a coarse map (`_calibrate`)."""
-        rows, block_rows = _calibrate(key, "coarse")
+        rows, later_rows, block_rows = _calibrate(key, "coarse")
         self.insert(rows)
+        if later_rows:
+            self.LaterMap.insert(later_rows)
         if block_rows:
             self.BlockResidual.insert(block_rows)
 
@@ -726,9 +782,10 @@ def _refused_rows(session_key: dict, reason: str) -> list[dict]:
     ]
 
 
-def _calibrate(key: dict, signal: Signal) -> tuple[list[dict], list[dict]]:
-    """One session's calibration of `signal`, both eyes: its rows, and its
-    `BlockResidual` rows. The body of `EyeCalibration.make()` (`fine`) and
+def _calibrate(key: dict, signal: Signal) -> tuple[list[dict], list[dict], list[dict]]:
+    """One session's calibration of `signal`, both eyes: its rows, its
+    `LaterMap` rows, and its `BlockResidual` rows. The body of
+    `EyeCalibration.make()` (`fine`) and
     `CoarseCalibration.make()` (`coarse`), whose docstrings say what it does
     and why; each inserts what this returns.
 
@@ -763,7 +820,7 @@ def _calibrate(key: dict, signal: Signal) -> tuple[list[dict], list[dict]]:
     try:
         placed = session_pieces(session_key, session_dir)
     except PiecesRefused as refused:
-        return _refused_rows(session_key, str(refused)), []
+        return _refused_rows(session_key, str(refused)), [], []
     segments = [one.segment for one in placed]
 
     if not segments:
@@ -793,7 +850,7 @@ def _calibrate(key: dict, signal: Signal) -> tuple[list[dict], list[dict]]:
             recorded = core.AcquisitionSystem & session_key & {"system": OPENIRIS_SYSTEM}
             system = OPENIRIS_SYSTEM if recorded else XEYES_SYSTEM
         reason = _NO_SEGMENT_REASONS[system]
-        return _refused_rows(session_key, reason), []
+        return _refused_rows(session_key, reason), [], []
 
     # -- Re-decode the sync box's own code stream (see `EyeCalibration.make()`'s
     # docstring for why this cannot instead read `pipeline.event.Event`).
@@ -897,7 +954,7 @@ def _calibrate(key: dict, signal: Signal) -> tuple[list[dict], list[dict]]:
             "coverage ended before any calibration window: none lies inside "
             f"the covered span its barcodes place ({span[0]:.3f} to {span[1]:.3f} s)"
         )
-        return _refused_rows(session_key, reason), []
+        return _refused_rows(session_key, reason), [], []
 
     # -- Resolve each window to a row range of its piece, once: identical
     # for both eyes (same piece, same segment timing -- only the PURKINJE
@@ -915,7 +972,7 @@ def _calibrate(key: dict, signal: Signal) -> tuple[list[dict], list[dict]]:
     # a `n_windows_found`/`len(row_ranges)` gap below is what makes that
     # distinction visible instead of silently absorbed.
     row_ranges: list[
-        tuple[int, int, tuple[float, float], int | None, bool, dict]
+        tuple[float, int, int, tuple[float, float], int | None, bool, dict]
     ] = []
     # One read of each piece's offsets, shared by every window that lands
     # in it and by BOTH eyes -- see `_piece_offsets`. It belongs here
@@ -935,10 +992,16 @@ def _calibrate(key: dict, signal: Signal) -> tuple[list[dict], list[dict]]:
         if row_start is None or row_end is None:
             continue
         lo, hi = sorted((row_start, row_end))
-        row_ranges.append((lo, hi, target_xy, block_id, is_calibration, segment))
+        row_ranges.append((t_start, lo, hi, target_xy, block_id, is_calibration, segment))
 
     n_windows_found = len(windows)
-    n_windows_dropped = n_windows_found - len(row_ranges)
+    # Where the rig put a new map in use, each fixation is a point of the
+    # map it was made on, or whose dots it was one of: the same stretches for
+    # both eyes, every piece and both signals.
+    stretches, stretches_note = _stretches_of(session_key, session_dir, decoded)
+    found_in = collections.Counter(stretch_of(stretches, window[0], window[4]).number for window in windows)
+    kept_in = collections.Counter(stretch_of(stretches, start, is_calibration).number
+                                  for start, _lo, _hi, _target, _block, is_calibration, _segment in row_ranges)
 
     if windows and not row_ranges:
         # Every fixation epoch that named a target still had nowhere to
@@ -954,7 +1017,7 @@ def _calibrate(key: dict, signal: Signal) -> tuple[list[dict], list[dict]]:
             f"coverage gap: {tracker} starting late, a restart splitting the "
             "window, or a stretch core.Segment never aligned)"
         )
-        return _refused_rows(session_key, reason), []
+        return _refused_rows(session_key, reason), [], []
 
     # -- The online candidate. `.bhv2` genuinely has no per-eye split
     # (MonkeyLogic's own Origin & Gain calibration is one map, read_
@@ -975,176 +1038,299 @@ def _calibrate(key: dict, signal: Signal) -> tuple[list[dict], list[dict]]:
     # carry-forward.
     # `coarse` never takes one: wl-xcon's map is of OpenIris's P1 - P4.
     online = (read_online_map(_find_xcon_log(session_dir))
-              if system == OPENIRIS_SYSTEM and signal == "fine" else None)
+              if _takes_rig_map(system, signal) else None)
 
-    rows = []
-    block_rows = []
+    rows, later_rows, block_rows = [], [], []
     for eye_value in ("left", "right"):
-        raw_points: list[np.ndarray] = []
-        target_points: list[tuple[float, float]] = []
-        n_from_calibration_block = 0
-        n_from_task_fixation = 0
-        n_lost_holds = 0
-        # Each kept point's block, in `raw_points`' order: a dropped hold
-        # leaves `row_ranges` one longer than the points.
-        point_blocks: list[int | None] = []
+        points = {stretch.number: _Points() for stretch in stretches}
         cache: dict[str, tuple[np.ndarray, np.ndarray]] = {}
 
-        for lo, hi, target_xy, block_id, is_calibration, segment in row_ranges:
+        for start_s, lo, hi, target_xy, block_id, is_calibration, segment in row_ranges:
             segment_id = segment["segment_id"]
             if segment_id not in cache:
                 cache[segment_id] = hold_inputs(
                     pieces[segment_id], eye_value, *_blink_pad_rows(segment), signal=signal
                 )
             trace, measured = cache[segment_id]
+            own = points[stretch_of(stretches, start_s, is_calibration).number]
+            own.n_windows += 1
             # Design spec `2026-12-08-calibration-valid-frames-design.md`:
             # only the rows the tracker measured, and no point from a hold
             # that lost more than half of them.
             point = hold_point(trace, measured, lo, hi)
             if point is None:
-                n_lost_holds += 1
+                own.n_lost += 1
                 continue
-            raw_points.append(point)
-            target_points.append(target_xy)
-            point_blocks.append(block_id)
-            if is_calibration:
-                n_from_calibration_block += 1
-            else:
-                n_from_task_fixation += 1
+            own.raw.append(point)
+            own.target.append(target_xy)
+            own.block.append(block_id)
+            own.calibration.append(is_calibration)
 
-        raw_xy = np.array(raw_points, dtype=float) if raw_points else np.empty((0, 2))
-        target_xy_arr = (
-            np.array(target_points, dtype=float) if target_points else np.empty((0, 2))
-        )
-
-        carried = None
-        carry_datetime = None
+        online_for_eye = online.for_eye(eye_value) if online is not None else None
         # Only a map of this signal: `coarse` carries a coarse map, never fine's.
         candidate = _best_carry_forward_candidate(
             eye_value, session_key, system, CoarseCalibration if signal == "coarse" else EyeCalibration)
-        if candidate is not None:
-            carry_datetime, candidate_map = candidate
-            carried = (candidate_map, carry_datetime.isoformat())
+        results = _resolve_stretches(stretches, points, online_for_eye, candidate, eye_value, session_key,
+                                     rig_maps=_takes_rig_map(system, signal))
+        for stretch in stretches:
+            own, (result, used) = points[stretch.number], results[stretch.number]
+            dropped = found_in[stretch.number] - kept_in[stretch.number]
+            # A PARTIAL drop -- some windows sampled fine, at least one did
+            # not -- must still be visible even when calibration otherwise
+            # SUCCEEDS from what remained: a coverage gap that happens not
+            # to change the verdict this time is still worth knowing about
+            # before it grows into one that does. Combined via
+            # `_combine_reason` rather than a bare f-string concatenation,
+            # deliberately: `result.reason` alone already reaches 248
+            # characters for a real refusal (a collinear/coincident-target
+            # message from `calibration.py::fit_map`, plus
+            # `resolve_calibration`'s own "; no fallback map validated"),
+            # and this column is `varchar(255)` -- a bare concatenation
+            # would either overflow the column outright (raising inside
+            # `make()`, surfacing as a daemon error rather than the
+            # graceful refused-with-a-reason row this module calls a
+            # first-class outcome) or, naively sliced from the end, would
+            # silently drop this function's OWN coverage note in full every
+            # time, the one case where a reader most needs to see both
+            # causes at once. See `_combine_reason`'s own docstring.
+            note = _dropped_note(dropped, found_in[stretch.number], own.n_lost, own.n_windows, system)
+            if not own.raw and own.n_lost:
+                # `resolve_calibration`'s own "no fixation epoch named a target
+                # position" would be false here, as for the coverage refusal.
+                reason = _every_hold_lost_reason(own.n_lost, dropped, found_in[stretch.number], system)
+            else:
+                reason = _combine_reason(result.reason, note)
+            if stretch.number == 1:
+                reason = _combine_reason(reason, stretches_note)
+            row = {**session_key, "eye": eye_value,
+                   **_map_columns(result, *own.arrays(used), sum(own.calibration[index] for index in used), reason)}
+            if stretch.number == 1:
+                rows.append(row)
+            else:
+                later_rows.append({**row, "map_number": stretch.number, "start_s": stretch.start_s,
+                                   "first_trial_id": stretch.trial_id, "rig_version": stretch.version})
+        # Design spec section 3.6: residual recorded PER BLOCK, so drift
+        # over a long session shows as a residual that grows -- measured
+        # here, never corrected.
+        block_rows += [{**session_key, "eye": eye_value, **row} for row in _block_residuals(
+            [(results[stretch.number][0].map_, points[stretch.number]) for stretch in stretches])]
+    return rows, later_rows, block_rows
 
-        online_for_eye = online.for_eye(eye_value) if online is not None else None
-        result = resolve_calibration(raw_xy, target_xy_arr, online_for_eye, carried)
 
-        # **The AFFINE basis, for every row, whatever model was used.**
-        # One definition of one column: how well this session's own target
-        # constellation constrains a calibration at all -- the question a
-        # refused or borrowed row raises. The second-order verdict needs no
-        # column of its own because `calibration_model` already IS that
-        # verdict, thresholded. Measured on the targets rather than on the
-        # raw design matrix for the reason `_conditioning`'s own docstring
-        # gives: a well-spread raw cloud from one target location scores
-        # 0.857 and means nothing.
-        conditioning = (
-            float(_conditioning(target_xy_arr, CalibrationModel.AFFINE))
-            if target_xy_arr.shape[0]
-            else None
+def _takes_rig_map(system: str | None, signal: Signal) -> bool:
+    """Whether the rig's own map is of this signal: OpenIris's P1 - P4 alone
+    (`_calibrate`'s note on the online candidate)."""
+    return system == OPENIRIS_SYSTEM and signal == "fine"
+
+
+@dataclasses.dataclass(slots=True)
+class _Points:
+    """One eye's fixations in one stretch, each field a list in time order
+    but the counts of the windows that reached the recording and of those
+    whose frames were mostly lost."""
+
+    raw: list = dataclasses.field(default_factory=list)
+    target: list = dataclasses.field(default_factory=list)
+    block: list = dataclasses.field(default_factory=list)
+    calibration: list = dataclasses.field(default_factory=list)
+    n_windows: int = 0
+    n_lost: int = 0
+
+    def arrays(self, used: list[int]) -> tuple[np.ndarray, np.ndarray]:
+        if not used:
+            return np.empty((0, 2)), np.empty((0, 2))
+        return (np.array([self.raw[index] for index in used], dtype=float),
+                np.array([self.target[index] for index in used], dtype=float))
+
+
+def _stretches_of(session_key: dict, session_dir: Path, decoded: list) -> tuple[tuple[Stretch, ...], str]:
+    """Where this session's eye map changes, from the rig's record and the
+    recording's own trials (`eye/stretches.py`)."""
+    from wl_xsavefile.events.assemble import assemble
+    from wl_xsavefile.events.eyemaps import read_eye_maps
+    from wl_xsavefile.events.rigtrials import read_rig_trials
+
+    log = read_eye_maps(session_dir)
+    record = None if log is None else read_rig_trials(session_dir, session_key["subject"])
+    if record is None:
+        return find_stretches([], {}, None)
+    assembly = assemble(decoded)
+    dots = [(block.start_s, block.last_s if block.end_s is None else block.end_s)
+            for block in assembly.blocks if is_calibration_block(block.task_type)]
+    numbers = collections.Counter(trial.trial_id for trial in assembly.trials)
+    trials = [TrialAt(trial_id=trial.trial_id, start_s=trial.start_s,
+                      stop_s=trial.start_s if trial.end_s is None else trial.end_s,
+                      calibration=any(start <= trial.start_s <= stop for start, stop in dots))
+              for trial in assembly.trials if numbers[trial.trial_id] == 1]
+    named = collections.Counter(line.number for line in record.trials)
+    return find_stretches(trials, {line.number: line for line in record.trials if named[line.number] == 1}, log)
+
+
+def _resolve_stretches(stretches: tuple[Stretch, ...], points: dict[int, _Points], online: CalibrationMap | None,
+                       candidate: tuple[datetime.datetime, CalibrationMap] | None, eye_value: str, session_key: dict,
+                       *, rig_maps: bool) -> dict[int, tuple[Calibration, list[int]]]:
+    """Each stretch's calibration and which of its points it rests on.
+
+    A session of one stretch is resolved as it always was
+    (`resolve_calibration`). Of several, the first is fitted from all its
+    points and a later one from its calibration dots alone, else from all its
+    points; one that cannot be fitted borrows, in order, the rig's own map as
+    its first task trial ran on it (`rig_maps`: only of the signal the rig
+    maps), the map fitted to the nearest other stretch, and another session's
+    of the same signal."""
+    carry_datetime, carried_map = candidate if candidate is not None else (None, None)
+    carried_from = None if carry_datetime is None else carry_datetime.isoformat()
+    every = {number: list(range(len(own.raw))) for number, own in points.items()}
+    if len(stretches) == 1:
+        raw, target = points[1].arrays(every[1])
+        carried = None if carried_map is None else (carried_map, carried_from)
+        return {1: (resolve_calibration(raw, target, online, carried), every[1])}
+
+    results: dict[int, tuple[Calibration, list[int]]] = {}
+    why: dict[int, str] = {}
+    for stretch in stretches:
+        own, number = points[stretch.number], stretch.number
+        dots = [index for index in every[number] if own.calibration[index]]
+        for used in ([dots] if number > 1 else []) + [every[number]]:
+            fitted = fit_own(*own.arrays(used))
+            if isinstance(fitted, Calibration):
+                results[number] = fitted, used
+                break
+            why[number] = fitted
+    fitted_maps = {number: result.map_ for number, (result, _used) in results.items()}
+    for stretch in stretches:
+        number = stretch.number
+        if number in results:
+            continue
+        # A tie goes to the stretch before, as between two sessions.
+        nearest = sorted(fitted_maps, key=lambda other: (abs(other - number), other))
+        result = borrow(*points[number].arrays(every[number]), [
+            (CalibrationSource.ONLINE, stretch.rig[eye_value] if rig_maps else None, None),
+            *((CalibrationSource.CARRIED_FORWARD, fitted_maps[other], str(other)) for other in nearest),
+            (CalibrationSource.CARRIED_FORWARD, carried_map, carried_from),
+        ], why[number])
+        if result.carried_from is not None and result.carried_from != carried_from:
+            result = dataclasses.replace(result, reason=f"eye map {result.carried_from} of this session",
+                                         carried_from=session_key["session_datetime"].isoformat())
+        results[number] = result, every[number]
+    return results
+
+
+def _map_columns(result: Calibration, raw_xy: np.ndarray, target_xy: np.ndarray, n_calibration: int,
+                 reason: str) -> dict:
+    """One map's columns, from `calibration_source` on, over the points it
+    rests on (`EyeCalibration`'s and `LaterMap`'s alike)."""
+    # **The AFFINE basis, for every row, whatever model was used.**
+    # One definition of one column: how well this session's own target
+    # constellation constrains a calibration at all -- the question a
+    # refused or borrowed row raises. The second-order verdict needs no
+    # column of its own because `calibration_model` already IS that
+    # verdict, thresholded. Measured on the targets rather than on the
+    # raw design matrix for the reason `_conditioning`'s own docstring
+    # gives: a well-spread raw cloud from one target location scores
+    # 0.857 and means nothing.
+    conditioning = (
+        float(_conditioning(target_xy, CalibrationModel.AFFINE))
+        if target_xy.shape[0]
+        else None
+    )
+    # Only where the count guard would not have refused it first --
+    # see the column's own comment for why the number is misleading
+    # below that, rather than merely unavailable.
+    conditioning_second_order = (
+        float(_conditioning(target_xy, CalibrationModel.SECOND_ORDER))
+        if target_xy.shape[0] >= n_terms(CalibrationModel.SECOND_ORDER)
+        else None
+    )
+
+    residual_rms = None
+    residual_max = None
+    if result.source == CalibrationSource.FITTED and result.map_ is not None:
+        # The fitted map's own residual over the SAME points it was
+        # fit from -- numerically identical to `validation_error_deg`
+        # here, since a fitted calibration has only one point set
+        # (unlike a borrowed map, validated against a session it did
+        # not come from). The RMS is therefore not recomputed; the
+        # MAX is, since `validate_map` reports only the RMS.
+        residual_rms = result.validation_error_deg
+        predicted = apply_map(result.map_, raw_xy)
+        residual_max = float(
+            np.sqrt(np.max(np.sum((predicted - target_xy) ** 2, axis=1)))
         )
-        # Only where the count guard would not have refused it first --
-        # see the column's own comment for why the number is misleading
-        # below that, rather than merely unavailable.
-        conditioning_second_order = (
-            float(_conditioning(target_xy_arr, CalibrationModel.SECOND_ORDER))
-            if target_xy_arr.shape[0] >= n_terms(CalibrationModel.SECOND_ORDER)
-            else None
-        )
 
-        residual_rms = None
-        residual_max = None
-        if result.source == CalibrationSource.FITTED and result.map_ is not None:
-            # The fitted map's own residual over the SAME points it was
-            # fit from -- numerically identical to `validation_error_deg`
-            # here, since a fitted calibration has only one point set
-            # (unlike a borrowed map, validated against a session it did
-            # not come from). The RMS is therefore not recomputed; the
-            # MAX is, since `validate_map` reports only the RMS.
-            residual_rms = result.validation_error_deg
-            predicted = apply_map(result.map_, raw_xy)
-            residual_max = float(
-                np.sqrt(np.max(np.sum((predicted - target_xy_arr) ** 2, axis=1)))
-            )
+    carried_from = None
+    if result.source == CalibrationSource.CARRIED_FORWARD:
+        # This session's own, for a map borrowed from another of its
+        # stretches; else the session `_best_carry_forward_candidate` named.
+        carried_from = datetime.datetime.fromisoformat(result.carried_from)
+    return {
+        "calibration_source": result.source.value,
+        # The map's own model, whichever rung produced it -- and
+        # for a borrowed map, the shape it arrived in. Written
+        # from the map rather than inferred from the source, so
+        # a carried-forward second-order map is not silently
+        # recorded as affine.
+        "calibration_model": result.map_.model.value if result.map_ is not None else None,
+        **_coefficient_columns(result.map_),
+        "validation_error_deg": result.validation_error_deg,
+        "n_points": len(raw_xy),
+        "n_from_calibration_block": n_calibration,
+        "n_from_task_fixation": len(raw_xy) - n_calibration,
+        "conditioning": conditioning,
+        "conditioning_second_order": conditioning_second_order,
+        "residual_deg_rms": residual_rms,
+        "residual_deg_max": residual_max,
+        "carried_from_session_datetime": carried_from,
+        "reason": reason,
+    }
 
-        carried_from_dt = (
-            carry_datetime if result.source == CalibrationSource.CARRIED_FORWARD else None
-        )
-        # A PARTIAL drop -- some windows sampled fine, at least one did
-        # not -- must still be visible even when calibration otherwise
-        # SUCCEEDS from what remained: a coverage gap that happens not
-        # to change the verdict this time is still worth knowing about
-        # before it grows into one that does. Combined via
-        # `_combine_reason` rather than a bare f-string concatenation,
-        # deliberately: `result.reason` alone already reaches 248
-        # characters for a real refusal (a collinear/coincident-target
-        # message from `calibration.py::fit_map`, plus
-        # `resolve_calibration`'s own "; no fallback map validated"),
-        # and this column is `varchar(255)` -- a bare concatenation
-        # would either overflow the column outright (raising inside
-        # `make()`, surfacing as a daemon error rather than the
-        # graceful refused-with-a-reason row this module calls a
-        # first-class outcome) or, naively sliced from the end, would
-        # silently drop this function's OWN coverage note in full every
-        # time, the one case where a reader most needs to see both
-        # causes at once. See `_combine_reason`'s own docstring.
-        note = _dropped_note(n_windows_dropped, n_windows_found, n_lost_holds, len(row_ranges), system)
-        if not raw_points and n_lost_holds:
-            # `resolve_calibration`'s own "no fixation epoch named a target
-            # position" would be false here, as for the coverage refusal.
-            reason = _every_hold_lost_reason(n_lost_holds, n_windows_dropped, n_windows_found, system)
-        else:
-            reason = _combine_reason(result.reason, note)
 
-        rows.append(
-            {
-                **session_key,
-                "eye": eye_value,
-                "calibration_source": result.source.value,
-                # The map's own model, whichever rung produced it -- and
-                # for a borrowed map, the shape it arrived in. Written
-                # from the map rather than inferred from the source, so
-                # a carried-forward second-order map is not silently
-                # recorded as affine.
-                "calibration_model": (
-                    result.map_.model.value if result.map_ is not None else None
-                ),
-                **_coefficient_columns(result.map_),
-                "validation_error_deg": result.validation_error_deg,
-                "n_points": len(raw_points),
-                "n_from_calibration_block": n_from_calibration_block,
-                "n_from_task_fixation": n_from_task_fixation,
-                "conditioning": conditioning,
-                "conditioning_second_order": conditioning_second_order,
-                "residual_deg_rms": residual_rms,
-                "residual_deg_max": residual_max,
-                "carried_from_session_datetime": carried_from_dt,
-                "reason": reason,
-            }
-        )
+def _block_residuals(stretches: list[tuple[CalibrationMap | None, _Points]]) -> list[dict]:
+    """Each block's fixations under the map each was made on, one row per
+    block with any. A block a rerun interrupted has fixations under two."""
+    by_block: dict[int, list[tuple[CalibrationMap, np.ndarray, np.ndarray]]] = {}
+    for map_, points in stretches:
+        if map_ is None:
+            continue
+        indices: dict[int, list[int]] = {}
+        for index, block_id in enumerate(points.block):
+            if block_id is not None:
+                indices.setdefault(block_id, []).append(index)
+        for block_id, used in indices.items():
+            by_block.setdefault(block_id, []).append((map_, *points.arrays(used)))
+    out = []
+    for block_id, parts in by_block.items():
+        counts = [len(raw) for _map, raw, _target in parts]
+        errors = [validate_map(*part) for part in parts]
+        rms = errors[0] if len(parts) == 1 else float(np.sqrt(np.average(np.square(errors), weights=counts)))
+        out.append({"block_id": block_id, "n_points": sum(counts), "residual_deg_rms": rms})
+    return out
 
-        if result.map_ is not None:
-            # Design spec section 3.6: residual recorded PER BLOCK, so
-            # drift over a long session shows as a residual that grows --
-            # measured here, never corrected.
-            by_block: dict[int, list[int]] = {}
-            for index, block_id in enumerate(point_blocks):
-                if block_id is not None:
-                    by_block.setdefault(block_id, []).append(index)
-            for block_id, indices in by_block.items():
-                block_rows.append(
-                    {
-                        **session_key,
-                        "eye": eye_value,
-                        "block_id": block_id,
-                        "n_points": len(indices),
-                        "residual_deg_rms": validate_map(
-                            result.map_, raw_xy[indices], target_xy_arr[indices]
-                        ),
-                    }
-                )
 
-    return rows, block_rows
+@dataclasses.dataclass(frozen=True, slots=True)
+class SessionMap:
+    """One of a session's eye maps for one eye. `start_s` is None for the
+    first, which holds from the session's start; each holds until the next.
+    `map_` is None where none could be had. `row` is its stored row."""
+
+    number: int
+    start_s: float | None
+    map_: CalibrationMap | None
+    row: dict
+
+
+def session_maps(session_key: dict, eye: str, signal: Signal = "fine") -> list[SessionMap]:
+    """This eye's maps of `signal` in time order, or none when its calibration
+    table has not run for the session. **The one way to read a session's
+    calibration**: the master row alone is only the first map's."""
+    table = CoarseCalibration if signal == "coarse" else EyeCalibration
+    where = {**session_key, "eye": eye}
+    first = (table & where).to_dicts()
+    if not first:
+        return []
+    later = (table.LaterMap & where).to_dicts(order_by="map_number")
+    return [SessionMap(1, None, _map_from_row(first[0]), first[0]),
+            *(SessionMap(int(row["map_number"]), float(row["start_s"]), _map_from_row(row), row) for row in later)]
 
 
 def _containing_segment(segments: list[dict], t_start: float, t_end: float) -> dict | None:
@@ -1387,14 +1573,16 @@ def _best_carry_forward_candidate(
     (`fine`) unless named. `CoarseCalibration` passes itself, so a coarse map
     is carried only from a coarse map, never from `fine`'s.
     """
-    candidates = (
-        (EyeCalibration if table is None else table)
-        & {
-            "subject": session_key["subject"],
-            "eye": eye_value,
-            "calibration_source": "fitted",
-        }
-    ).to_dicts()
+    table = EyeCalibration if table is None else table
+    fitted = {
+        "subject": session_key["subject"],
+        "eye": eye_value,
+        "calibration_source": "fitted",
+    }
+    # A session calibrated again partway has a map per calibration: an earlier
+    # session's last is the nearest to this one in time, a later one's first.
+    candidates = [{"map_number": 1, **row} for row in (table & fitted).to_dicts()]
+    candidates += (table.LaterMap & fitted).to_dicts()
 
     this_datetime = session_key["session_datetime"]
     same_day = [
@@ -1412,12 +1600,12 @@ def _best_carry_forward_candidate(
     if not same_day:
         return None
 
-    def sort_key(row: dict) -> tuple[float, int]:
+    def sort_key(row: dict) -> tuple[float, int, int]:
         delta = (row["session_datetime"] - this_datetime).total_seconds()
         # Nearest absolute delta first; an exact tie prefers the session that
         # PRECEDES this one (delta < 0), per section 3.5's own stated
         # preference.
-        return (abs(delta), 0 if delta < 0 else 1)
+        return (abs(delta), 0 if delta < 0 else 1, -row["map_number"] if delta < 0 else row["map_number"])
 
     best = min(same_day, key=sort_key)
     # `_map_from_row` branches on `calibration_model`, so a carried-forward

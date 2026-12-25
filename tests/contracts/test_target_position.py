@@ -90,7 +90,7 @@ def test_param_change_declares_two_payload_words():
 # Ruled 2026-08-31: BOTH mechanisms, for two different situations. A whole
 # dedicated block declares itself in its own `BLOCK_START` payload, since
 # 2026-12-03 by the gaze-calibration task's code (`GAZE_CALIBRATION_TASK_CODE`,
-# None until wl-xtasks allocates it); an epoch inside any other task is
+# 101, wl-xtasks'); an epoch inside any other task is
 # bounded by a marker pair (`TaskEvent.CALIBRATION_START`/`CALIBRATION_END`).
 
 
@@ -98,11 +98,13 @@ def test_task_codes_one_to_seven_are_retired():
     """The PI ruled the standing codes 1-7 renumbered in place on 2026-12-03
     (wl-xcon's paradigm design section 3.2, answer 5b): every task takes a
     code 100-255 from wl-xtasks, and wl-xcon never strobed one but 0. The
-    class mirrors only what wl-xtasks allocates, and none is yet."""
+    class mirrors none: the one code read here is the gaze-calibration
+    task's, 101, wl-xtasks' to allocate."""
     from wl_xsavefile.contracts import events
 
     assert list(TaskTypeCode) == []
-    assert events.GAZE_CALIBRATION_TASK_CODE is None
+    assert events.GAZE_CALIBRATION_TASK_CODE == 101
+    assert events.GAZE_CALIBRATION_TASK_CODE in events.TASK_CODES
     assert events.TASK_CODES == range(100, 256)
     assert events.NO_TASK_CODE == 0
 

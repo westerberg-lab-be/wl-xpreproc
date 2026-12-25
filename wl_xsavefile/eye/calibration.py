@@ -462,11 +462,25 @@ def resolve_calibration(
     itself reaches this far -- confirmed by this function's own signature,
     unchanged by review round 1's per-eye correction to `read_online_map`.
     """
+    own = fit_own(raw_xy, target_xy)
+    if isinstance(own, Calibration):
+        return own
+    # The online map precedes carry-forward: it comes from the SAME session
+    # and is the map the animal was actually held to, since a gaze-contingent
+    # task cannot define a fixation window without one.
+    return borrow(raw_xy, target_xy, [
+        (CalibrationSource.ONLINE, online, None),
+        (CalibrationSource.CARRIED_FORWARD, carried[0] if carried else None, carried[1] if carried else None),
+    ], own)
+
+
+NO_TARGET = "no fixation epoch named a target position"
+
+
+def fit_own(raw_xy: np.ndarray, target_xy: np.ndarray) -> Calibration | str:
+    """These points' own map, or why they cannot give one."""
     if raw_xy.shape[0] == 0:
-        return Calibration(
-            CalibrationSource.REFUSED, None, None,
-            "no fixation epoch named a target position",
-        )
+        return NO_TARGET
 
     # **The model ladder.** Second-order first, affine where the geometry
     # cannot constrain twelve parameters -- both this session's own map from
@@ -491,16 +505,18 @@ def resolve_calibration(
                 CalibrationSource.FITTED, fitted,
                 validate_map(fitted, raw_xy, target_xy), "",
             )
+    return degenerate_reason
 
-    # The online map precedes carry-forward: it comes from the SAME session
-    # and is the map the animal was actually held to, since a gaze-contingent
-    # task cannot define a fixation window without one.
-    for source, candidate, origin in (
-        (CalibrationSource.ONLINE, online, None),
-        (CalibrationSource.CARRIED_FORWARD,
-         carried[0] if carried else None,
-         carried[1] if carried else None),
-    ):
+
+def borrow(raw_xy: np.ndarray, target_xy: np.ndarray,
+           candidates: list[tuple[CalibrationSource, CalibrationMap | None, str | None]],
+           why: str) -> Calibration:
+    """The first candidate these points do not contradict, else refused,
+    saying `why` they have no map of their own. With no point, nothing can
+    check a candidate, so none is taken."""
+    if raw_xy.shape[0] == 0:
+        return Calibration(CalibrationSource.REFUSED, None, None, why)
+    for source, candidate, origin in candidates:
         if candidate is None:
             continue
         error = validate_map(candidate, raw_xy, target_xy)
@@ -509,5 +525,5 @@ def resolve_calibration(
 
     return Calibration(
         CalibrationSource.REFUSED, None, None,
-        f"{degenerate_reason}; no fallback map validated",
+        f"{why}; no fallback map validated",
     )

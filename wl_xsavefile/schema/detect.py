@@ -325,7 +325,13 @@ class EyeValidity(dj.Computed):
         span is counted under no criterion, as dilation's halo is not. The
         span's rows are stored (`span_row_start`, `span_row_stop`) where they
         are not every row, so a reader can leave the rest out. Under the sync
-        box the span is the whole session and nothing changes."""
+        box the span is the whole session and nothing changes.
+
+        **Each of the session's eye maps apart** (design spec
+        `2026-12-13-eye-maps-per-rerun-design.md`, amendment 3): the rows one
+        map holds over are masked as a recording of their own (`mapped`), the
+        first row after a change of map is `invalid`, so no event spans one,
+        and so is every row under no map, named in `reason`."""
         _mask(self, key, "fine")
 
 
@@ -373,43 +379,48 @@ def _mask(table, key: dict, signal: str) -> None:
     setup = (core.SessionSetup & session_key).to_dicts()
     field_deg = (setup[0]["half_field_h_deg"], setup[0]["half_field_v_deg"]) if setup else None
     # Each piece's rows inside the covered span (amendment 58).
-    parts = covered(pieces, eye_span(session_key, session_dir))
-    calibrations = eye_schema.CoarseCalibration if signal == "coarse" else eye_schema.EyeCalibration
+    spanned = covered(pieces, eye_span(session_key, session_dir))
 
     for eye_value in ("left", "right"):
-        calibration = (calibrations & {**session_key, "eye": eye_value})
         row = {**key, "eye": eye_value}
-        map_ = eye_schema._map_from_row(calibration.fetch1()) if calibration else None
-        if map_ is None:
+        # Each piece's rows under one map: one part per piece, but for a piece
+        # in which the map changes.
+        maps = eye_schema.session_maps(session_key, eye_value, signal)
+        parts = mapped(pieces, spanned, maps)
+        any_inside = any(part.any_inside for part in parts)
+        if (all(entry.map_ is None for entry in maps)
+                or any_inside and all(part.map_ is None for part in parts if part.any_inside)):
             # Three of the five criteria need degrees, so without a
             # calibration there is no mask -- refused with a reason,
             # never a mask built from raw pixels pretending to be one.
             table.insert1({**row, "status": "refused", "reason":
                           "no usable calibration, so gaze is undefined"})
             continue
-        if all(part.inside.stop == part.inside.start for part in parts):
+        if not any_inside:
             table.insert1({**row, "status": "refused", "reason":
                           "no sample of the eye tracker's recording lies inside the span its barcodes cover"})
             continue
+        if not any(part.read for part in parts):
+            table.insert1({**row, "status": "refused", "reason": _withheld_note(parts)})
+            continue
 
-        # Each piece's mask alone, over its rows inside the span, then joined:
-        # no criterion reads across from one piece into the next.
-        masks, repaired = [], []
-        for one, part in zip(pieces, parts, strict=True):
-            gaze, piece_repaired = _repaired_gaze(one.piece, eye_value, map_, fs_hz, params, part.placed, signal)
-            # Where the tracker lost the eye: OpenIris's columns by
-            # `ohdpi.TrackerLoss`'s rule, wl-xeyes' judged marks (design spec
-            # `2026-12-19-xeyes-reader-design.md` section 8): the judged mark of
-            # `signal`, by the same table for `coarse` as for `fine`.
-            masks.append(_piece_mask(gaze, piece_repaired, loss_of(one.piece, eye_value, signal),
-                                     one.piece.frame_gaps(), params, fs_hz, field_deg, part.placed))
-            repaired.append(piece_repaired)
+        # Each part's mask alone, over its rows inside the span, then joined:
+        # no criterion reads across from one part into the next.
+        gaze, repaired = session_gaze(pieces, parts, eye_value, fs_hz, params, signal)
+        # Where the tracker lost the eye: OpenIris's columns by
+        # `ohdpi.TrackerLoss`'s rule, wl-xeyes' judged marks (design spec
+        # `2026-12-19-xeyes-reader-design.md` section 8): the judged mark of
+        # `signal`, by the same table for `coarse` as for `fine`.
+        lost = [loss_of(one.piece, eye_value, signal) for one in pieces]
+        masks = []
+        for part in parts:
+            masks.append(_part_mask(part, pieces[part.piece].piece, lost[part.piece], gaze[part.rows],
+                                    repaired[part.rows], params, fs_hz, field_deg) if part.read else None)
         like = next(mask for mask in masks if mask is not None)
-        mask = ValidityMask.concatenate([_withheld(one.piece.n_rows, like) if piece_mask is None else piece_mask
-                                         for one, piece_mask in zip(pieces, masks, strict=True)])
-        repaired = repaired[0] if len(repaired) == 1 else np.concatenate(repaired)
+        mask = ValidityMask.concatenate([_withheld(part.rows.stop - part.rows.start, like) if part_mask is None
+                                         else part_mask for part, part_mask in zip(parts, masks, strict=True)])
         labels, fractions = mask.labels, mask.fractions
-        span_rows = _span_rows(parts, len(labels))
+        span_rows = _span_rows(spanned, len(labels))
         # `validity_labels` returns `None` for a usable sample; encoded
         # here as `FIXATION` ONLY for storage, because the mask's own
         # runs must still tile `[0, n_samples)` -- `runs_from_labels`
@@ -421,9 +432,9 @@ def _mask(table, key: dict, signal: str) -> None:
         # `runs_from_labels` normalises every element through `Label(...)`
         # on read, so this is correct regardless of whether `np.where`'s
         # scalar fill happens to preserve the enum wrapper or not.
-        # Cut at each piece's end, so no run reaches across into the next.
+        # Cut at each part's end, so no run reaches across into the next.
         runs = _runs_by_piece(np.where(labels == None, Label.FIXATION, labels),  # noqa: E711
-                              [one.rows for one in pieces])
+                              [part.rows for part in parts])
         table.insert1({
             **row, "status": "computed", "n_samples": len(labels), **span_rows,
             "frac_glitch_repaired": float(repaired.mean()),
@@ -457,7 +468,7 @@ def _mask(table, key: dict, signal: str) -> None:
                for criterion, value in fractions.items()},
             "region_half_width_deg": mask.region_deg[0], "region_half_height_deg": mask.region_deg[1],
             "region_from_setup": int(mask.region_from_setup),
-            "reason": "",
+            "reason": _withheld_note(parts),
         })
         table.Run.insert(
             ({**row, "run_index": index, "run_start": run.start,
@@ -817,8 +828,12 @@ class EyeDetection(dj.Computed):
         # them alone, piece by piece, and a detector reads each piece's alone.
         # The whole of each piece under the sync box, and for an eye file
         # placed by its analog copy (amendment 81).
-        parts = covered(pieces, eye_span(session_key, session_dir))
-        bounds = [part.rows for part in parts]
+        spanned = covered(pieces, eye_span(session_key, session_dir))
+        # And within each piece, each map's rows apart (`mapped`): the same rows
+        # for both eyes, since a change of map is the session's.
+        eye_parts = {eye_value: mapped(pieces, spanned, eye_schema.session_maps(session_key, eye_value))
+                     for eye_value in ("left", "right")}
+        bounds = [part.rows for part in eye_parts["left"]]
 
         spans: dict[str, list[Run]] = {}
         per_eye: dict[str, tuple] = {}
@@ -832,21 +847,17 @@ class EyeDetection(dj.Computed):
                 "status", "reason"
             )
             if status == "refused":
-                # THIS eye, and only this eye, stops here: `_map_from_row`,
-                # `gaze_trace` and `detector.run` are never reached for it.
-                # `EyeCalibration` may itself be refused for this same eye
-                # (`EyeValidity.make()`'s own per-eye loop already refuses
-                # whenever its own `_map_from_row` comes back `None`), and
-                # there is no map for a refused eye to read -- `gaze_trace`
-                # would be handed a `None` map and fail trying to apply it,
-                # not silently produce an empty trace.
+                # THIS eye, and only this eye, stops here: `session_gaze` and
+                # `detector.run` are never reached for it. `EyeCalibration` may
+                # itself be refused for this same eye (`EyeValidity.make()`'s
+                # own per-eye loop already refuses whenever none of its maps
+                # is usable), and there is no map for a refused eye to read.
                 refused_reason[eye_value] = reason or "validity refused"
                 continue
 
-            map_ = eye_schema._map_from_row(
-                (eye_schema.EyeCalibration & {**session_key, "eye": eye_value}).fetch1()
-            )
-            gaze, _repaired = session_gaze(pieces, parts, eye_value, map_, fs_hz, validity_params)
+            # The rows each of the eye's maps holds over, as the mask took them.
+            parts = eye_parts[eye_value]
+            gaze, _repaired = session_gaze(pieces, parts, eye_value, fs_hz, validity_params)
             available = labels_from_runs(
                 [Run(r["run_start"], r["run_stop"], Label(r["label"]))
                  for r in (EyeValidity.Run & {**validity_key, "eye": eye_value}).to_dicts(
@@ -2199,28 +2210,27 @@ def _geometry_of(params: dict) -> str:
     return geometry
 
 
-def _repaired_gaze(piece, eye: str, map_, fs_hz: float, validity_params, placed: slice | None = None,
-                   signal="fine"):
-    """One eye's gaze in degrees, from `piece` (an `eye.piece.EyePiece`), with tracker glitches repaired, and which
-    samples were: the one place `EyeValidity` and `EyeDetection` both get
-    their gaze from, so the mask and every detector read the same gaze
-    (`eye/detect/glitch.py`, the requester's decision of 2026-09-28).
+def _repaired_gaze(raw: np.ndarray, map_, fs_hz: float, validity_params, placed: slice | None = None):
+    """One part's gaze in degrees, from its rows of the signal in pixels
+    (`eye.gaze.signal_of`), with tracker glitches repaired, and which samples
+    were. `session_gaze` is the one place `EyeValidity` and `EyeDetection`
+    both get their gaze from, so the mask and every detector read the same
+    gaze (`eye/detect/glitch.py`, the requester's decision of 2026-09-28).
 
     With `placed`, the rows inside the covered span (`eye.placed_rows`), the
     repair reads those rows alone, so no row outside the span shapes a repair
     inside it (amendment 58). The rows outside are returned as read, never
-    marked repaired; the mask withholds them all.
-
-    `signal` is `fine` unless named: `CoarseValidity` masks wl-xeyes'
-    `coarse` through its own map, and every detector reads `fine`."""
+    marked repaired; the mask withholds them all."""
+    from wl_xsavefile.eye.calibration import apply_map
     from wl_xsavefile.eye.detect.glitch import repair_glitches
-    from wl_xsavefile.eye.gaze import gaze_trace
 
-    gaze = gaze_trace(piece, eye, map_, signal)
+    if map_ is None:
+        return np.full(raw.shape, np.nan), np.zeros(len(raw), dtype=bool)
+    gaze = apply_map(map_, raw)
     if placed is None:
         return repair_glitches(gaze, fs_hz, validity_params.max_speed_deg_s, validity_params.max_glitch_ms)
     if placed.stop == placed.start:
-        # A piece of several with no row inside the span: nothing to repair.
+        # A part with no row to read: nothing to repair.
         return gaze, np.zeros(len(gaze), dtype=bool)
     inside, repaired_inside = repair_glitches(gaze[placed], fs_hz, validity_params.max_speed_deg_s,
                                               validity_params.max_glitch_ms)
@@ -2283,14 +2293,77 @@ def covered(pieces: list, span) -> list[Covered]:
     return [Covered(one.rows, eye_schema.placed_rows(span, one.segment, one.piece.offsets())) for one in pieces]
 
 
-def session_gaze(pieces: list, parts: list[Covered], eye: str, map_, fs_hz: float, validity_params,
+@dataclasses.dataclass(frozen=True)
+class Part(Covered):
+    """The rows of one piece under one map (design spec
+    `2026-12-13-eye-maps-per-rerun-design.md`, amendment 3): a `Covered` whose
+    `rows` are the part's, and whose `placed` leaves out the first row after a
+    change of map too (`eye/pieces.py::cuts`). `piece` is which of the
+    session's pieces, `within` the part's rows counted from that piece's
+    first, `map_` None where the eye has no map there. `any_inside`: whether
+    any of its rows lies inside the covered span."""
+
+    piece: int
+    within: slice
+    map_: object | None
+    any_inside: bool
+
+    @property
+    def read(self) -> bool:
+        """Whether anything is computed over it: a map, and rows to read."""
+        return self.map_ is not None and self.inside.stop > self.inside.start
+
+
+def mapped(pieces: list, spanned: list[Covered], maps: list) -> list[Part]:
+    """Each of a session's pieces cut where one eye's map changes, end to end:
+    what every stage loops over. `spanned` is `covered`'s, `maps` one eye's
+    (`eye.session_maps`). A session with one map has one part per piece, the
+    piece's own `Covered`; a map that changes between two pieces cuts neither.
+    An eye with no map stored has the one part per piece, with none."""
+    from wl_xsavefile.eye.pieces import cuts
+    from wl_xsavefile.schema import eye as eye_schema
+
+    out = []
+    for number, (one, part) in enumerate(zip(pieces, spanned, strict=True)):
+        n = part.rows.stop - part.rows.start
+        if len(maps) <= 1:
+            out.append(Part(part.rows, part.placed, number, slice(0, n), maps[0].map_ if maps else None,
+                            part.inside.stop > part.inside.start))
+            continue
+        times = eye_schema.row_session_times(one.segment, one.piece.offsets())
+        for cut in cuts([entry.start_s for entry in maps[1:]], times, part.placed):
+            map_ = maps[cut.number].map_
+            out.append(Part(slice(part.rows.start + cut.rows.start, part.rows.start + cut.rows.stop),
+                            slice(0, 0) if map_ is None else cut.placed, number, cut.rows, map_, cut.inside))
+    return out
+
+
+def _withheld_note(parts: list[Part]) -> str:
+    """The rows this eye has no map for, where it has one for others, and
+    those under a map too few to read."""
+    notes = []
+    for words, chosen in (("no usable calibration for rows", [part for part in parts if part.map_ is None]),
+                          ("too few rows to read at rows", [part for part in parts if part.map_ is not None
+                                                            and part.any_inside and not part.read])):
+        if chosen:
+            notes.append(f"{words} {', '.join(f'{part.rows.start} to {part.rows.stop}' for part in chosen)}")
+    return f"{'; '.join(notes)}, withheld as invalid"[:255] if notes else ""
+
+
+def session_gaze(pieces: list, parts: list[Part], eye: str, fs_hz: float, validity_params,
                  signal="fine") -> tuple[np.ndarray, np.ndarray]:
     """One eye's glitch-repaired gaze and which samples were repaired, over
-    the pieces' rows end to end: `_repaired_gaze` of each piece alone, over
-    its rows inside the span, so no repair reads across from one piece into
-    the next. One piece's are returned as they are."""
-    found = [_repaired_gaze(one.piece, eye, map_, fs_hz, validity_params, part.placed, signal)
-             for one, part in zip(pieces, parts, strict=True)]
+    the pieces' rows end to end: `_repaired_gaze` of each part alone, under
+    its own map and over its rows inside the span, so no repair reads across
+    from one part into the next. A row under no map is NaN, never marked
+    repaired. One part's are returned as they are."""
+    from wl_xsavefile.eye.gaze import signal_of
+
+    found, raw = [], {}
+    for part in parts:
+        if part.piece not in raw:
+            raw = {part.piece: signal_of(pieces[part.piece].piece, eye, signal)}
+        found.append(_repaired_gaze(raw[part.piece][part.within], part.map_, fs_hz, validity_params, part.placed))
     if len(found) == 1:
         return found[0]
     return np.concatenate([gaze for gaze, _ in found]), np.concatenate([repaired for _, repaired in found])
@@ -2353,8 +2426,22 @@ def _withheld(n: int, like):
                         region_deg=like.region_deg, region_from_setup=like.region_from_setup)
 
 
+def _part_mask(part: Part, piece, loss, gaze: np.ndarray, repaired: np.ndarray, params, fs_hz: float, field_deg):
+    """One part's mask over its own rows (`_piece_mask`); `loss` is the whole
+    piece's. Where a change of map cuts the piece, a blink's pads still reach
+    across: the eye's signal is one, whichever map it is read by."""
+    from wl_xsavefile.eye.detect.validity import blink_pads
+
+    if part.within == slice(0, piece.n_rows):
+        return _piece_mask(gaze, repaired, loss, piece.frame_gaps(), params, fs_hz, field_deg, part.placed)
+    near = blink_pads(loss.blink, round(params.blink_pad_before_ms * fs_hz / 1000.0),
+                      round(params.blink_pad_after_ms * fs_hz / 1000.0))
+    return _piece_mask(gaze, repaired, _loss_inside(loss, part.within), _gaps_inside(piece.frame_gaps(), part.within),
+                       params, fs_hz, field_deg, part.placed, near[part.within])
+
+
 def _piece_mask(gaze: np.ndarray, repaired: np.ndarray, loss, frame_gaps, params, fs_hz: float, field_deg,
-                placed: slice | None):
+                placed: slice | None, near_blink: np.ndarray | None = None):
     """One piece's mask over its own rows: `validity_labels` over those
     inside the covered span (`placed`, `None` for all), every row outside
     `invalid`, and each fraction over all of the piece's rows, a row outside
@@ -2365,14 +2452,15 @@ def _piece_mask(gaze: np.ndarray, repaired: np.ndarray, loss, frame_gaps, params
 
     if placed is None:
         return validity_labels(gaze, velocity(gaze, fs_hz), loss, frame_gaps, params, fs_hz=fs_hz,
-                               repaired=repaired, field_deg=field_deg)
+                               repaired=repaired, field_deg=field_deg, near_blink=near_blink)
     if placed.stop == placed.start:
         return None
     labels = np.full(len(gaze), Label.INVALID, dtype=object)
     inside = gaze[placed]
     mask = validity_labels(inside, velocity(inside, fs_hz), _loss_inside(loss, placed),
                            _gaps_inside(frame_gaps, placed), params, fs_hz=fs_hz,
-                           repaired=repaired[placed], field_deg=field_deg)
+                           repaired=repaired[placed], field_deg=field_deg,
+                           near_blink=None if near_blink is None else near_blink[placed])
     labels[placed] = mask.labels
     share = len(inside) / len(gaze)
     return ValidityMask(labels=labels,

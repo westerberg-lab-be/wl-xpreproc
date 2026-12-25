@@ -153,12 +153,13 @@ def block_conditions(trials: list[dict], matched: dict[int, RigTrial], codes: di
     each setting from the trials where it was the condition's own; and, where
     the lines carry them, its drawn and person-held values and its eased
     trials. Without it, by the stream's `CONDITION` number, settings unknown.
-    `directions` names the settings summarised as arcs. A trial the rig
-    ended `animal_changed` is in none."""
+    `directions` names the settings summarised as arcs. A trial of a rerun of
+    the eye-calibration dots (`interlude`) is no part of any condition, nor
+    is a trial the rig ended `animal_changed`."""
     groups: dict = {}
     for trial in trials:
         rig = matched.get(trial["trial_id"])
-        if rig is not None and rig.outcome == ANIMAL_CHANGED:
+        if rig is not None and (rig.interlude is not None or rig.outcome == ANIMAL_CHANGED):
             continue
         if rig is not None:
             groups.setdefault(("name", rig.condition), []).append((trial, rig))
@@ -209,7 +210,8 @@ def trial_columns(trials: list[dict], matched: dict[int, RigTrial], codes: dict[
     """The trials table's `condition` (the name, else the stream's number as
     text, else '') and one list per setting that varies across the matched
     trials: numbers as float (NaN where absent), anything else as JSON text
-    ('' where absent)."""
+    ('' where absent). A rerun of the eye-calibration dots has no settings
+    here, and wl-xcon names it no condition."""
     conditions = []
     for trial in trials:
         rig = matched.get(trial["trial_id"])
@@ -219,7 +221,8 @@ def trial_columns(trials: list[dict], matched: dict[int, RigTrial], codes: dict[
             conditions.append(str(codes[trial["trial_id"]]))
         else:
             conditions.append("")
-    rigs = [matched.get(trial["trial_id"]) for trial in trials]
+    rigs = [rig if rig is None or rig.interlude is None else None
+            for rig in (matched.get(trial["trial_id"]) for trial in trials)]
     keys = sorted(set().union(*(rig.params.keys() for rig in rigs if rig is not None)))
     settings = {}
     for key in keys:

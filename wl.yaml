@@ -416,8 +416,10 @@ learnings:
       them; a file name another repository writes taken from a message
       rather than its code; a scaling ratio timed with the garbage
       collector on; a test clock read when pytest loads the file, and a
-      5 s client timeout on a loaded machine; a module fixture that runs
-      before the suite's per-test healthy-scratch patch, so its scan reads
+      5 s client timeout on a loaded machine; a synthetic target computed
+      from each noisy fixation, which makes one place look like several; a
+      module fixture that runs before the suite's per-test healthy-scratch
+      patch, so its scan reads
       the real disk; and a session whose only record is the sync box
       landing at timing tier D, which a fixture's stand-in task file hid
       for the kiosk; and a kiosk animal's lab-day copies, all named by the
@@ -457,7 +459,12 @@ learnings:
       an import alias not covering another repository's stand-ins in
       sys.modules, or its reading of our source by folder; and a
       person's name kept out of every actor field and published in a
-      sentence (stopped_because), so search a built file's every text.
+      sentence (stopped_because), so search a built file's every text; and
+      a digest pinned over every field of a record that a concurrent
+      branch added fields to, failing at merge with no conflict to show it;
+      and BMD's random chain turning a last-digit difference between macOS
+      and Linux into other events, found by building the case in a Linux
+      container and comparing the two files.
 
 tools:
   - name: kiosk-lane-whole-lines
@@ -958,7 +965,7 @@ publishes:
 
   - name: nwb-session
     kind: nwb
-    at: docs/fixtures/nwb/layout-5.json
+    at: docs/fixtures/nwb/layout-6.json
     stability: provisional
     what: >-
       One file per activation: the session's record (runs, blocks, trials,
@@ -967,8 +974,8 @@ publishes:
       and its probes, on one clock, stamped with a layout number in
       /processing/wl_xsavefile/file_identity (layouts 1 to 3 have it under
       /processing/wl_xpreproc, which only this repository's frozen samples
-      and synthetic files carry). layout-5.json declares every object
-      layout 5 writes, with a meaning for each column; the parts it
+      and synthetic files carry). layout-6.json declares every object
+      layout 6 writes, with a meaning for each column; the parts it
       marks covered are what wl-xeval's ask P1 reads. Layout 2 is layout 1
       with a group-cage kiosk animal's lab day: three columns of trials
       (trial_in_animal, identity_source, lab_day), rig_outcome's left and
@@ -988,6 +995,11 @@ publishes:
       run_s, tokens_start, tokens_end), each only where wl-xcon's record says
       it; no text of the rig's record names a person, runs' stopped_because
       included.
+      Layout 6 is layout 5 with a map per calibration of the eyes: where a
+      session was calibrated again partway, eye_calibration and
+      calibration_coarse have a row per eye and map (map_number,
+      start_time); trials' mapping_version and interlude (a rerun of the
+      dots, in no condition's count); and the rig's own eye_map_log.
       Files already published keep their layout. Units (Kilosort output) are
       still planned. Read it through nwb-reader, not by path.
 
@@ -1015,7 +1027,7 @@ publishes:
       and one session's two montages; v2/: a kiosk animal's lab day; v3/: a
       wl-xeyes session, fine and coarse both calibrated; v4/: the same
       file as layout 4 writes it; v5/: a session that paid rewards and
-      tokens), each with expected.json, what the
+      tokens; v6/: a session with two eye maps), each with expected.json, what the
       reader returned when it was frozen, and inputs.json, how it was built.
       wl-xeval's ask P2. Versioned, and never edited once published.
 

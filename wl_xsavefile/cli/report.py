@@ -11,6 +11,7 @@ Reads and never writes.
 
 from __future__ import annotations
 
+import collections
 import dataclasses
 import datetime
 from pathlib import Path
@@ -566,9 +567,9 @@ def _unreclaimed_sessions(
 
 def _eye_rows(prefix: str = DEFAULT_PREFIX) -> tuple[list[dict], list[dict]]:
     """Every `EyeQuality` and `EyeCalibration` row on record: `(quality_rows,
-    calibration_rows)`. Query only, no rendering -- `build_report` below
-    does that itself, the same split `_unreclaimed_sessions`/`_verified_
-    archives` above use.
+    calibration_rows)`, a session's later maps included. Query only, no
+    rendering -- `build_report` below does that itself, the same split
+    `_unreclaimed_sessions`/`_verified_archives` above use.
 
     **Not part of `Readings`/`gather_readings` (task-11 brief, Controller
     ruling A).** `gather_readings` is called by `responder/health.py::
@@ -633,7 +634,11 @@ def _eye_rows(prefix: str = DEFAULT_PREFIX) -> tuple[list[dict], list[dict]]:
     from wl_xsavefile.schema import eye as eye_schema
 
     eye_schema.activate(prefix=prefix)
-    return eye_schema.EyeQuality.to_dicts(), eye_schema.EyeCalibration.to_dicts()
+    # A session calibrated again partway has a map per calibration (design spec
+    # `2026-12-13-eye-maps-per-rerun-design.md`): each is a row here, with its
+    # `map_number`, the first's 1.
+    calibrations = [{**row, "map_number": 1} for row in eye_schema.EyeCalibration.to_dicts()]
+    return eye_schema.EyeQuality.to_dicts(), [*calibrations, *eye_schema.EyeCalibration.LaterMap.to_dicts()]
 
 
 def _eye_row_line(
@@ -642,6 +647,7 @@ def _eye_row_line(
     eye_value: str,
     quality: dict | None,
     calibration: dict | None,
+    later: list[dict],
 ) -> str:
     """One `(subject, session_datetime, eye)` line for the Eye section's
     "Calibration and quality" list -- design spec section 8's first two
@@ -650,6 +656,9 @@ def _eye_row_line(
     "everything needed to act on it" reasoning `_quarantine_lines` gives for
     combining `who`/`detail` rather than spreading one session's own facts
     across two lists a reader has to cross-reference.
+
+    `later` are the eye's maps after the first, in order, each said with the
+    time it starts to hold.
 
     `quality`/`calibration` are `None` when that table has no row for this
     key YET -- a real state, not a bug. The two tables' `key_source`s
@@ -678,9 +687,15 @@ def _eye_row_line(
             f"blink rate {quality['blink_rate_hz']:.2f} Hz"
         )
 
-    if calibration is None:
-        calibration_bit = "calibration: not yet computed"
-    elif calibration["calibration_source"] == "refused":
+    calibration_bit = "calibration: not yet computed" if calibration is None else _calibration_bit(calibration)
+    for row in later:
+        calibration_bit += f"; from {row['start_s']:.1f} s, map {row['map_number']}: {_calibration_bit(row)}"
+    return f"- {who} — {quality_bit} — {calibration_bit}"
+
+
+def _calibration_bit(calibration: dict) -> str:
+    """One map's part of its eye's line (`_eye_row_line`)."""
+    if calibration["calibration_source"] == "refused":
         # The reason itself is not repeated here -- it has its own section
         # below ("No canonical gaze"). Controller ruling B's "never render a
         # single 'no gaze: N' count" is about THAT list, not this one; this
@@ -717,8 +732,7 @@ def _eye_row_line(
             # Skipping this because the row is not `refused` would drop
             # exactly the signal that comment calls out.
             calibration_bit += f" (note: {calibration['reason']})"
-
-    return f"- {who} — {quality_bit} — {calibration_bit}"
+    return calibration_bit
 
 
 # One `EyeValidity.Run`'s rows inside its mask's covered span, `[span_row_start,
@@ -2255,8 +2269,12 @@ def build_report(
     }
     calibration_by_key = {
         (row["subject"], row["session_datetime"], row["eye"]): row
-        for row in eye_calibration_rows
+        for row in eye_calibration_rows if row["map_number"] == 1
     }
+    later_maps = collections.defaultdict(list)
+    for row in sorted(eye_calibration_rows, key=lambda row: row["map_number"]):
+        if row["map_number"] > 1:
+            later_maps[(row["subject"], row["session_datetime"], row["eye"])].append(row)
     # UNION, not intersection -- see `_eye_row_line`'s own docstring: the two
     # tables' `key_source`s differ, so a session can clear one gate well
     # before, or entirely without, the other.
@@ -2282,6 +2300,7 @@ def build_report(
             subject, session_datetime, eye_value,
             quality_by_key.get((subject, session_datetime, eye_value)),
             calibration_by_key.get((subject, session_datetime, eye_value)),
+            later_maps.get((subject, session_datetime, eye_value), []),
         )
         for subject, session_datetime, eye_value in eye_keys
     ] or ["- none"]
@@ -2379,7 +2398,7 @@ def build_report(
     # breakdown, not a second copy kept here.
     no_gaze_all = sorted(
         (row for row in eye_calibration_rows if row["calibration_source"] == "refused"),
-        key=lambda row: (row["subject"], row["session_datetime"], row["eye"]),
+        key=lambda row: (row["subject"], row["session_datetime"], row["eye"], row["map_number"]),
     )
     no_gaze = [
         row for row in no_gaze_all
@@ -2390,7 +2409,8 @@ def build_report(
     lines += ["", f"### No canonical gaze ({_QUARANTINE_WINDOW_DAYS} d) — {len(no_gaze)}", ""]
     lines += [
         f"- `{row['subject']}` @ {row['session_datetime']:%Y-%m-%d %H:%M} — "
-        f"{row['eye']}: {row['reason']}"
+        f"{row['eye']}{'' if row['map_number'] == 1 else ', map {map_number} from {start_s:.1f} s'.format(**row)}: "
+        f"{row['reason']}"
         for row in no_gaze
     ] or ["- none"]
     if older_no_gaze:

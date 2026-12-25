@@ -297,6 +297,23 @@ def test_a_line_of_a_trial_in_another_file_of_the_session_is_not_said_to_join_no
                      "published"]
 
 
+def test_a_rerun_of_the_dots_is_no_part_of_its_blocks_conditions():
+    """The rerun's trials run inside the task's open block and keep their own
+    condition's name, but count in no condition and bring no setting."""
+    import dataclasses
+
+    from wl_xsavefile.nwb.conditions import block_conditions, trial_columns
+
+    dot = dataclasses.replace(_rig(2, "contrast-50", dot_x=7.0), interlude="eye_calibration")
+    matched = {1: _rig(1, "contrast-50", contrast=0.5), 2: dot, 3: _rig(3, "contrast-50", contrast=0.25)}
+    trials = [_trial(n, float(n)) for n in (1, 2, 3)]
+    (condition,) = block_conditions(trials, matched, {})
+    assert condition["trials"]["total"] == 2
+    assert "dot_x" not in {**condition["settings"], **condition["varying"]}
+    names, settings = trial_columns(trials, matched, {})
+    assert names == ["contrast-50"] * 3 and set(settings) == {"contrast"}
+
+
 def test_a_trial_ended_animal_changed_is_in_no_condition():
     """On a kiosk another animal was confirmed at the screen mid-trial: no
     trial of either animal's (design spec `2026-12-13-kiosk-intake-design.md`

@@ -31,6 +31,7 @@ import re
 
 import pytest
 
+from tests.identities import new_animal
 from wl_xsavefile.cli.report import build_report
 
 
@@ -389,6 +390,44 @@ def test_the_eye_section_reports_tracking_loss_blink_rate_validation_error_and_r
     assert "0.42" in line, f"validation_error_deg not rendered: {line}"
     assert "0.30" in line and "0.55" in line, f"fitted residual (rms/max) not rendered: {line}"
     assert "fitted" in line
+
+
+def test_a_session_calibrated_again_shows_and_counts_each_map(eye_schema, tmp_path, prefix):
+    """Design spec `2026-12-13-eye-maps-per-rerun-design.md`: a later map is
+    on its session's own line, in both breakdowns, and, refused, in the list
+    of eyes with no gaze."""
+    animal = new_animal()
+    session = animal.session()
+    subject, dt = session.subject, session.session_datetime
+    _land_session(subject, dt)
+    root = tmp_path / "scratch"
+    root.mkdir()
+    before = _section(build_report(root, prefix=prefix), "Eye")
+    for eye, second in (("left", "fitted"), ("right", "refused")):
+        master = _calibration_row(subject, dt, eye, calibration_source="fitted", calibration_model="affine",
+                                  validation_error_deg=0.42)
+        _insert_calibration(eye_schema, master)
+        eye_schema.EyeCalibration.LaterMap.insert1(
+            {**master, "map_number": 2, "start_s": 54.0, "first_trial_id": 19, "rig_version": 2,
+             "calibration_source": second, "calibration_model": "affine" if second == "fitted" else None,
+             "validation_error_deg": 0.17 if second == "fitted" else None,
+             "reason": "" if second == "fitted" else "too few dots"}, allow_direct_insert=True)
+    after = _section(build_report(root, prefix=prefix), "Eye")
+
+    lines = _subsection(after, "Calibration and quality, per session per eye").splitlines()
+    left, right = [next(line for line in lines if subject in line and f"— {eye}" in line) for eye in ("left", "right")]
+    assert "0.42" in left and "from 54.0 s, map 2: source: fitted, validation error 0.17 deg" in left
+    assert "from 54.0 s, map 2: source: refused" in right
+    none = next(line for line in _subsection(after, "No canonical gaze").splitlines() if subject in line)
+    assert "right, map 2 from 54.0 s: too few dots" in none
+
+    def count(body, source):
+        line = next(line for line in body.splitlines() if line.startswith(f"- {source}: "))
+        return int(line.split(": ")[1])
+
+    assert count(after, "fitted") - count(before, "fitted") == 3
+    assert count(after, "refused") - count(before, "refused") == 1
+    assert count(after, "affine") - count(before, "affine") == 3
 
 
 def test_the_calibration_source_breakdown_counts_every_source_distinctly(

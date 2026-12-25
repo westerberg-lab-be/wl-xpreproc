@@ -133,6 +133,26 @@ def add_eye_series(nwb: NWBFile, times: np.ndarray, gaze: dict, pupil: dict, sys
         module.add(PupilTracking(time_series=pupil_series))
 
 
+def map_notes(calibration: list[dict]) -> list[str]:
+    """One note per later map, for a session calibrated again partway, and one
+    where the rig's maps could not be followed, so there may have been more
+    than the one here."""
+    from wl_xsavefile.eye.stretches import UNFOLLOWED
+
+    later = sorted({row["map_number"]: row["start_s"] for row in calibration if row["map_number"] > 1}.items())
+    notes = []
+    if any(UNFOLLOWED in (row["reason"] or "") for row in calibration):
+        notes.append(f"{UNFOLLOWED} a trial ran on, so the session has one eye map though the eyes may have been "
+                     "calibrated again partway (eye_calibration's reason says which)")
+    for number, start_s in later:
+        how = ", ".join(f"{row['eye']} {row['calibration_source'].replace('_', ' ')}"
+                        + (", so it has no gaze there" if row["calibration_source"] == "refused" else "")
+                        for row in sorted(calibration, key=lambda row: row["eye"]) if row["map_number"] == number)
+        notes.append(f"the session has {later[-1][0]} eye maps: the eyes were calibrated again, and gaze from "
+                     f"{start_s:.3f} s on is under map {number} ({how}; eye_calibration)")
+    return notes
+
+
 def _coarse_series(coarse: dict):
     """`(name, values, unit, reference_frame, description)` of each of
     wl-xeyes' coarse series, raw then calibrated, left then right."""
@@ -154,7 +174,9 @@ def _coarse_series(coarse: dict):
 
 
 def add_eye_tables(nwb: NWBFile, calibration: list[dict], validity: dict, repairs: dict) -> None:
-    """`eye_calibration` (one row per calibrated eye), and per eye the
+    """`eye_calibration` (one row per calibrated eye and map; the map's
+    number and start only where a session has more than one, design spec
+    `2026-12-13-eye-maps-per-rerun-design.md`), and per eye the
     stretches the mask withheld (`eye_validity_{eye}`, with their label) and
     the stretches `glitch.py` repaired (`eye_glitch_repairs_{eye}`), each
     `(start_s, stop_s[, label])`."""
@@ -186,12 +208,20 @@ def add_eye_tables(nwb: NWBFile, calibration: list[dict], validity: dict, repair
 
 
 def _calibration_table(name: str, description: str, calibration: list[dict]) -> DynamicTable:
-    """One row per eye of `calibration`, each `CALIBRATION_FIELDS`."""
-    rows = sorted(calibration, key=lambda row: row["eye"])
+    """One row per eye and map of `calibration`, each `CALIBRATION_FIELDS`;
+    the map's number and start only where a session has more than one (design
+    spec `2026-12-13-eye-maps-per-rerun-design.md`)."""
+    rows = sorted(calibration, key=lambda row: (row["eye"], row.get("map_number", 1)))
+    numbered = [] if all(row.get("map_number", 1) == 1 for row in rows) else [
+        column("map_number", "Which of the eye's maps, counted from 1: the eye was calibrated again during the "
+                             "session, and each stretch's gaze is under its own.", [r["map_number"] for r in rows]),
+        column("start_time", "When the map starts to hold, session seconds, to the eye's next map (NaN for the "
+                             "first, which holds from the session's start).",
+               [np.nan if r["start_s"] is None else r["start_s"] for r in rows])]
     return DynamicTable(
         name=name,
         description=description,
-        columns=[column("eye", "left or right.", [r["eye"] for r in rows]),
+        columns=[column("eye", "left or right.", [r["eye"] for r in rows]), *numbered,
                  *[column(field, field.replace("_", " ") + ".",
                           [(np.nan if r.get(field) is None else r[field]) if field not in ("calibration_source", "calibration_model", "reason")
                            else (r.get(field) or "") for r in rows])
@@ -207,7 +237,7 @@ def add_xeyes_tables(nwb: NWBFile, times: np.ndarray, marks: dict, calibration: 
     - `eye_marks_{eye}`, beside `eye_validity_{eye}`: one row per gaze sample,
       its session seconds (`times`, the gaze's own) and `marks[eye]`, `(n, 4)`
       uint8, `XeyesPiece.marks`' four columns (`MARK_COLUMNS`);
-    - `calibration_coarse`, coarse's map per eye, `CALIBRATION_FIELDS`, where
+    - `calibration_coarse`, coarse's maps per eye as `eye_calibration`'s, where
       `calibration` is not None;
     - `validity_coarse_{eye}`, the stretches coarse's mask withheld, each
       `(start_s, stop_s, label)`;

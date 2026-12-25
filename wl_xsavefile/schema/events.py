@@ -373,7 +373,7 @@ def _block_type_rows(session_key: dict, block_trial_rows: list[dict], record) ->
     names: dict[int, set[str]] = {}
     for row in block_trial_rows:
         trial = by_number.get(row["trial_id"])
-        if trial is not None:
+        if trial is not None and trial.block:  # a rerun of the eye-calibration dots names none
             names.setdefault(row["block_id"], set()).add(trial.block)
     return [
         {**session_key, "block_id": block_id, "attribute_name": "block_type",

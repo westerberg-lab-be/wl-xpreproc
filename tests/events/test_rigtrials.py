@@ -447,6 +447,20 @@ def test_a_light_it_cannot_read_is_none_and_said_by_its_path(tmp_path):
         assert any(path in problem for problem in record.problems), path
 
 
+def test_a_line_says_the_eye_map_it_ran_on_and_whether_it_was_a_rerun_of_the_dots(tmp_path):
+    """wl-xcon's calibration block (its design of 2026-12-12, section 12)."""
+    from wl_xsavefile.events.rigtrials import read_rig_trials
+
+    task = json.dumps({**json.loads(_line155(1, 0, 0)), "mapping_version": 4})
+    dot = json.dumps({**json.loads(_line155(2, 0, -1)), "mapping_version": 4, "interlude": "eye_calibration"})
+    blind = json.dumps({**json.loads(_line155(3, 0, 1)), "mapping_version": None})
+    record = read_rig_trials(_record(tmp_path, [task, dot, blind, _line155(4, 0, 2)]), "pico")
+    assert record.problems == ()
+    assert [(trial.mapping_version, trial.interlude) for trial in record.trials] == [
+        (4, None), (4, "eye_calibration"), (None, None), (None, None)]
+    assert "mapping_version" in record.trials[2].carries and "mapping_version" not in record.trials[3].carries
+
+
 # --- the reward structure and tokens (design spec `2026-12-24-rewards-and-tokens-design.md`)
 
 def _reward(**fields):
@@ -558,3 +572,13 @@ def test_a_name_that_is_also_a_sizes_or_conditions_word_changes_no_reward(tmp_pa
     (trial,) = read_rig_trials(session, "pico").trials
     assert (trial.rewards[0].size, trial.rewards[0].why, trial.tokens.changes[0].reason) == (
         "easy", "condition easy", "condition:easy")
+
+
+def test_a_rerun_of_the_dots_names_no_block_and_no_condition(tmp_path):
+    """wl-xcon writes both null on such a line."""
+    from wl_xsavefile.events.rigtrials import read_rig_trials
+
+    dot = json.dumps({**json.loads(_line155(2, 0, -1)), "interlude": "eye_calibration", "block": None,
+                      "condition": None})
+    (trial,) = read_rig_trials(_record(tmp_path, [dot]), "pico").trials
+    assert (trial.block, trial.condition) == ("", "")

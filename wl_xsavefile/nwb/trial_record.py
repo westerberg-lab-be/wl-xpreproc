@@ -101,6 +101,12 @@ COLUMNS: dict[str, str] = {
                         "member, never named here) ('' where the trial has no line or its line does not say)."),
     "lab_day": ("On a kiosk, the lab day its trial started on, the date in Brussels, ISO 8601 ('' where the trial "
                 "has no line)."),
+    "mapping_version": ("The rig's version of the eye's map in force when the trial started, as its line says: a key "
+                        "into rig_record/eye_map_log's version, not eye_calibration's map_number. 0 is the rig saying"
+                        " it had no map; -1 where the trial has no line or the session had no gaze."),
+    "interlude": ("eye_calibration for a trial of a rerun of the eye-calibration dots, shown in the middle of a"
+                  " run: no trial of its task, so it is in no condition's counts or settings ('' for every "
+                  "other trial)."),
 }
 PLANNED_COLUMNS: dict[str, str] = {
     "planned_cycle": f"A sequence-balanced block's planned cycle for it, from 0; {_NONE}.",
@@ -129,8 +135,11 @@ def _text(value) -> str:
 
 
 def places(record: RigRecord | None) -> dict[tuple[int | None, int], int]:
-    """`{(run, index): trial_number}` for every line of the record."""
-    return {} if record is None else {(trial.run, trial.index): trial.number for trial in record.trials}
+    """`{(run, index): trial_number}` for every line of the record but an
+    interlude's: a rerun of the eye-calibration dots is no trial of its run's
+    count, and every such line has index -1."""
+    return {} if record is None else {(trial.run, trial.index): trial.number for trial in record.trials
+                                      if trial.interlude is None}
 
 
 def _value(name: str, rig: RigTrial | None, place: dict, unplaced: list[int]):
@@ -139,7 +148,7 @@ def _value(name: str, rig: RigTrial | None, place: dict, unplaced: list[int]):
         return math.nan if value is None else value
     if rig is None:
         return -1 if name in ("shown", "repeat_of", "at_once", "drummed", "stepped", "trial_in_animal",
-                              "task_amounts_changed") else ""
+                              "task_amounts_changed", "mapping_version") else ""
     if name == "rig_outcome":
         return rig.outcome
     if name == "repeat_of":
@@ -158,6 +167,8 @@ def _value(name: str, rig: RigTrial | None, place: dict, unplaced: list[int]):
         return -1 if rig.outcome == "animal_changed" else _whole(rig.trial_in_animal)
     if name == "lab_day":
         return "" if rig.lab_day is None else rig.lab_day.isoformat()
+    if name == "mapping_version":
+        return _whole(rig.mapping_version)
     if name in ("aids", "overridden", "live", "eased"):
         return _joined(getattr(rig, name))
     if name in ("drawn", "color_realized"):

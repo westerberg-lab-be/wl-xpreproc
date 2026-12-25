@@ -37,6 +37,12 @@ No real session was published before layout 4: only the frozen samples here and 
 The reader looks under both. It refuses a file that has both, or whose number is under the other layouts' label. Read
 files through `wl_xsavefile/nwb/read.py`, not by path.
 
+## v6's case
+
+| case | what it is |
+|---|---|
+| `eye-maps` | a synthetic session whose eye-calibration dots were run again partway and the new map put in use: two eye maps, and the rig's record of them |
+
 ## v5's case
 
 | case | what it is |

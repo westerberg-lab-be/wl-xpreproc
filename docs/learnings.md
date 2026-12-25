@@ -97,6 +97,21 @@ timeout failed three correct requests. The machine's load average was 34, and th
 - **Rule:** read the clock inside the test or a function it calls, never at module level. Give a client waiting for an
   answer it expects a minute, not a few seconds, unless the wait is what the test measures.
 
+## A target computed from a noisy fixation is never the same target twice
+
+`tests/schema/eye_maps_session.py` first gave each trial's target as the true map of that trial's own raw position.
+Four trials at the center then named four slightly different targets. `eye/calibration.py::_conditioning`
+scales each axis by its own spread, so it measures a layout's shape, not its size: that noise scored as a good
+layout. "Only the center was shown" was fitted instead of refused, and four tests meant to see a borrowed map failed.
+
+- **Cost:** two test runs of half an hour each on a loaded machine, 2026-12-13, caught before any commit.
+- **Rule:** compute a target from the position the recipe asks for, never from the recording. A real target is
+  strobed, so it is exact, and the fitter is right to trust its layout. Averaging the recording per position is not
+  enough: three positions on a line then make a thin triangle, which is fitted too (the second run's failure).
+- **And:** the synthetic recording's jitter is a fixed 6 px. Hold positions tens of pixels apart under a gain of
+  0.2 deg/px made it 1.2 deg of noise, ten times a real tracker's, and a frozen file seven times v1's. Place holds
+  hundreds of pixels apart, under a gain near 0.02 deg/px.
+
 ## A module fixture runs before the suite's healthy-scratch patch
 
 `tests/conftest.py`'s `_healthy_scratch_by_default` patches `watcher.scratch_headroom` for each test, and is autouse.
@@ -157,6 +172,18 @@ layout. Guard test 4 (`tests/schema/test_nwb_frozen_rebuild.py`) compares the ta
   fixes, 2026-12-13).
 - **Rule:** before re-freezing for a notes change, check whether the change reaches the `.nwb` at all. A notes-only
   change reaches the description alone.
+
+## A digest pinned over every field breaks when another branch adds one
+
+The kiosk's `test_a_rig_session_reads_exactly_as_before` pins a sha256 of everything the rig readers return, leaving
+out by name only the fields the kiosk adds. Eye maps, built on its own branch at the same time, added two fields to a
+trial line (`mapping_version`, `interlude`), both None on a rig. Merging main into eye maps raised no conflict in that
+test and the review of the merge did not open it; the full suite failed it on both interpreters.
+
+- **Cost:** a 2.5 h full suite on the eye maps branch brought onto main as layout 3 (2026-12-16).
+- **Rule:** when two branches each add fields to a shared record, search the other branch's tests for digests or
+  field lists pinned over that record before merging, and leave the new fields out by name, asserting their empty
+  value on the old input.
 
 ## A key-copied enum column has no comment
 
@@ -330,3 +357,18 @@ names passed: no actor of theirs had stopped a run.
   other row names (the branch's review, 2026-12-24).
 - **Do not clean fields that hold the task's own words.** A box name typed as `easy` turned the reward size `easy` into
   `box`, with nothing said.
+
+## A sampling detector does not give the same events on two computers
+
+The eye maps' frozen file was made on macOS. CI's Linux built it again and one BMD event started two samples earlier. The
+recording was the same byte for byte, and BMD on the same numbers gave the same events on both. The calibration's fit
+differed in its last digits (3e-13 degrees), and BMD's random chain can take another way from that. Six other detectors
+gave the same rows.
+
+- **Cost:** one full CI run, 3.5 hours (2026-12-25).
+- **Rule:** never compare BMD's rows across computers in a new frozen case (`BMD_SAMPLED_APART` in
+  `tests/schema/test_nwb_frozen_rebuild.py`); compare the rest. To find where two platforms part, build the case in a
+  Linux container (`docker run --platform linux/amd64`, the Docker socket mounted for the suite's MySQL, 2 minutes) and
+  compare the two files value by value.
+- **A watcher that waits on two runs in a loop ends with the last command's exit code.** This one ended 0 with a failed
+  run in it. Read each run's conclusion.

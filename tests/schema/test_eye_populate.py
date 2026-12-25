@@ -1607,8 +1607,8 @@ def _held_gaze_session(
     if edit_recording is not None:
         edit_recording(session_dir, segment, fixation_windows)
 
-    # The gaze-calibration task's code is None until wl-xtasks allocates it
-    # (the paradigms piece); the pass takes the synthetic stand-in as it.
+    # The synthetic rig's blocks carry a stand-in, never a real task's code;
+    # the pass takes it as the gaze-calibration task's.
     from wl_xsavefile.contracts import events
 
     with pytest.MonkeyPatch.context() as patch:
@@ -1679,13 +1679,14 @@ def test_the_second_order_coefficients_are_numerically_recovered(second_order_se
 def test_a_block_carrying_seven_is_not_a_calibration_block():
     """The paradigms piece: 7 was `TaskTypeCode.CALIBRATION` until codes 1-7
     were retired (2026-12-03). A block is a calibration block only by the
-    gaze-calibration task's code, which is None until wl-xtasks allocates it,
-    so until then no block is one by its code."""
+    gaze-calibration task's code, 101."""
     from wl_xsavefile.schema.eye import is_calibration_block
 
     assert not is_calibration_block(7)
     assert not is_calibration_block(None)
     assert not is_calibration_block(0)
+    assert not is_calibration_block(100)  # the pop-out's
+    assert is_calibration_block(101)
 
 
 def test_a_block_carrying_the_gaze_calibration_code_is_one(monkeypatch):

@@ -41,7 +41,10 @@ RUN_COLUMNS: dict[str, tuple[str, str]] = {
                                  "(macaque_row . u) for its color u at luminance L, true only at saturation 1), and "
                                  "its drawn chromaticity its light_xy, in the stimuli tables. Each "
                                  "realization's macaque_row is its calibration's macaque luminance row, and a set's design is "
-                                 "how it was generated (null for one written by hand). As JSON text ('' if none)."),
+                                 "how it was generated (null for one written by hand). Its source says who added a color at "
+                                 "a console by kind only: box is somebody at the rig who was not signed in, member "
+                                 "somebody signed in through wl.works, person where the record gave neither. As JSON "
+                                 "text ('' if none)."),
     "specials": ("specials", "Each special trial kind its task declares, by name, with the setting that gives its "
                              "share of trials and the structure it plays, as JSON text; the keys are sorted as the "
                              "rig writes every row, so the order of the draw is the task's, not this ('' for a task "

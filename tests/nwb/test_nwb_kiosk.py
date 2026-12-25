@@ -114,6 +114,21 @@ def test_a_kiosk_day_file_has_its_columns_and_names(kiosk_file):
     assert "left" in said and "animal_changed" in said
 
 
+def test_a_kiosk_day_file_has_none_of_the_eye_maps_additions(kiosk_file):
+    """Layout 6 adds a session's eye maps to layout 5 (design spec
+    `2026-12-13-eye-maps-per-rerun-design.md`). A kiosk has no eye tracker and
+    writes no eye_maps.jsonl, so its day's file has none of them: no trial
+    column of a map's version or a rerun's mark, no rig eye-map log, and no
+    eye calibration at all."""
+    from wl_xsavefile.nwb.read import read_session
+
+    result, _spec, _key, _landed = kiosk_file
+    assert not {"mapping_version", "interlude"} & set(read_session(result.path).trials)
+    with h5py.File(result.path, "r") as handle:
+        assert "/processing/rig_record/eye_map_log" not in handle
+        assert "/processing/behavior/eye_calibration" not in handle
+
+
 def test_animal_changed_is_in_no_condition_count(kiosk_file):
     """Trial 6 ended `animal_changed`, so it is no trial of its condition's:
     the file's conditions and its runs' count trials 5 and 7 alone."""
