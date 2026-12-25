@@ -55,7 +55,7 @@ tables:
 
 | Table | Key | Other columns |
 |---|---|---|
-| `Cartridge` | `label : char(7)` | `pair : int unsigned`, `side : enum('A','B')`, `kind : varchar(16)`, `capacity_bytes : bigint unsigned`, `made_at : datetime`, `ours : tinyint` |
+| `Cartridge` | `label : char(7)` | `pair : int unsigned`, `side : enum('A','B','C','D','E','F')`, `kind : varchar(16)`, `capacity_bytes : bigint unsigned`, `made_at : datetime`, `ours : tinyint` |
 | `CartridgeChange` | `-> Cartridge`, `changed_at : datetime(6)` | `state : enum('open','full','lost','damaged','retired')`, `place : enum('lab','offsite','elsewhere')`, `reason : enum('made','no_room','moved','missing','found','unreadable','replaced','worn')`, `request_id = '' : varchar(64)` |
 | `TapeSet` | `set_id : int unsigned auto_increment` | `kind : enum('archive','kiosk_leftovers','nwb')`, `owner : varchar(255)`, `version : varchar(64)`, `digest : varchar(64)`, `n_bytes : bigint unsigned`, `n_files : int unsigned`, `pair : int unsigned`, `chosen_at : datetime` |
 | `TapeSet.File` (part) | `-> master`, `relative_path : varchar(512)` | `n_bytes : bigint unsigned`, `blake3 : char(64)` |
@@ -236,7 +236,7 @@ index is written after the last set and also counts as unwritten until it reads 
   each checked there against its checksums. The new cartridge takes the old label with a letter after it (`WL0001A` becomes
   `WL0001C`, then `D`), so that two cartridges never carry one label.
 
-- [ ] **Amend Task 1's `side`** to `enum('A','B','C','D','E','F')`; "both sides good" becomes "two good copies on two
+- [ ] Sides C to F are in Task 1's table for this; "both sides good" becomes "two good copies on two
   cartridges in a good state".
 - [ ] **Failing tests:** tables dropped and rebuilt from the last cartridge of each pair equal the ones before, row for row,
   `TapeCheck` included; a disagreeing digest refuses and changes nothing; an index of an unknown schema version refuses;

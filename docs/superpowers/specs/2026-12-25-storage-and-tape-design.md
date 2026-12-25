@@ -232,7 +232,7 @@ New tables, all here. No name of a person in any of them: a request carries wl.w
 | `RestoreRequest` | id, session, set, state, code, until when |
 | `VideoLevel` | the setting as read, where from, a later raise, and the suggestion's outcome |
 | `NasRelease` | which line a person released, for which set |
-| holds | today's `ReclamationHold`, read for the NAS too |
+| holds | today's `ReclamationHold`, read for the NAS too. It names who held and why in words, so a cartridge's index gets only the session, the time and the verdict |
 
 - **The record survives** the NAS and the database: on every cartridge (section 6). `wlxsf tape rebuild` makes the tables
   again from cartridges. What is newer than the last cartridge may be missing, so a rebuild **switches all leaving of the
