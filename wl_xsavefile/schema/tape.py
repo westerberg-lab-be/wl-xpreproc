@@ -129,6 +129,38 @@ class TapeCheck(dj.Manual):
 
 
 @schema
+class RestoreRequest(dj.Manual):
+    definition = """
+    # One set asked back from tape to its place on the NAS. Who asked is not
+    # here: wl.works keeps that beside the id. On no cartridge.
+    # Key: (request_id).
+    request_id : varchar(64)     # wl.works' own, or cmd-<time> for the command
+    ---
+    asked_at : datetime(6)
+    asked_by : enum('command','wl_works','job')
+    kind : enum('archive','kiosk_leftovers','nwb')   # these three as in TapeSet
+    owner : varchar(255)
+    version : varchar(64)
+    """
+
+
+@schema
+class RestoreEvent(dj.Manual):
+    definition = """
+    # What happened to a request. The latest is how it stands; without one it
+    # waits for its cartridge.
+    # Key: (request_id, happened_at).
+    -> RestoreRequest
+    happened_at : datetime(6)
+    ---
+    what : enum('begun','restored','waits','failed')
+    code = '' : enum('','no_room','nas_failed','overtaken')
+    label = null : char(7)       # the cartridge it was read from
+    keep_until = null : datetime # it stays on the NAS at least so long
+    """
+
+
+@schema
 class NwbContent(dj.Manual):
     definition = """
     # What a published NWB file and its description last held, so that a run

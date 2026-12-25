@@ -15,6 +15,7 @@ from __future__ import annotations
 import datetime
 import errno
 import shutil
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -310,9 +311,12 @@ def _largest(record: Record, pair: int) -> int:
     return min(c.usable_bytes for c in record.live(pair))
 
 
-def wants(record: Record, waiting: list[Waiting]) -> str | None:
+def wants(record: Record, waiting: list[Waiting], asked: Iterable = ()) -> str | None:
     """What a person should do next. None only when all that waits is on
-    tape, and every present version that was begun has its two copies."""
+    tape, and every present version that was begun has its two copies.
+    `asked` is what somebody waits for (`restore.py::State`): it goes first."""
+    for one in asked:
+        return f"{_load(record, one.label)}, and run `wlxsf tape restore`: {one.key[0]} {one.key[1]} was asked for"
     keys = {one.key for one in waiting}
     live = sorted(label for label, row in record.cartridges.items() if row.state in LIVE)
     for label in live:
@@ -536,5 +540,7 @@ def write_loaded(drive: Drive, nas_root: Path | None, nwb_shares: dict[str, Path
     problem = write_index(drive, label, prefix)
     if problem:
         result.failed.append(problem)
-    result.wants = wants(record, waiting)
+    from wl_xsavefile.tape.restore import open_requests
+
+    result.wants = wants(record, waiting, open_requests(record, prefix=prefix))
     return result

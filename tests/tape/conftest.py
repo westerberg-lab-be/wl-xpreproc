@@ -62,7 +62,7 @@ def tape(dj_conn, prefix):
         module.activate(prefix=prefix)
     yield tape
     for table in (tape.TapeCheck, tape.TapeCopy, tape.TapeSet.File, tape.TapeSet, tape.CartridgeChange, tape.Cartridge,
-                  tape.NwbContent):
+                  tape.NwbContent, tape.RestoreEvent, tape.RestoreRequest):
         table().delete_quick()
 
 
@@ -70,7 +70,11 @@ def tape(dj_conn, prefix):
 def nas(tape, tmp_path):
     from wl_xsavefile.schema import pipeline
 
+    from wl_xsavefile.archive.stage import SHARE_MARKER
+
     nas = Nas(tmp_path / "nas")
+    nas.root.mkdir()
+    (nas.root / SHARE_MARKER).touch()
     yield nas
     for key in nas.keys:
         nas.forget(key)
