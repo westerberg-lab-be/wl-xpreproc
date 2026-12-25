@@ -1,7 +1,7 @@
-# Writing tapes
+# Tapes: writing, and getting data back
 
-**State, 2026-12-25:** the record, the writing and the checking are built and tested on folders that stand in for a drive.
-The real drive, restoring, and freeing the NAS are later parts
+**State, 2026-12-25:** the record, writing, checking and restoring are built and tested on folders that stand in for a
+drive. The real drive, requests from wl.works, and freeing the NAS are later parts
 ([design](../superpowers/specs/2026-12-25-storage-and-tape-design.md), section 14). **Nothing here deletes anything from
 the NAS.**
 
@@ -16,6 +16,8 @@ when both copies were read back whole.
 | Say that a cartridge moved | `wlxsf tape mark WL0001B --reason moved --place offsite` |
 | Say that it is lost, or bad | `wlxsf tape mark WL0001B lost --reason missing`, or `damaged --reason unreadable` |
 | Say that a lost one was found | `wlxsf tape mark WL0001B full --reason found`. What it holds counts again only once it was read: load it, `wlxsf tape write` |
+| Get a session back on the NAS | `wlxsf tape ask SUBJECT 2027-05-01T09:00:00`. It names the cartridge and where it is. Load it, `wlxsf tape restore --nas-root … --nwb-share …` |
+| Get an NWB file back, or a kiosk session's leftovers | `wlxsf tape ask SUBJECT START --nwb MONTAGE/ACTIVATION`, or `wlxsf tape ask --kiosk ID` |
 | Read a cartridge again | `wlxsf tape check` |
 | Replace a lost cartridge | Mark it `lost`. Then `wlxsf tape copy WL0001B --staging /disk/folder`, once for each cartridge it asks for |
 | Get a lost record back | **Before anything else is written or labelled:** `wlxsf tape rebuild` with a cartridge loaded, the newest first, then those it names |
@@ -26,6 +28,13 @@ Until the real drive, every command that touches a cartridge also takes `--drive
 **The end of a command:** 0 done; 1 something failed, named in a line; 2 not checked, because no NAS was given, or a
 command typed wrong; 3 another cartridge is wanted, named in the line `next:`.
 
+**Getting data back.** A restored copy is compared with what was written to tape before it takes its place. Nothing on
+the NAS is written over: a damaged copy in the way is moved aside, as `….damaged-…`, and named. Look at it, and delete it
+by hand. A session that was freed from scratch comes back in two steps: `tape restore` to the NAS, then `wlxsf rehydrate`.
+
+**For agents:** do not run `tape ask` or `tape restore` unless a lab member asked for it. Prepare the command, and let
+them decide. Who asked is not in this record: until wl.works sends the requests, it is known only as "by command".
+
 **What you may see**
 
 | Line | What to do |
@@ -35,6 +44,10 @@ command typed wrong; 3 another cartridge is wanted, named in the line `next:`.
 | `failed one set too often` | The cartridge is bad, and nothing more goes on it. Mark it `damaged`, and make its replacement |
 | `fewer than two good copies` | Do what the line `next:` says. With `not found on the NAS`, the copy named is the only one there is |
 | `is not in the record, and is not empty` | An older cartridge of ours. The record was lost: `wlxsf tape rebuild` |
+| `(no_copy)` | No cartridge in a good state holds it. If one is `lost`, find it and mark it `found` |
+| `(no_room)` | The NAS is full. The request waits: make room, then `wlxsf tape restore` again |
+| `(nas_failed)` | The cartridge is good, but the NAS could not take the files. The request waits; look at the NAS |
+| `(overtaken)` | A newer version was recorded since the request. Ask again for that one |
 | `more than an empty cartridge takes` | That session cannot go on this kind of cartridge |
 | `does not name` a share | Give `--nwb-share` for it, or its files are not looked at |
 | `has no label of ours and is not blank` | Somebody else's cartridge. It is never written |

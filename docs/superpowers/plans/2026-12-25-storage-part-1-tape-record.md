@@ -197,7 +197,7 @@ fits either.
 
 ### Task 6: The command
 
-**Files:** Create `wl_xsavefile/tape/run.py`. Modify `wl_xsavefile/cli/main.py`. Test: `tests/tape/test_run.py`,
+**Files:** Create `wl_xsavefile/tape/run.py`. Modify `wl_xsavefile/cli/main.py`. Test: `tests/tape/test_tape_run.py`,
 `tests/cli/test_tape_cli.py`.
 
 **Interfaces (produces):**

@@ -358,7 +358,8 @@ def test_the_index_tells_all_and_names_nobody(pair, nas, write, shelf, prefix, t
     assert sorted(f[0] for f in index["sets"][0]["files"]) == ["a.bin", "inner/b.bin"]
     assert index["sets"][0]["copies"][0]["checks"][0]["good"] is True
     assert {c["label"] for c in index["cartridges"]} == {"WL0001A", "WL0001B"}
-    assert index["holds"] == [["tprunE", "2027-05-01T09:00:00", "2027-05-01T09:00:00", "hold"]]
+    # Other test files leave holds of their own in the shared database.
+    assert [hold for hold in index["holds"] if hold[0] == "tprunE"] == [["tprunE", "2027-05-01T09:00:00", "2027-05-01T09:00:00", "hold"]]
     assert "somebody" not in str(index) and "a sentence" not in str(index)
 
 
