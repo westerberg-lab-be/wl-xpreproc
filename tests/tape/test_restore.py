@@ -453,6 +453,26 @@ class TestNwb:
         assert one["path"].with_suffix(".json").read_bytes() == whole
         assert _state(prefix, request_id).code == "changed"
 
+    @pytest.mark.parametrize("what", ["a correction began", "it moved to another share"])
+    def test_what_the_database_says_of_the_place_counts_at_the_end_too(self, one, do, prefix, monkeypatch, what):
+        from wl_xsavefile.nwb.publish import record_change
+        from wl_xsavefile.schema import nwb
+
+        one["path"].unlink()
+        self._ask(one, prefix)
+
+        def happens():
+            if what == "a correction began":
+                nwb.NwbCorrecting.insert1({**one["key"], "started_at": run.now_utc()})
+            else:
+                record_change(one["key"], "moved", {**one["place"], "tier": "fast", "share": "ssd"})
+
+        with monkeypatch.context() as patch:
+            patch.setattr(restore.shutil, "copytree", _after_copying(happens))
+            assert "changed while the tape was read" in do(one["shares"]).failed[0]
+        assert not one["path"].exists()
+        (nwb.NwbCorrecting & one["key"]).delete_quick()
+
     def test_the_newest_of_two_versions_is_the_one_put_back(self, one, do, nas, shelf, swap, prefix):
         old = self._ask(one, prefix)
         first = one["path"].read_bytes()

@@ -468,7 +468,11 @@ learnings:
       container and comparing the two files; and MySQL's default collation
       calling Notes.txt and notes.txt the same key, so number rows and never
       key them on a path; and a cartridge marked found counting as checked
-      without being read, so only a check from after a return counts.
+      without being read, so only a check from after a return counts; and
+      a place checked before a copy of hours and not again before the swap,
+      so that an older copy took a newer file's place; and HDF5 raising
+      RuntimeError or never returning on a damaged file, so read a doubtful
+      one in a process of its own with a time limit.
 
 tools:
   - name: kiosk-lane-whole-lines
