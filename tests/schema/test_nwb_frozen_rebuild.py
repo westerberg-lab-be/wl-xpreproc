@@ -437,7 +437,7 @@ def test_an_earlier_file_is_byte_stable_but_for_layout(rebuilt, case):
         assert new[LAYOUT_6_REWORDED].startswith(old[LAYOUT_6_REWORDED].removesuffix(end))
         skip.add(LAYOUT_6_REWORDED)
     # Layout 7's two must be the words its own frozen file has, so nothing since has moved them.
-    (layout_7,) = FOLDERS["popout"].glob("*.nwb")
+    (layout_7,) = FOLDERS["tokens"].glob("*.nwb")
     said = _every_value(layout_7)
     for name in LAYOUT_7_REWORDED & set(new):
         assert new[name] == said[name], name

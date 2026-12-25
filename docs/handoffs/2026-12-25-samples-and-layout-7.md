@@ -40,5 +40,5 @@ task that makes withholding an answer. The texts of `stepped` and `wrong` rest o
 ## What each reader sees
 
 - **wl-xeval:** `read_session` reads layout 7, with `rig_rt_s` in `trials` and `software` in `runs`. Its file to test
-  against is `docs/fixtures/nwb/v7/popout/`.
+  against is `docs/fixtures/nwb/v7/tokens/`: the token sample, as the pop-out one would take the frozen set past its size limit.
 - **wl.works:** nothing in the API moved. The listing does not give `software`.

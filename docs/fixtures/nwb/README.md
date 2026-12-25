@@ -41,7 +41,7 @@ files through `wl_xsavefile/nwb/read.py`, not by path.
 
 | case | what it is |
 |---|---|
-| `popout` | wl-xcon's pop-out sample of 2026-12-25, grafted: 100 trials of visual search in two runs, special trials among them, each trial's reaction time as the rig counted it (`rig_rt_s`) and each run's program (`software`). `tests/fixtures/xcon/popout-sample/expected.json` says what every trial was, worked out apart from the record |
+| `tokens` | wl-xcon's token sample of 2026-12-25, grafted: 23 trials in three runs of a task that pays tokens, each trial's reaction time as the rig counted it (`rig_rt_s`) and each run's program (`software`). `tests/fixtures/xcon/token-sample/expected.json` says what every trial was, worked out apart from the record |
 
 ## v6's case
 

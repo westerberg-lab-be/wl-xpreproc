@@ -1033,7 +1033,7 @@ publishes:
       and one session's two montages; v2/: a kiosk animal's lab day; v3/: a
       wl-xeyes session, fine and coarse both calibrated; v4/: the same
       file as layout 4 writes it; v5/: a session that paid rewards and
-      tokens; v6/: a session with two eye maps; v7/: wl-xcon's pop-out
+      tokens; v6/: a session with two eye maps; v7/: wl-xcon's token
       sample, grafted), each with expected.json, what the
       reader returned when it was frozen, and inputs.json, how it was built.
       wl-xeval's ask P2. Versioned, and never edited once published.
