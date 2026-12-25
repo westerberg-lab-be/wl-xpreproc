@@ -1,0 +1,18 @@
+{
+ "about": "a synthetic session whose eye-calibration dots were run again partway and the new map put in use, with the rig's eye_maps.jsonl (tests/schema/eye_maps_session.py's rerun): two eye maps, canonical over montage 0",
+ "activation_id": 0,
+ "case": "eye-maps",
+ "frozen_on": "2026-12-24",
+ "layout": 6,
+ "montage_id": "0",
+ "session_datetime": "2024-02-04T09:00:00+00:00",
+ "spec": {
+  "kind": "eye-maps",
+  "layout": 6,
+  "session_id": "2024-02-04_01",
+  "subject": "frzmaps1"
+ },
+ "subject": "frzmaps1",
+ "supersedes_activation_id": null,
+ "wl_xsavefile_commit": "9a592f9a154b82b9fdcff59480d806aca1e52b33"
+}
