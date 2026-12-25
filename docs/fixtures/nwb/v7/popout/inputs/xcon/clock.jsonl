@@ -1,0 +1,7 @@
+{"kind": "open", "process": 0, "at": 1798226206.0, "host": 1798226206.0, "spread": 0.0, "sync": {"source": "none", "synchronized": null, "offset": null, "error": null, "read_at": 1798226206.0001395}, "opened": 1798226206.0}
+{"kind": "pair", "process": 0, "at": 1798226266.275, "host": 1798226266.275, "spread": 0.0, "sync": {"source": "none", "synchronized": null, "offset": null, "error": null, "read_at": 1798226266.275}}
+{"kind": "pair", "process": 0, "at": 1798226327.3791666, "host": 1798226327.3791666, "spread": 0.0, "sync": {"source": "none", "synchronized": null, "offset": null, "error": null, "read_at": 1798226327.3791666}}
+{"kind": "pair", "process": 0, "at": 1798226389.6291666, "host": 1798226389.6291666, "spread": 0.0, "sync": {"source": "none", "synchronized": null, "offset": null, "error": null, "read_at": 1798226389.6291666}}
+{"kind": "pair", "process": 0, "at": 1798226452.2791667, "host": 1798226452.2791667, "spread": 0.0, "sync": {"source": "none", "synchronized": null, "offset": null, "error": null, "read_at": 1798226452.2791667}}
+{"kind": "pair", "process": 0, "at": 1798226514.0375, "host": 1798226514.0375, "spread": 0.0, "sync": {"source": "none", "synchronized": null, "offset": null, "error": null, "read_at": 1798226514.0375}}
+{"kind": "close", "process": 0, "at": 1798226566.7625, "host": 1798226566.7625, "spread": 0.0, "sync": {"source": "none", "synchronized": null, "offset": null, "error": null, "read_at": 1798226566.7625}}
