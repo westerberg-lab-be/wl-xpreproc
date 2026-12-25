@@ -1,7 +1,6 @@
 # Storage and tape: what is kept, for how long, and where
 
-**Status:** written 2026-12-25 from the brainstorm of the same day; awaiting the owner's approval. Nothing is built or
-ordered.
+**Status:** approved by the owner, 2026-12-25. Nothing is built or ordered yet.
 **Replaces:** sections 0 and 7 of `2026-08-27-archival-and-compression-design.md` where they say that this repository
 writes no tape and records none. Freeing scratch (that design's section 5, and the rehydration and auto-reclaim
 designs) keeps its rules; section 7 says how the two meet.
@@ -48,8 +47,10 @@ enough for measures nobody has thought of yet.
 | D14 | Leaving the NAS is automatic and listed a week ahead; anyone can hold a session. This replaces the points of wl.works' Plan 25 in section 10 | 2026-12-25 |
 | D15 | wl-xgameover does the offline work on behavior video, with its own design | 2026-12-25 |
 | D16 | The margin around blinks stays 0.5 s until real recordings are measured | 2026-12-25 |
-| D17 | A session never spans cartridges. Tapes are kept forever. Whoever asked loads the tape; for automatic restores, named staff | 2026-12-20 |
-| D18 | Raw data other than video stays on the NAS one month | 2026-12-19 |
+| D17 | Behavior video at `original` may leave the NAS once it is a month old and on two checked tapes, without waiting for the offline pass. This replaces the ruling of 2026-12-20 | 2026-12-25 |
+| D18 | Each eye recording is kept in full for its last 30 seconds, not 2 minutes | 2026-12-25 |
+| D19 | A session never spans cartridges. Tapes are kept forever. Whoever asked loads the tape; for automatic restores, named staff | 2026-12-20 |
+| D20 | Raw data other than video stays on the NAS one month | 2026-12-19 |
 
 ## 3. Approaches
 
@@ -174,9 +175,8 @@ both copies checked.
 | The suggestion's outcome is recorded, and not waiting | | | | yes |
 | Listed for a week | yes | yes | yes | yes |
 
-- **Behavior video at `original`** does not wait for the offline pass, because it is on two tapes. If the pass comes
-  later, the video is restored for it. **[my call]** The ruling of 2026-12-20 had it wait. Until wl-xgameover can do the
-  pass, waiting would add about 340 TB a year to the NAS.
+- **Behavior video at `original`** does not wait for the offline pass, because it is on two tapes (D17). If the pass comes
+  later, the video is restored for it. Waiting would add about 340 TB a year to the NAS until wl-xgameover can do the pass.
 - **Scratch first**, because freeing scratch proves itself against the NAS copy.
 - **A session that can never meet a line** (tier D, an NWB file that will not exist) would stay for good, at up to 1 TB
   for each hour of eye originals. A person can release it, by name of the line, for exactly three: the age, the timing
@@ -280,12 +280,11 @@ $92 to $129 (listings, 2026-12-24).
   the small copies, pack and send. If that runs only as fast as the recording, an 8-hour day is not ready by the next
   morning. It decides that computer's processor, or a video card.
 
-## 12. One question left for the owner
+## 12. The end of a recording
 
-**How long is each eye recording kept in full at its end?** It is 2 minutes today. All images are then written to the
-drive first, which wears an 8 TB drive out in about 2.4 years (an assumed rating). At 30 seconds they can wait in 26 GB
-of memory, and the drive lasts about 5.5 years. A crash then loses up to 30 seconds of images, not of measurements.
-**Suggested: 30 seconds.**
+Each eye recording is kept in full for its last 30 seconds (D18). The images can then wait in 26 GB of memory, and an 8 TB
+drive lasts about 5.5 years; at 2 minutes every image goes to the drive first, and it lasts about 2.4 (both on an assumed
+rating). A crash loses up to 30 seconds of images, not of measurements.
 
 ## 13. Testing
 
