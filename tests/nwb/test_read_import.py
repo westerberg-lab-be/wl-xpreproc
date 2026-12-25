@@ -1,5 +1,5 @@
 """The reader is light (design spec `2026-12-08-nwb-reader-design.md`
-section 3): wl-xeval imports it on every job, so it brings in neither the
+section 3): wl-xgameover imports it on every job, so it brings in neither the
 database nor the NWB writing stack."""
 
 from __future__ import annotations

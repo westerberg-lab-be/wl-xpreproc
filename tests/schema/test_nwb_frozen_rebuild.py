@@ -1,7 +1,7 @@
 """Guard test 4 (design spec `2026-12-08-nwb-reader-design.md` section 6):
 each frozen file, of any layout, rebuilt today from its own inputs, still
 means what it meant, but for the layout number it is stamped with. The record's tables and the file's identity must read the
-same (the final review's finding 3: wl-xeval keeps demos and superseded files
+same (the final review's finding 3: wl-xgameover keeps demos and superseded files
 out of history by the identity), the tables' floats to a microsecond
 (`expected.differences`: a rig-clock time moves by a fraction of one under
 another BLAS) and everything else exactly; the eye's tables,
