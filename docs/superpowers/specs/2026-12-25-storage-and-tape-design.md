@@ -154,7 +154,8 @@ outcome at all, both keep the originals. A session opened at `original` is not s
   come later (the offline pass's products, or originals raised to be kept) go on as an addition, on the pair then open.
 - **A session's files are never split across pairs in one writing.** A set larger than a cartridge is refused by name.
   The largest expected is an 8-hour session kept in full, about 17 TB: just under an LTO-9 cartridge's 18, before the
-  tracker packs its images. To be measured before the drive is bought.
+  tracker packs its images, and over it if blinks and losses take 35% of the time instead of the assumed 21%. So the
+  software suggests a session of 6 hours at most for this **[my call]**, until packing is measured on real images.
 - **Checked by reading back.** After writing, the cartridge is unmounted and mounted again, so that nothing is answered
   from memory, and every file is read and compared with its BLAKE3 checksum. Only then is it a copy. A failed check
   marks the copy bad and writes it again.
