@@ -457,6 +457,16 @@ wrote the reader wrote the file it reads.
 - **And:** SpikeGLX packs a digital line at the bit of its own number, however few lines are recorded. Both we and
   wl-sync had guessed that it packs from the first line recorded. Its source settles it in a minute.
 
+## `monkeypatch.undo()` took the suite's own patches away
+
+`tests/conftest.py` patches the free-disk checks for every test, through the same `monkeypatch` a test is handed. The
+tape's end-to-end test called `monkeypatch.undo()` to give the clock back, and with it the restore after it read the real
+disk. It passed on the workstation, which has more than the 800 GiB floor free, and failed on GitHub's runner.
+
+- **Cost:** a failed 2.5-hour run on 2026-12-26, with the merge of the test already on `main`.
+- **Rule:** patch for part of a test with `with monkeypatch.context() as patch:`, never with `undo()`. A new test that
+  passes on the workstation alone has not shown that it doesn't need the workstation's disk.
+
 ## A wave paired a whole period off looks perfect
 
 A probe and the NI card share a 1 Hz wave, and its edges are paired by time. When the wave first came 83 minutes into a

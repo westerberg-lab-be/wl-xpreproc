@@ -77,10 +77,12 @@ def test_an_archived_session_reads_off_either_cartridge_as_it_is_on_the_nas(
     assert main(switch) == 0
     later = max(leaving.now_utc(), key["session_datetime"]) + datetime.timedelta(days=60)
     for days, there in ((0, True), (6, True), (8, False)):
-        monkeypatch.setattr(leaving, "now_utc", lambda now=later + datetime.timedelta(days=days): now)
-        assert main(["nas", "leave", *nas]) == 0, capsys.readouterr().out
+        # A context, never `monkeypatch.undo()`: that also takes away the suite's
+        # own patches, and the restore below then reads this machine's free disk.
+        with monkeypatch.context() as patch:
+            patch.setattr(leaving, "now_utc", lambda now=later + datetime.timedelta(days=days): now)
+            assert main(["nas", "leave", *nas]) == 0, capsys.readouterr().out
         assert store.exists() is there
-    monkeypatch.undo()
     rehydrate = ["rehydrate", "--session", str(session_dir), "--nas-root", str(nas_root), "--prefix", prefix]
     capsys.readouterr()
     assert main(rehydrate) == 1
