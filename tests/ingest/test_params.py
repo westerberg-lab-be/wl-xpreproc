@@ -92,16 +92,21 @@ def test_a_nested_unknown_key_inside_params_is_not_rejected(layout):
     assert isinstance(paramset_id, int)
 
 
-@pytest.mark.parametrize("line", ["refrence_mode: none", "reference_mode: medain", "labels: {2027-03-14: dead}"])
-def test_a_wrong_key_inside_preprocessing_params_is_rejected(layout, line):
-    """The two preprocessing types do declare their keys (`ephys/params.py`), so for them the test above does not
-    hold: a misspelt `refrence_mode` would run the default reference under a row that says otherwise. It is this
-    file's fault, so it is said as every other of its faults is."""
-    session_layout, prefix = layout
-    (session_layout.dir / PARAMS_FILENAME).write_text(f"paramset_type: preprocessing_ap\nparams:\n  {line}\n")
+@pytest.mark.parametrize("paramset_type", ["preprocessing_ap", "preprocessing_lf"])
+@pytest.mark.parametrize("params", ["{}", "{reference_mode: none}", "{refrence_mode: none}"])
+def test_preprocessing_params_are_refused_and_the_way_to_choose_them_named(layout, paramset_type, params):
+    """Registered from here they would hold for no probe, and the session would be filtered by the defaults with
+    nobody told. A choice is made for a probe, and this file names none."""
+    from wl_xsavefile.schema import paramset
 
-    with pytest.raises(ValueError, match=f"{PARAMS_FILENAME} is not valid"):
+    session_layout, prefix = layout
+    (session_layout.dir / PARAMS_FILENAME).write_text(f"paramset_type: {paramset_type}\nparams: {params}\n")
+    paramset.activate(prefix=prefix)
+    before = paramset.ParamSet.keys()
+
+    with pytest.raises(ValueError, match=rf"{PARAMS_FILENAME}.*{paramset_type}.*ephys\.choose_preprocessing"):
         register_session_params(session_layout, prefix=prefix)
+    assert paramset.ParamSet.keys() == before
 
 
 def test_registering_the_same_content_twice_returns_the_same_id(layout):
