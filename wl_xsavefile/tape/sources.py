@@ -151,7 +151,9 @@ def _content(tape, owner: str, root: Path, names: tuple[str, ...]) -> str:
     return digest
 
 
-def _nwb_files(nwb_shares: dict[str, Path], prefix: str) -> tuple[list[Waiting], list[str]]:
+def _nwb_files(nwb_shares: dict[str, Path], prefix: str,
+               only: list[dict] | None = None) -> tuple[list[Waiting], list[str]]:
+    """Every published NWB file, or those of the activations in `only`."""
     from wl_xsavefile.nwb.publish import key_of, placement_history
     from wl_xsavefile.schema import nwb as nwb_schema
     from wl_xsavefile.schema import tape
@@ -160,7 +162,7 @@ def _nwb_files(nwb_shares: dict[str, Path], prefix: str) -> tuple[list[Waiting],
     tape.activate(prefix=prefix)
     correcting = [key_of(row) for row in nwb_schema.NwbCorrecting.to_dicts()]
     waiting, problems = [], []
-    for name, history in sorted(placement_history().items()):
+    for name, history in sorted(placement_history(only).items()):
         owner, last = "/".join(str(part) for part in name), history[-1]
         key = key_of(last)
         if key in correcting:

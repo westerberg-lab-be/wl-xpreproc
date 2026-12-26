@@ -84,7 +84,7 @@ A session is **listed** when every line but the last three is met and those thre
 **Interfaces — Consumes:** `archive.scratch.remove_through_staging`, `refuse_leftovers`; `archive.stage.share_unreachable`; `archive.proof.prove_artifact`.
 **Produces:** `leave(nas_root, nwb_shares, *, now=None, limit=PER_PASS, prefix) -> Pass`; `Pass(listed, unlisted, removed, problems)`, lists of lines.
 
-The order for one removal: `assess` again with facts read anew; the path is inside the share and no link; no leftover folder; `prove_artifact` with the rig's digests, so that it is the very version on tape; then `remove_through_staging`, its record step looking once more at the hold, the switch and the files' sizes and times.
+The order for one removal: `assess` again with facts read anew; the path is inside the share and no link; no leftover folder; `prove_artifact` against the recorded digest, which is the tapes' too, so that it is the very version on tape; then `remove_through_staging`, its record step looking once more at the hold, the switch and the files' sizes and times.
 
 - [ ] Tests first: listed, and not removed for a week; removed after it, with its row, and nothing else in the folder touched; switched off it lists and removes nothing; on for less than a week removes nothing; six due, five go, the oldest first; one refused does not hold up the rest; Review Focus 1 to 5.
 - [ ] Implement; tests pass; commit.

@@ -50,14 +50,12 @@ def add_parser(subparsers, absolute_path: Callable[[str], Path]) -> None:
                              help="where a share with published NWB files is mounted; once for each share")
         return one
 
-    action("new-pair", "label the loaded blank cartridge as the next pair's A, or its B", drive=True).add_argument(
-        "--kind", default="folder", help="the medium, as its maker names it, such as LTO-9")
+    action("new-pair", "label the loaded blank cartridge as the next pair's A, or its B", drive=True)
     action("write", "write and check all that waits for the loaded cartridge", drive=True, nas=True)
     copied = action("copy", "make a new partner for a cartridge whose own is lost, one step for each loading", drive=True)
     copied.add_argument("label", help="the cartridge that is left, such as WL0001B")
     copied.add_argument("--staging", type=absolute_path, required=True,
                         help="a folder on a disk, through which the sessions pass from one cartridge to the other")
-    copied.add_argument("--kind", default="folder")
     action("check", "read every session on the loaded cartridge again", drive=True)
     action("rebuild", "read a lost record back from the loaded cartridge", drive=True)
     asked = action("ask", "ask for something on tape to be put back on the NAS")
@@ -178,6 +176,7 @@ def _rebuild(drive, prefix: str) -> int:
 def run(args) -> int:
     from wl_xsavefile.tape.cartridge import ForeignCartridge
     from wl_xsavefile.tape.drive import DriveError, FolderDrive
+    from wl_xsavefile.tape.record import FOLDER
     from wl_xsavefile.tape.restore import restore_loaded, withdraw
     from wl_xsavefile.tape.run import WrongCartridge, check_loaded, mark, new_pair, replace_partner, write_loaded
 
@@ -213,7 +212,7 @@ def run(args) -> int:
             drive.load(args.cartridge)
             try:
                 if args.action == "new-pair":
-                    label, wanted = new_pair(drive, args.kind, prefix=args.prefix)
+                    label, wanted = new_pair(drive, FOLDER, prefix=args.prefix)
                     print(f"labelled {label}")
                     if wanted:
                         print(f"next: {wanted}")
@@ -225,7 +224,7 @@ def run(args) -> int:
                 elif args.action == "restore":
                     result = restore_loaded(drive, args.nas_root, dict(args.nwb_share), prefix=args.prefix)
                 elif args.action == "copy":
-                    result = replace_partner(drive, args.label, args.staging, args.kind, prefix=args.prefix)
+                    result = replace_partner(drive, args.label, args.staging, FOLDER, prefix=args.prefix)
                 else:
                     result = write_loaded(drive, args.nas_root, dict(args.nwb_share), prefix=args.prefix)
             finally:

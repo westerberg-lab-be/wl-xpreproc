@@ -174,6 +174,72 @@ class NwbContent(dj.Manual):
     """
 
 
+# What leaves the NAS (section 7 of the design). Only a session's raw archive
+# does; video comes with its own kinds.
+_LEAVES = "enum('archive')"
+
+
+@schema
+class NasSwitch(dj.Manual):
+    definition = f"""
+    # Whether this kind of data may leave the NAS by itself. The latest holds,
+    # and no row is off: a record that was lost and read back never deletes.
+    # Key: (kind, changed_at).
+    kind : {_LEAVES}
+    changed_at : datetime(6)
+    ---
+    is_on : tinyint
+    reason : enum('person','rebuilt')
+    """
+
+
+@schema
+class NasListing(dj.Manual):
+    definition = f"""
+    # When a set was put on the list of what leaves within the week, and when
+    # it was taken off again because a condition was no longer met.
+    # Key: (kind, owner, version, happened_at).
+    kind : {_LEAVES}
+    owner : varchar(255)         # these two as in TapeSet
+    version : varchar(64)
+    happened_at : datetime(6)
+    ---
+    listed : tinyint
+    """
+
+
+@schema
+class NasRelease(dj.Manual):
+    definition = f"""
+    # A person let this version go although one condition is not met. The
+    # latest of each condition holds. Who and why is with wl.works, by the id.
+    # Key: (kind, owner, version, line, happened_at).
+    kind : {_LEAVES}
+    owner : varchar(255)
+    version : varchar(64)
+    line : enum('age','timing','nwb')
+    happened_at : datetime(6)
+    ---
+    released : tinyint           # 0: taken back
+    request_id = '' : varchar(64)
+    """
+
+
+@schema
+class NasRemoval(dj.Manual):
+    definition = f"""
+    # What left the NAS, and when. A history: what was restored leaves again.
+    # Key: (kind, owner, version, happened_at).
+    kind : {_LEAVES}
+    owner : varchar(255)
+    version : varchar(64)
+    happened_at : datetime(6)
+    ---
+    n_bytes : bigint unsigned
+    released = '' : varchar(64)  # the conditions a person let go; '': none
+    """
+
+
 def activate(prefix: str = DEFAULT_PREFIX) -> None:
     """Bind these tables to `{prefix}tape`. Idempotent."""
     pipeline.activate(prefix=prefix)

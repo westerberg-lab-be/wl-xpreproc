@@ -32,6 +32,8 @@ MAX_ATTEMPTS = 3
 # fault and not the cartridge's.
 MAX_UNFINISHED = 6
 LIVE = ("open", "full")
+# The kind of a cartridge that is a folder standing in for one.
+FOLDER = "folder"
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,6 +47,7 @@ class CartridgeRow:
     made_at: datetime.datetime | None = None
     # What it was found to take in all, where that is less than its maker says.
     measured_bytes: int | None = None
+    kind: str = FOLDER
 
     @property
     def usable_bytes(self) -> int:
@@ -110,7 +113,7 @@ class Record:
                 # Without a change it was never finished being made.
                 latest[row["label"]]["state"] if row["label"] in latest else "retired",
                 latest[row["label"]]["place"] if row["label"] in latest else "elsewhere",
-                row["made_at"], measured.get(row["label"]))
+                row["made_at"], measured.get(row["label"]), row["kind"])
                 for row in tape.Cartridge.to_dicts(order_by="label")},
             sets={row["set_id"]: SetRow(**{name: row[name] for name in SetRow.__slots__})
                   for row in tape.TapeSet.to_dicts(order_by="set_id")},
@@ -175,6 +178,13 @@ class Record:
         """Two good copies of exactly this version, on two cartridges."""
         row = self.by_key((kind, owner, version))
         return row is not None and self.is_safe(row.set_id)
+
+    def on_real_tape(self, kind: str, owner: str, version: str) -> bool:
+        """`on_tape`, counting no folder that stands in for a cartridge: what
+        a deletion may trust."""
+        row = self.by_key((kind, owner, version))
+        return row is not None and row.digest == version and sum(
+            self.cartridges[label].kind != FOLDER for label in self.copied_to(row.set_id)) >= 2
 
     def written_bytes(self, label: str) -> int:
         return self._written.get(label, 0)
