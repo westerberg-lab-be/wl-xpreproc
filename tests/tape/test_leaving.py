@@ -156,7 +156,7 @@ ALONE = {
 }
 
 
-@pytest.mark.parametrize("number, change", enumerate(ALONE, start=10), ids=list(ALONE))
+@pytest.mark.parametrize("number, change", list(enumerate(ALONE, start=10)), ids=list(ALONE))
 def test_each_line_alone_keeps_a_session(ready, stands, tape, prefix, number, change):
     (row,) = ready(f"nlv{number}")
     _listed(tape, row)
