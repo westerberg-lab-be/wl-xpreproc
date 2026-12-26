@@ -162,3 +162,22 @@ Real recordings then confirm it: the bad channels, the median for MUA, and the w
 
 500 Hz for the LFP; no reference for LFP; bad channels interpolated and outside channels kept; nothing filtered is
 kept but these two signals. A project that needs a faster LFP makes its own from the archive with another parameter set.
+
+## 9. What the file must say (added 2026-12-26, after wl-xcon's answer)
+
+wl-xgameover is the first program outside this one to read these signals. It asked for four things, and each helps any
+analysis:
+
+- **Reading is lazy.** Opening a file's view loads no samples. One call takes a probe, a signal, channels and a time span,
+  and gives the samples with their times.
+- **The clock is named.** Sample times are the file's session time, the same as the trials' and events', and a field says
+  so. No sample is made up for a gap: samples are missing there, their times jump, and a table lists each gap.
+- **Why a signal isn't there is a code and not a sentence:** the session recorded no probe; the signals failed, with a
+  second field for the reason; the probe was stimulated. A file of a layout before 8 has no such field, and the reader
+  answers for it.
+- **The filters' edges:** the filters run both ways, so their delay is zero, and the file says so. It also gives, for each
+  signal, how long after a start, before an end and on each side of a gap the values aren't to be trusted. That length is
+  measured in a test, and not only calculated.
+
+**The test file** for layout 8 has two probes, a dead channel that was interpolated, one that could not be, a gap, and a
+second activation whose signals failed. wl-xcon gets it, and the format, before the merge.
