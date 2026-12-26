@@ -128,6 +128,13 @@ two rigs, 20 hours each a week and four probes, about 660 GB a week and 33 TB in
 for 500 Hz. This stays online for good, and
 section 11 of the storage design does not count it. How far it compresses is measured in the first task.
 
+**Measured on 2026-12-25**, on 20 s of one synthetic probe (384 sites, 30 kHz, whole chain, 32-bit numbers), on a shared
+16-core Linux workstation with no graphics card. Real recordings may differ in both.
+
+- **Speed:** 1.09 s of work for a second of one probe on one thread, 0.33 s on four. Four probes then take 1.3 times the
+  recording's length on four threads: about 11 hours for an 8-hour session. Finding the bad channels is not in it.
+- **Compression:** gzip with shuffled bytes keeps 51% of the LFP and 46% of the MUA, so about 16 TB a year in place of 33.
+
 **Time:** an hour of four probes is about 360 GB to read. The first task also measures how long that takes on this
 software's machine, without a graphics card. Kilosort shares that machine.
 
@@ -154,4 +161,4 @@ Real recordings then confirm it: the bad channels, the median for MUA, and the w
 ## 8. Decided before, so not asked again
 
 500 Hz for the LFP; no reference for LFP; bad channels interpolated and outside channels kept; nothing filtered is
-kept but these two signals. A project that needs 1 kHz makes its own from the archive with another parameter set.
+kept but these two signals. A project that needs a faster LFP makes its own from the archive with another parameter set.
