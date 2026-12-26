@@ -179,5 +179,18 @@ analysis:
   signal, how long after a start, before an end and on each side of a gap the values aren't to be trusted. That length is
   measured in a test, and not only calculated.
 
+- **What a filter run both ways does to an onset** (wl-xcon's caution): it has no delay, and it spreads a sharp change
+  backward as well as forward, so a response can seem to begin before it did. For each signal the file gives every filter
+  (kind, order, corner frequencies, run both ways) and the width of this in ms, with the sentence that an onset finer than
+  that needs the spikes or the raw data. Measured on 2026-12-26 for a sudden step, with the fourth-order low-pass:
+
+  | | reaches 10% of the step | small ripple (over 1%) from | half height |
+  |---|---|---|---|
+  | LFP, 200 Hz | 1.1 ms early | 6 ms early | on time |
+  | MUA, 400 Hz | 0.6 ms early | 3 ms early | on time |
+
+  The MUA's band-pass before it adds about 0.6 ms at 5% of a spike's peak. The numbers in the file come from the filters as
+  built, by a test.
+
 **The test file** for layout 8 has two probes, a dead channel that was interpolated, one that could not be, a gap, and a
 second activation whose signals failed. wl-xcon gets it, and the format, before the merge.
