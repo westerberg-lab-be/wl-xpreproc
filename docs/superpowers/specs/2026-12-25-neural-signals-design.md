@@ -109,8 +109,14 @@ Bad channels are found once per probe and segment, on ten stretches of a second 
   parts per million. The file gives each sample its session time (section 1). Nothing is interpolated in time. That
   is 12 KB a second a probe, a column for each signal.
 - **Whole numbers with a scale.** 16-bit, scaled per probe so that nothing clips and a step is far below the noise.
-- **MUA's source is still to be cited**: Supèr & Roelfsema (2005) is the parent design's suggestion. It is read before
-  the numbers in the table are written into code.
+- **The published method it follows** was read on 2026-12-26: Chen et al. 2022, 1024 channels in macaque V1 and V4 (DOI
+  10.1038/s41597-022-01180-1): "the raw data were filtered between 0.5 and 9 kHz. A full-wave rectification was performed
+  on the filtered signal, followed by a low-pass filter of 200 Hz", Butterworth of order 4, kept at 1 kHz. Their LFP is
+  low-passed at 150 Hz and kept at 500 Hz. They do not say whether the filters ran both ways, or that a reference was
+  taken off. Supèr & Roelfsema (2005), which the parent design names, could not be read openly.
+- **Where ours differs:** the band ends at 5 kHz, as the parent design has it; the low-pass is 400 Hz; the median is taken
+  off first. **A person who wants their 200 Hz filters our MUA once more**, which gives nearly the same signal. The other way
+  round is not possible, so the wider one is kept.
 
 ## 5. Where it goes
 
