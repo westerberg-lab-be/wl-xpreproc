@@ -262,9 +262,19 @@ New tables, all here. No name of a person in any of them: a request carries wl.w
   release; and a cartridge's change of place or state, with a reason.
 - **A write says what the page showed**: a release, a lifted hold and a cartridge's change carry the version of the row
   that was seen, and are refused if it has changed since.
-- **Not settled: who may** release a session, lift somebody else's hold, move a cartridge or call it lost or good again,
-  and where a full-quality session is confirmed. wl.works holds the permissions and asks the owner. No agent may release:
-  at `small` it deletes the only full-quality images. Part 4 waits for those answers.
+- **Who may do what** (the owner, 2026-12-26). "Named staff" are the people the owner names for tape work, a permission that
+  wl.works does not have yet. An agent may do none of these.
+
+  | Action | Who |
+  |---|---|
+  | Release a session, eye originals too | the owner and named staff |
+  | Lift somebody else's hold | its holder, the owner and named staff |
+  | Change a cartridge's place or state, in any way | the owner and named staff |
+  | Confirm a full-quality eye session | the person running the animal, at the rig's session screen, before it records |
+
+  Releasing eye originals at `small` deletes the only full-quality images, since the tapes hold only the small copy. The page
+  says so before it is confirmed.
+- **The record of what is on which tape is this package's** (the owner, 2026-12-26). wl.works shows a dated copy.
 - **An activation** waiting for data on tape says so.
 - **This replaces, in wl.works' Plan 25** (never built, approved by the owner as D14): that a person moves the data and
   gives a reason (its section 2), that wl.works never asks for data back (5), and that video is not archived (11).
