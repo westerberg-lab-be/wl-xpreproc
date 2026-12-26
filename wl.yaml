@@ -404,8 +404,9 @@ status:
   # Was `59cdf7fe` until the merge of wl-xgameover's name `88af14a9` on 2026-12-25.
   # Was `88af14a9` until the tape record's merge `8fd9ca30` on 2026-12-25.
   # Was `8fd9ca30` until layout 7's and restoring's merges `b2d9da30` on 2026-12-25.
+  # Was `b2d9da30` until the NI lines' and storage part 3's merges `c954ff8e` on 2026-12-26.
   # Quoted: an all-digit SHA is otherwise read by YAML as an integer.
-  describes: "b2d9da30"
+  describes: "c954ff8e"
 
 learnings:
   - at: docs/learnings.md
@@ -483,7 +484,9 @@ learnings:
       the behaviour job's clean-tree check refuse every job after the first;
       and a synthetic recording and its reader agreeing for four months on
       digital lines the breakout board does not use, so a constant about
-      another repository's hardware cites the file that decides it.
+      another repository's hardware cites the file that decides it;
+      and monkeypatch.undo() taking away the suite's own patches, so that a
+      test read the machine's real disk.
 
 tools:
   - name: kiosk-lane-whole-lines
