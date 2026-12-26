@@ -494,6 +494,15 @@ def test_edges_lost_on_both_sides_leave_a_wave_that_is_doubted():
 
 
 @pytest.mark.parametrize("side", ["probe", "ni"])
+def test_the_share_is_that_of_the_worse_file(side):
+    """False edges in one file alone leave every edge of the other with its partner."""
+    edges = dict(zip(("probe", "ni"), _wave(600.0), strict=True))
+    extra = np.sort(np.append(edges[side].rising_s, edges[side].falling_s[:120]))
+    edges[side] = Edges(extra, edges[side].falling_s)
+    assert pair(edges["probe"], edges["ni"]).unpaired_share == pytest.approx(120 / 1320)
+
+
+@pytest.mark.parametrize("side", ["probe", "ni"])
 @pytest.mark.parametrize(("start_s", "stop_s"), [(100.0, 3600.0), (0.0, 3500.0), (100.0, 3500.0)])
 def test_a_wave_that_one_side_had_for_a_part_only_is_a_wave(side, start_s, stop_s):
     """It stopped early, came late, or was away between: the other side's edges have no partner there, and rightly.
