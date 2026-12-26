@@ -54,8 +54,8 @@ tape, and the record says so.
 **Before it is switched on the first time**, send one session all the way on the real drive, and read a cartridge on
 another machine without this software (the design's section 13).
 
-**For agents:** never run `nas switch on` or `nas release`; only a lab member decides that. Do not run `tape ask` or `tape restore` unless a lab member asked for it. Prepare the command, and let
-them decide. Who asked is not in this record: until wl.works sends the requests, it is known only as "by command".
+**For agents:** never run `nas switch on` or `nas release`; only a lab member decides that. Do not run `tape ask` or
+`tape restore` unless a lab member asked for it. Prepare the command, and let them decide. Who asked is not in this record: until wl.works sends the requests, it is known only as "by command".
 
 **What you may see**
 
