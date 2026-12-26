@@ -11,7 +11,7 @@ import time
 import numpy as np
 import pytest
 
-from wl_xsavefile.timebase.sync_wave import Edges, NoWave, Paired, pair
+from wl_xsavefile.timebase.sync_wave import KNOT_S, ClockMap, Edges, NoWave, Paired, build, from_headers, pair
 
 HZ = 30_000.0
 SAMPLE_S = 1 / HZ
@@ -227,3 +227,116 @@ def test_the_period_is_the_callers():
     probe, ni = _wave(1200.0, _fast(30.0))
     paired = pair(Edges(probe.rising_s / 2, probe.falling_s / 2), Edges(ni.rising_s / 2, ni.falling_s / 2), 0.5)
     assert paired.n_unpaired_probe == paired.n_unpaired_ni == 0 and len(paired.ni_s) == _n(ni)
+
+
+def _worst_s(found: ClockMap, probe, duration_s: float) -> float:
+    """The largest error of the map over the whole file, start and end included, at times that are no knot's."""
+    ni_s = np.linspace(0.0, duration_s, 100_003)
+    return float(np.max(np.abs(found.to_ni(probe(ni_s)) - ni_s)))
+
+
+def _swinging(ni_s):
+    """A clock whose rate swings by 2 ppm either way over 4 hours, as temperature does, about 10 ppm."""
+    turn = 2 * np.pi / (4 * 3600.0)
+    return ni_s * (1 + 10e-6) + 2e-6 * (1 - np.cos(turn * ni_s)) / turn
+
+
+@pytest.mark.parametrize("ppm", [10.0, -10.0, 200.0])
+def test_eight_hours_are_placed_to_fifty_microseconds(ppm):
+    """The design's own number is 0.1 ms. With the wave ignored the same times are a third of a second out."""
+    probe = _fast(ppm)
+    found, drift_ppm, residual_us = build(pair(*_wave(HOURS_8, probe)), HOURS_8 * (1 + ppm * 1e-6))
+    assert _worst_s(found, probe, HOURS_8) <= 50e-6
+    assert drift_ppm == pytest.approx(ppm, abs=0.01)
+    assert 10.0 < residual_us <= 60.0
+    assert _worst_s(from_headers(HOURS_8), probe, HOURS_8) > 0.25
+
+
+def test_a_rate_that_swings_is_followed_and_a_straight_line_is_not_enough():
+    paired = pair(*_wave(HOURS_8, _swinging))
+    found, drift_ppm, _ = build(paired, float(_swinging(HOURS_8)))
+    assert _worst_s(found, _swinging, HOURS_8) <= 50e-6
+    assert drift_ppm == pytest.approx(10.0, abs=0.01)  # two whole swings
+    ends = np.array([0.0, float(_swinging(HOURS_8))])
+    slope, offset = np.polyfit(paired.probe_s, paired.ni_s, 1)
+    assert _worst_s(ClockMap(ends, slope * ends + offset), _swinging, HOURS_8) > 1e-3
+
+
+def test_there_and_back_is_the_same_time():
+    found, _, _ = build(pair(*_wave(HOURS_8, _swinging)), HOURS_8 + 0.3)
+    times = np.linspace(-20.0, HOURS_8 + 20.0, 50_001)
+    assert np.max(np.abs(found.to_probe(found.to_ni(times)) - times)) <= 1e-9
+    assert np.max(np.abs(found.to_ni(found.to_probe(times)) - times)) <= 1e-9
+
+
+def test_a_knot_is_no_more_than_ten_seconds_from_the_next():
+    found, _, _ = build(pair(*_wave(600.0, _fast(10.0))), 600.0)
+    assert KNOT_S == 10.0
+    assert np.max(np.diff(found.probe_s)) <= KNOT_S * 1.05 and len(found.probe_s) < 70
+
+
+def test_outside_the_knots_the_nearest_stretchs_rate_goes_on():
+    found = ClockMap(np.array([10.0, 20.0, 30.0]), np.array([10.0, 22.0, 30.0]))
+    np.testing.assert_allclose(found.to_ni(np.array([0.0, 10.0, 15.0, 25.0, 30.0, 40.0])),
+                               [-2.0, 10.0, 16.0, 26.0, 30.0, 38.0])
+    np.testing.assert_allclose(found.to_probe(np.array([-2.0, 16.0, 26.0, 38.0])), [0.0, 15.0, 25.0, 40.0])
+
+
+def test_a_wave_that_starts_late_and_ends_early_places_the_rest_by_its_rate():
+    """Twenty minutes without it at either end: the rate is measured over more than one knot's 10 s, whose own error
+    (about 1 ppm) would be 1 ms by the file's start."""
+    probe = _fast(80.0)
+    edges = tuple(_without(side, 2400.0, 1e9) for side in _wave(3600.0, probe, phase_s=1200.35))
+    found, drift_ppm, _ = build(pair(*edges), 3600.0 * (1 + 80e-6))
+    assert _worst_s(found, probe, 3600.0) <= 0.1e-3
+    assert drift_ppm == pytest.approx(80.0, abs=0.1)
+
+
+@pytest.mark.parametrize("ppm", [10.0, 200.0])
+def test_a_gap_is_crossed_in_a_straight_line(ppm):
+    probe, ni = _wave(3600.0, _fast(ppm))
+    found, _, residual_us = build(pair(probe, _without(ni, 1000.2, 1600.2)), 3600.0 * (1 + ppm * 1e-6))
+    assert _worst_s(found, _fast(ppm), 3600.0) <= 50e-6
+    assert residual_us <= 60.0
+    assert not np.any((found.ni_s > 1000.5) & (found.ni_s < 1600.0))
+
+
+def test_a_few_edges_between_two_gaps_are_one_knot():
+    probe, ni = _wave(900.0, _fast(50.0))
+    broken = _without(_without(ni, 300.1, 400.1), 402.1, 500.1)  # four edges are left between them
+    found, _, _ = build(pair(probe, broken), 900.0)
+    assert np.sum((found.ni_s > 301.0) & (found.ni_s < 499.0)) == 1
+    assert _worst_s(found, _fast(50.0), 900.0) <= 50e-6
+
+
+def test_a_recording_of_a_few_seconds_has_a_map():
+    found, drift_ppm, _ = build(pair(*_wave(6.0, _fast(100.0))), 6.0006)
+    assert len(found.probe_s) >= 2
+    assert _worst_s(found, _fast(100.0), 6.0) <= 60e-6
+    assert drift_ppm == pytest.approx(100.0, abs=30.0)
+
+
+def test_the_residual_is_the_worst_edges():
+    """A probe that loses 2 ms of samples: the map crosses the step in a line, and the residual says so."""
+    def probe_time(ni_s):
+        return ni_s - np.where(ni_s > 300.0, 2e-3, 0.0)
+
+    _, _, residual_us = build(pair(*_wave(600.0, probe_time)), 600.0)
+    assert 500.0 < residual_us <= 2100.0
+
+
+@pytest.mark.parametrize("duration_s", [0.0, 30.0, HOURS_8])
+def test_the_headers_alone_say_the_two_clocks_are_one(duration_s):
+    found = from_headers(duration_s)
+    times = np.array([-1.0, 0.0, 12.5, HOURS_8])
+    assert len(found.probe_s) == len(found.ni_s) == 2
+    assert np.array_equal(found.to_ni(times), times) and np.array_equal(found.to_probe(times), times)
+
+
+@pytest.mark.parametrize("probe_s, ni_s", [
+    ([0.0, 1.0, 1.0], [0.0, 1.0, 2.0]), ([0.0, 1.0, 2.0], [0.0, 1.0, 0.5]), ([0.0], [0.0]), ([0.0, 1.0], [0.0]),
+    ([0.0, np.nan], [0.0, 1.0]),
+])
+def test_knots_that_do_not_go_forward_are_no_map(probe_s, ni_s):
+    with pytest.raises(ValueError, match="knots"):
+        ClockMap(np.array(probe_s), np.array(ni_s))

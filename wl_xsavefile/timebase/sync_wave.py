@@ -170,3 +170,97 @@ def _agreeing(probe_s: np.ndarray, ni_s: np.ndarray) -> tuple[np.ndarray, np.nda
     agrees[_NEIGHBOURS:] |= np.abs(level[_NEIGHBOURS:] - middles[:-1]) <= _AGREE_S
     agrees[:-_NEIGHBOURS] |= np.abs(level[:-_NEIGHBOURS] - middles[1:]) <= _AGREE_S
     return probe_s[agrees], ni_s[agrees]
+
+
+#: How far apart the map's knots are, and how far around each one its line reaches.
+KNOT_S = 10.0
+
+# Before the first pair and after the last the map goes on at the rate of this much of the wave beside it. The rate
+# between two knots is good to about 1 ppm, which over 20 minutes without the wave would be 1 ms.
+_END_RATE_S = 300.0
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class ClockMap:
+    """What the NI card's clock read when the probe's read something else: a line from each knot to the next, and
+    outside them the nearest line, continued. Both in seconds of their own file."""
+
+    probe_s: np.ndarray
+    ni_s: np.ndarray
+
+    def __post_init__(self) -> None:
+        rising = all(np.all(np.diff(knots) > 0) for knots in (self.probe_s, self.ni_s))
+        if len(self.probe_s) != len(self.ni_s) or len(self.probe_s) < 2 or not rising:
+            raise ValueError(f"a clock's map needs two knots or more, each later than the one before on both clocks: "
+                             f"got {len(self.probe_s)} on the probe and {len(self.ni_s)} on the NI card")
+
+    def to_ni(self, probe_s: np.ndarray) -> np.ndarray:
+        """The NI file's seconds at the probe file's."""
+        return _along(self.probe_s, self.ni_s, probe_s)
+
+    def to_probe(self, ni_s: np.ndarray) -> np.ndarray:
+        """The probe file's seconds at the NI file's."""
+        return _along(self.ni_s, self.probe_s, ni_s)
+
+
+def _along(knots: np.ndarray, values: np.ndarray, wanted: np.ndarray) -> np.ndarray:
+    wanted = np.asarray(wanted, dtype=float)
+    line = np.clip(np.searchsorted(knots, wanted, side="right") - 1, 0, len(knots) - 2)
+    rates = np.diff(values) / np.diff(knots)
+    return values[line] + (wanted - knots[line]) * rates[line]
+
+
+def from_headers(duration_s: float) -> ClockMap:
+    """The map of a probe without the wave: its file and the NI card's start together and both keep the rate that
+    their headers give. Nothing says how wrong that is."""
+    ends = np.array([0.0, duration_s if duration_s > 0 else 1.0])
+    return ClockMap(ends, ends.copy())
+
+
+def build(paired: Paired, duration_s: float) -> tuple[ClockMap, float, float]:
+    """The map from `paired`, for a probe file of `duration_s`; the probe's mean rate against the NI card's, in ppm,
+    positive where the probe counts more seconds; and the largest distance of an edge from the map, in microseconds.
+
+    An edge is known only to a sample, so a knot is not an edge but the value there of a line through the edges within
+    `KNOT_S` of it. Across a gap in the wave the map is one straight line. The file's own ends are knots as well,
+    placed by the rate of the wave next to them."""
+    # Lines are fitted to the offset, which is small, and not to the times, whose squares would cost digits.
+    probe_s, offset_s = paired.probe_s, paired.probe_s - paired.ni_s
+    knots = []
+    for start, stop in _stretches(probe_s):
+        first_s, last_s = probe_s[start], probe_s[stop - 1]
+        if last_s - first_s < KNOT_S and stop - start < len(probe_s):
+            # Too short for a rate of its own. The mean is on the line whatever the rate is.
+            knots.append((np.mean(probe_s[start:stop]), np.mean(offset_s[start:stop])))
+            continue
+        for at_s in np.linspace(first_s, last_s, max(2, int(np.ceil((last_s - first_s) / KNOT_S)) + 1)):
+            near = slice(np.searchsorted(probe_s, at_s - KNOT_S), np.searchsorted(probe_s, at_s + KNOT_S, "right"))
+            knots.append((at_s, _line(probe_s[near], offset_s[near], at_s)[0]))
+    at, offsets = np.array(knots).T
+    mean_rate = (at[-1] - at[0]) / ((at[-1] - offsets[-1]) - (at[0] - offsets[0]))
+
+    if at[0] > 0.0:
+        near = probe_s <= probe_s[0] + _END_RATE_S
+        _, rate = _line(probe_s[near], offset_s[near], at[0])
+        at, offsets = np.insert(at, 0, 0.0), np.insert(offsets, 0, offsets[0] - rate * at[0])
+    if at[-1] < duration_s:
+        near = probe_s >= probe_s[-1] - _END_RATE_S
+        _, rate = _line(probe_s[near], offset_s[near], at[-1])
+        at, offsets = np.append(at, duration_s), np.append(offsets, offsets[-1] + rate * (duration_s - at[-1]))
+
+    found = ClockMap(at, at - offsets)
+    residual_s = np.max(np.abs(found.to_ni(probe_s) - paired.ni_s))
+    return found, float((mean_rate - 1.0) * 1e6), float(residual_s * 1e6)
+
+
+def _stretches(times_s: np.ndarray) -> list[tuple[int, int]]:
+    """`(start, stop)` of each run of `times_s` without a gap longer than `KNOT_S`."""
+    ends = [0, *(np.flatnonzero(np.diff(times_s) > KNOT_S) + 1).tolist(), len(times_s)]
+    return list(zip(ends[:-1], ends[1:], strict=True))
+
+
+def _line(x: np.ndarray, y: np.ndarray, at: float) -> tuple[float, float]:
+    """The least-squares line through `(x, y)`: its value at `at`, and its slope."""
+    middle = np.mean(x)
+    slope = np.sum((x - middle) * (y - np.mean(y))) / np.sum((x - middle) ** 2)
+    return float(np.mean(y) + slope * (at - middle)), float(slope)
