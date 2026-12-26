@@ -1591,6 +1591,27 @@ def _ni_lines(since: datetime.datetime, prefix: str = DEFAULT_PREFIX) -> tuple[l
     return missing, settings, clocks
 
 
+def _preprocessing_lines(since: datetime.datetime, prefix: str = DEFAULT_PREFIX) -> list[str]:
+    """Each probe, segment and band of a session landed since `since` whose bad channels could not be looked for, and
+    why (`ephys.Preprocessing.problem`). A row that no longer holds, since a person chose other parameters, is left
+    out. Every column read is one its table requires, so no row lacks a part of its line."""
+    from wl_xsavefile.schema import ephys, ingest
+
+    ephys.activate(prefix=prefix)
+    rows = ((ephys.Preprocessing & "problem != ''") * ephys.ProbeInsertion.proj("probe_serial")
+            * (ingest.Ingestion & f"ingested_at > '{since:%Y-%m-%d %H:%M:%S}'").proj("session_dir")).to_dicts(
+        order_by=("subject", "session_datetime", "insertion_number", "segment_id", "band", "paramset_idx"))
+    lines = []
+    for row in rows:
+        held = ephys.held_preprocessing(row, row["band"])
+        if held is not None and held["paramset_idx"] != row["paramset_idx"]:
+            continue
+        lines.append(f"- `{Path(row['session_dir']).name}` — `{row['subject']}` @ "
+                     f"{row['session_datetime']:%Y-%m-%d %H:%M} — probe {row['probe_serial']} (insertion "
+                     f"{row['insertion_number']}) in {row['segment_id']}, {row['band']} band: {row['problem']}")
+    return lines
+
+
 def _eye_waived(since: datetime.datetime) -> list[str]:
     """Each eye waiver given since `since`: what was waived, by whom, when and
     why, as `_landed_without` says of a landing."""
@@ -2112,6 +2133,10 @@ def build_report(
               *(ni_settings or ["- none"])]
     lines += ["", f"## Probe clocks to check ({_NI_WINDOW_DAYS} days) — {len(probe_clocks)}", "",
               *(probe_clocks or ["- none"])]
+    # Design spec `2026-12-25-neural-signals-design.md` section 3.
+    unfiltered = _preprocessing_lines(landing.to_naive_utc(at - datetime.timedelta(days=_NI_WINDOW_DAYS)), prefix)
+    lines += ["", f"## Probes that cannot be filtered ({_NI_WINDOW_DAYS} days) — {len(unfiltered)}", "",
+              *(unfiltered or ["- none"])]
 
     restarts = _syncbox_restarts(prefix)
     lines += ["", f"## Sync box restarts — {len(restarts)}", ""]

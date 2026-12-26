@@ -16,14 +16,20 @@ or on fetch -- measured at 31,488 float32 values becoming 488 bytes.
 
 from __future__ import annotations
 
+import datetime
 import re
+from typing import TYPE_CHECKING, Literal
 
 import datajoint as dj
 import numpy as np
 
 from wl_xsavefile.ephys import geometry
+from wl_xsavefile.ephys.params import MODELS, checked
 from wl_xsavefile.schema import DEFAULT_PREFIX, core, paramset, pipeline, request
 from wl_xsavefile.timebase.sync_wave import ClockMap
+
+if TYPE_CHECKING:
+    from spikeinterface.core import BaseRecording
 
 schema = dj.Schema()
 
@@ -460,6 +466,209 @@ def _clock_key(key: dict) -> dict:
     return {name: key[name] for name in ProbeClock.primary_key}
 
 
+#: `ParamSet.paramset_type` of the parameters each band is filtered by.
+_PREPROCESSING_TYPE = {"ap": "preprocessing_ap", "lf": "preprocessing_lf"}
+_BAND_OF = {paramset_type: band for band, paramset_type in _PREPROCESSING_TYPE.items()}
+
+
+@schema
+class PreprocessingChoice(dj.Manual):
+    definition = """
+    # A person's parameters for one probe in one segment, in place of the
+    # default set: another threshold, or their own label for a channel.
+    # `choose_preprocessing` writes it. Key: (subject, session_datetime,
+    # insertion_number, system, segment_id, paramset_type, paramset_idx).
+    #
+    # `band` is below the divider, as the type of the parameter set decides
+    # it; `insert` refuses another. The newest choice of a band holds
+    # (`held_preprocessing`), by `chosen_at` and not by the set's index: an
+    # older set may be chosen again.
+    -> SegmentConfig
+    -> paramset.ParamSet
+    ---
+    band      : enum('ap','lf')
+    chosen_at : datetime(6)  # naive UTC
+    """
+
+    def insert(self, rows, **kwargs):
+        """Refuse a band that is not the parameter set's: the AP chain's thresholds would be recorded for the LF
+        band."""
+        rows = list(rows)
+        for row in rows:
+            if _BAND_OF.get(row["paramset_type"]) != row["band"]:
+                raise dj.DataJointError(f"a {row['paramset_type']} parameter set is not for the {row['band']} band")
+        super().insert(rows, **kwargs)
+
+
+@schema
+class Preprocessing(dj.Computed):
+    definition = """
+    # Which channels of one probe were bad in one segment, and what the
+    # filters do about each (design spec 2026-12-25-neural-signals-design.md
+    # section 3). The filtered samples are not kept: `filtered_recording`
+    # makes them again from this row. Key: (subject, session_datetime,
+    # insertion_number, system, segment_id, paramset_type, paramset_idx).
+    #
+    # A row for each band by its default parameters, and one more for each
+    # PreprocessingChoice. Which of them holds is `held_preprocessing`'s to say.
+    #
+    # With a `problem` there are no channels, and nothing can be made of the
+    # probe by these parameters. The other band and the other probes have rows
+    # of their own.
+    -> SegmentConfig
+    -> paramset.ParamSet
+    ---
+    band         : enum('ap','lf')
+    problem = '' : varchar(255)  # why no channel was looked at, cut to fit
+    software     : varchar(64)   # SpikeInterface's version
+    """
+
+    class Channel(dj.Part):
+        definition = """
+        # One electrode. Key: (..., paramset_idx, electrode_config_hash,
+        # probe_type, electrode).
+        -> master
+        -> ElectrodeConfig.Electrode
+        ---
+        label        : enum('good','dead','noise','out')  # out: of the brain
+        interpolated : bool  # its samples are its neighbours', not its own
+        overridden   : bool  # the label is a person's
+        """
+
+    @property
+    def key_source(self):
+        """Every probe the link stage placed, by the default parameters of each band and by each choice made for it.
+        Without the defaults registered, which a daemon pass does first, the choices alone."""
+        from wl_xsavefile.schema import ingest
+
+        every = SegmentConfig.proj() * paramset.ParamSet.proj()
+        return (every & [_default_sets(), PreprocessingChoice.proj()]) & ingest.Ingestion.proj()
+
+    # Three-part make, as `timebase.SessionClock`'s: finding the bad channels reads files for seconds, outside any
+    # transaction. DataJoint then runs `make_fetch` again and refuses the row if what it read has changed, as when
+    # another daemon's link stage moved the insertion to another probe in between.
+
+    def make_fetch(self, key: dict) -> tuple:
+        """The session's folder, the probe's stream (None for an Intan), its electrode set and their sites, and the
+        parameters."""
+        from wl_xsavefile.schema import ingest
+
+        session_dir = (ingest.Ingestion & {k: key[k] for k in pipeline.Session.primary_key}).fetch1("session_dir")
+        config = (SegmentConfig & {k: key[k] for k in SegmentConfig.primary_key}).fetch1()
+        electrodes = {k: config[k] for k in ElectrodeConfig.primary_key}
+        stream = None
+        if key["system"] == "spikeglx":
+            serial = (ProbeInsertion & {k: key[k] for k in ProbeInsertion.primary_key}).fetch1("probe_serial")
+            stream = (ProbeCensus.Probe & {k: key[k] for k in ProbeCensus.primary_key}
+                      & {"probe_serial": serial}).fetch1("stream")
+        sites = ((ElectrodeConfig.Electrode & electrodes) * ProbeType.Electrode).to_dicts(order_by="electrode")
+        params = (paramset.ParamSet & {k: key[k] for k in paramset.ParamSet.primary_key}).fetch1("params")
+        return session_dir, stream, electrodes, sites, params
+
+    def make_compute(self, key: dict, session_dir: str, stream: str | None, electrodes: dict, sites: list[dict],
+                     params: dict) -> tuple:
+        """The problem or the channels (`ephys/preprocessing.py::look`). A fault of this probe's files, or of the
+        parameters, is its row's; files that are gone and every fault of the machine raise and leave none."""
+        from pathlib import Path
+
+        from wl_xsavefile.ephys.preprocessing import look
+
+        problem, channels = look(Path(session_dir) / key["system"] / key["segment_id"], key["system"], stream,
+                                 _BAND_OF[key["paramset_type"]], sites, MODELS[key["paramset_type"]](**params))
+        return problem, [{**key, **electrodes, **channel} for channel in channels]
+
+    def make_insert(self, key: dict, problem: str, channels: list[dict]) -> None:
+        from spikeinterface import __version__
+
+        self.insert1({**key, "band": _BAND_OF[key["paramset_type"]], "problem": problem[:255],
+                      "software": __version__})
+        self.Channel.insert(channels)
+
+
+def _default_params() -> dict[str, dict]:
+    """Each band's default parameters, by type. They are every probe's, so they may not label a channel."""
+    defaults = {paramset_type: checked(paramset_type, {}) for paramset_type in _BAND_OF}
+    for paramset_type, params in defaults.items():
+        if params["labels"]:
+            raise ValueError(f"the default {paramset_type} parameters label channels, and they are for every probe")
+    return defaults
+
+
+def _default_sets():
+    """The registered default sets, as a query: found by what they hold, since an index says nothing."""
+    return paramset.ParamSet.proj() & (paramset.ParamSet & [
+        {"paramset_type": paramset_type, "param_hash": paramset.content_hash(params)}
+        for paramset_type, params in _default_params().items()])
+
+
+def register_default_paramsets() -> dict[str, int]:
+    """The default parameters of each band, which `Preprocessing.key_source` waits for, by type."""
+    return {paramset_type: paramset.register(paramset_type, params)
+            for paramset_type, params in _default_params().items()}
+
+
+def choose_preprocessing(key: dict, band: Literal["ap", "lf"], params: dict) -> dict:
+    """Have one probe in one segment (`key`, a `SegmentConfig`) filtered by a person's `params` in `band` from now on.
+    What they leave out is as in the default set. The next daemon pass looks at the channels again. Returns the key of
+    the `Preprocessing` row it will write.
+
+    Called outside any transaction, as `paramset.register` must be."""
+    paramset_type = _PREPROCESSING_TYPE[band]
+    where = {**{k: key[k] for k in SegmentConfig.primary_key}, "paramset_type": paramset_type,
+             "paramset_idx": paramset.register(paramset_type, params)}
+    row = {**where, "band": band, "chosen_at": datetime.datetime.now(datetime.UTC).replace(tzinfo=None)}
+    if PreprocessingChoice & where:
+        PreprocessingChoice.update1(row)
+    else:
+        PreprocessingChoice.insert1(row)
+    return where
+
+
+def held_preprocessing(key: dict, band: Literal["ap", "lf"]) -> dict | None:
+    """**Which `Preprocessing` row holds** for one probe in one segment (`key`, a `SegmentConfig`): the newest choice a
+    person made for the band, or the default set. Every later piece asks here and no other way.
+
+    The key of that row, which may have a `problem`, or not be written yet: another row must not be used for it. None
+    where there is no choice and no daemon pass has registered the default set."""
+    where = {k: key[k] for k in SegmentConfig.primary_key}
+    chosen = (PreprocessingChoice & where & {"band": band}).keys(order_by=("chosen_at DESC", "paramset_idx DESC"),
+                                                                 limit=1)
+    if chosen:
+        return chosen[0]
+    default = (_default_sets() & {"paramset_type": _PREPROCESSING_TYPE[band]}).keys()
+    return {**where, **default[0]} if default else None
+
+
+def channels_not_looked_at(session_key: dict) -> int:
+    """How many rows `Preprocessing` still owes the session, each of which needs its raw files."""
+    placed = len(SegmentConfig & session_key)
+    # Without the default sets `key_source` names none of theirs. They are owed all the same.
+    unregistered = len(_BAND_OF) - len(_default_sets())
+    return placed * unregistered + len((Preprocessing().key_source & session_key) - Preprocessing)
+
+
+def filtered_recording(key: dict) -> BaseRecording:
+    """The filtered samples of one probe in one segment in one band, in float32 microvolts, by the row `key` names
+    (`held_preprocessing` gives it): worked out from the raw files when they are read. Raises ValueError where the row
+    has a `problem`."""
+    from pathlib import Path
+
+    from wl_xsavefile.ephys.chain import Labels, filtered
+    from wl_xsavefile.ephys.preprocessing import open_segment
+
+    where = {k: key[k] for k in Preprocessing.primary_key}
+    band, problem = (Preprocessing & where).fetch1("band", "problem")
+    if problem:
+        raise ValueError(f"nothing can be made of the {band} band of {where['segment_id']}: {problem}")
+    session_dir, stream, _electrodes, sites, params = Preprocessing().make_fetch(where)
+    recording = open_segment(Path(session_dir) / where["system"] / where["segment_id"], where["system"], stream, band,
+                             sites)
+    found = {row["electrode"]: row for row in (Preprocessing.Channel & where).to_dicts()}
+    rows = [found[electrode] for electrode in recording.get_property("electrode").tolist()]
+    return filtered(recording, MODELS[where["paramset_type"]](**params), Labels(
+        recording.channel_ids.tolist(), [row["label"] for row in rows], [bool(row["interpolated"]) for row in rows]))
+
+
 @schema
 class ClusterQualityLabel(dj.Lookup):
     definition = """
@@ -785,7 +994,9 @@ def link_insertions(session_key: dict) -> int:
     neither a report nor a placed position was made some other way and is left
     alone. A link taken back is deleted with `delete_quick`, which does not
     cascade: an insertion that something downstream already points at -- a
-    sort -- raises instead of taking the sort with it."""
+    sort -- raises instead of taking the sort with it. What `Preprocessing`
+    found is another matter: a link that changes takes it along, and the next
+    pass looks at the other probe (`_forget_preprocessing`)."""
     reports = {int(r["insertion_number"]): r for r in (InsertionReport & session_key).to_dicts()}
     positions = {int(p["insertion_number"]): p for p in (core.PlacedPosition & session_key).to_dicts()}
     times = {(row["system"], row["segment_id"]): (row["start_s"], row["end_s"])
@@ -809,6 +1020,7 @@ def link_insertions(session_key: dict) -> int:
         for number in (ProbeInsertion & session_key).to_arrays("insertion_number"):
             if int(number) in numbered and int(number) not in want:
                 where = {**session_key, "insertion_number": int(number)}
+                _forget_preprocessing(where)
                 (SegmentConfig & where).delete_quick()
                 (InsertionLocation & where).delete_quick()
                 (ProbeInsertion & where).delete_quick()
@@ -840,9 +1052,12 @@ def _link(where: dict, serial: str, report: dict | None, segments: dict) -> int:
             return
         changed = True
 
+    linked = (ProbeInsertion & where).to_dicts()
+    if linked and linked[0]["probe_serial"] != serial:
+        # Two probes may have the same sites, and `SegmentConfig` then stays as it is.
+        _forget_preprocessing(where)
     settle(ProbeInsertion,
-           {**where, "probe_serial": serial, "trajectory_id": report["trajectory_id"] if report else None},
-           (ProbeInsertion & where).to_dicts())
+           {**where, "probe_serial": serial, "trajectory_id": report["trajectory_id"] if report else None}, linked)
     aim = None if report is None or report["target_area"] is None else {
         **where, "area": report["target_area"], "atlas": report["target_atlas"],
         "atlas_level": report["target_atlas_level"]}
@@ -852,8 +1067,27 @@ def _link(where: dict, serial: str, report: dict | None, segments: dict) -> int:
         want = None if segment not in segments else {
             **where, "system": segment[0], "segment_id": segment[1],
             "electrode_config_hash": segments[segment][0], "probe_type": segments[segment][1]}
+        if segment in have and (want is None or any(have[segment][name] != want[name] for name in want)):
+            _forget_preprocessing({**where, "system": segment[0], "segment_id": segment[1]})
         settle(SegmentConfig, want, [have[segment]] if segment in have else [])
     return int(changed)
+
+
+def _forget_preprocessing(where: dict) -> None:
+    """Remove what `Preprocessing` found under a link that is about to change: it is of the probe linked until now.
+
+    **A person's choice stops the change instead.** It names channels of that probe, or thresholds for it, so under
+    another it would be false, and it is not a stage's to throw away. It raises, on every pass, until the person has
+    deleted the choice or the correction is taken back."""
+    chosen = (PreprocessingChoice & where).to_dicts(order_by=("segment_id", "band"))
+    if chosen:
+        first = chosen[0]
+        raise ValueError(
+            f"insertion {where['insertion_number']}'s link to its probe is to change, and a person has chosen "
+            f"parameters for the probe as it is linked now: {len(chosen)} PreprocessingChoice row(s), the first for the "
+            f"{first['band']} band of {first['segment_id']}. Delete them if the correction is right")
+    (Preprocessing.Channel & where).delete_quick()
+    (Preprocessing & where).delete_quick()
 
 
 class EmptyElectrodeIntersection(dj.DataJointError):

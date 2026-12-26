@@ -43,6 +43,9 @@ TIME_CHUNK = 16_000_000
 
 _RHS_AMPLIFIER = "amplifier.dat"
 _RHS_TIME = "time.dat"
+_RHS_STIM = "stim.dat"
+#: The bits of a stimulation word that hold the size of the current. The rest say its sign and what the amplifiers did.
+_RHS_STIM_CURRENT = 0x00FF
 # Neo's name for them, among the header's other channels.
 _RHS_AMPLIFIER_SIGNAL_TYPE = 0
 
@@ -312,3 +315,18 @@ def _check_intan_samples(rhs_dir: Path, n_channels: int) -> None:
         jumps = np.flatnonzero(np.diff(numbers[start:start + TIME_CHUNK + 1]) != 1)
         if len(jumps):
             raise Unreadable(f"{time.name}: samples are missing before sample {start + int(jumps[0]) + 1}")
+
+
+def stimulated(rhs_dir: Path) -> bool:
+    """Whether the Intan recording in `rhs_dir` passed current through any channel. One that did not has its whole
+    `stim.dat` read. Raises Unreadable where that is missing or cut, since it is then not known."""
+    stim = Path(rhs_dir) / _RHS_STIM
+    try:
+        size = stim.stat().st_size
+    except FileNotFoundError as exc:
+        raise Unreadable(f"{stim.name} is missing, so it is not known whether the Intan stimulated") from exc
+    if size == 0 or size % 2:
+        raise Unreadable(f"{stim.name}: {size} bytes are not whole samples, so it was cut short")
+    words = np.memmap(stim, dtype="<u2", mode="r")
+    return any(bool(np.any(words[start:start + TIME_CHUNK] & _RHS_STIM_CURRENT))
+               for start in range(0, len(words), TIME_CHUNK))

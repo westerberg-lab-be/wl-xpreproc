@@ -53,6 +53,10 @@ class NothingLeft(ValueError):
     """A recording without one good channel, of which nothing can be made."""
 
 
+class NoSuchChannel(ValueError):
+    """A person's label for a channel that the recording does not have."""
+
+
 @dataclass(frozen=True)
 class Labels:
     """What each channel of a recording is, in the recording's order: "good", "dead", "noise" or "out" (of the brain),
@@ -97,7 +101,7 @@ def find_labels(recording: BaseRecording, params: PreprocessingApParams | Prepro
         numbers = recording.get_property("channel").tolist()
         for channel, said in params.labels.items():
             if channel not in numbers:
-                raise ValueError(f"the parameters label channel {channel}, which this recording does not have")
+                raise NoSuchChannel(f"the parameters label channel {channel}, which this recording does not have")
             label[numbers.index(channel)] = said
     bad = np.isin(label, _BAD)
     interpolated = np.zeros(len(label), dtype=bool)

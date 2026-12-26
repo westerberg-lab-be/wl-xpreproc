@@ -251,10 +251,20 @@ def _computed_tables() -> list:
         # `key_source` is that table's rows, so above it a session's first
         # pass would name no key and its fits would wait a whole pass.
         main_sequence.SaccadeMainSequence,
-        # Last: it counts segments and rejections, so it must run after
-        # whatever produces them or it records a session as cleaner than it is.
+        # Last of the pass's first round: it counts segments and rejections,
+        # so it must run after whatever produces them or it records a session
+        # as cleaner than it is.
         timebase.TimingProvenance,
+        # Populated on its own, after the link stage: see `_AFTER_THE_LINKS`.
+        ephys.Preprocessing,
     ]
+
+
+# The stages of `_computed_tables()` that `run_once` leaves until
+# `_link_stage` has run. `Preprocessing` is keyed on `ephys.SegmentConfig`,
+# which that stage writes from this pass's own census, so in the loop with the
+# others a session's bad channels would wait a whole pass.
+_AFTER_THE_LINKS = (ephys.Preprocessing,)
 
 
 # `dj.Computed` tables deliberately kept OUT of `_computed_tables()`, as
@@ -296,7 +306,7 @@ _COMPUTED_TABLES_EXEMPT: frozenset[str] = frozenset()
 # *True when written; since the probes design (2026-09-30) `ephys` also
 # declares one `dj.Computed`, `ProbeCensus`, so it now owns a `~jobs` table
 # and is in `_computed_tables()` as a stage. Two since 2026-12-25, with
-# `ProbeClock`.*
+# `ProbeClock`, and three since 2026-12-26, with `Preprocessing`.*
 #
 # It stays a written list rather than a `pkgutil` sweep because the outbound
 # guardrail bans `importlib` inside `wl_xsavefile/` (its ruling is recorded in
@@ -437,7 +447,8 @@ def activate_all(prefix: str = DEFAULT_PREFIX) -> None:
 # function and fails if one is missing here. `detect`'s own omission -- from
 # production entirely, not merely from a list -- is finding H1, and this
 # tuple exists so the second such module cannot repeat it silently.
-_PARAMSET_MODULES: tuple[tuple[str, object], ...] = (("detect", detect), ("main_sequence", main_sequence))
+_PARAMSET_MODULES: tuple[tuple[str, object], ...] = (
+    ("detect", detect), ("main_sequence", main_sequence), ("ephys", ephys))
 
 
 def register_default_paramsets() -> dict[str, dict[str, int]]:
@@ -479,7 +490,9 @@ def register_default_paramsets() -> dict[str, dict[str, int]]:
     declared yet" and a human declares it. `detect` is this project's first
     `dj.Computed` in `_computed_tables()` gated on a `ParamSet` row
     existing, so it is the first stage that can be gated shut by an absent
-    row without anyone being told.
+    row without anyone being told. *True when written; since 2026-12-26
+    `ephys.Preprocessing` is another, and `ephys` registers its two defaults
+    here. Its three manual tables are as they were.*
 
     **Idempotent, and that is a property of `paramset.register` rather than
     a claim made here**: it is keyed by content hash and returns the
@@ -1195,7 +1208,8 @@ def run_once(
     populated += built
     errors.extend(event_errors)
 
-    for table in _computed_tables():
+    def stage(table) -> None:
+        nonlocal populated
         # Re-read before every stage, not once per pass: a pass can run for
         # hours, and a `wlxsf reclaim` committing part-way through must be
         # seen by the next stage rather than the next pass. It is one small
@@ -1211,6 +1225,11 @@ def run_once(
         except Exception as exc:  # a failing stage must not stop the others
             errors.append(f"{table.__name__}: {exc}")
 
+    tables = _computed_tables()
+    for table in tables:
+        if table not in _AFTER_THE_LINKS:
+            stage(table)
+
     # After the loop, whose census and `ClockReference` it reads, and before
     # the link stage, the listing and the NWB stages, which read its montages
     # (plan decision D8).
@@ -1223,6 +1242,10 @@ def run_once(
     linked, link_errors = _link_stage()
     populated += linked
     errors.extend(link_errors)
+
+    for table in tables:
+        if table in _AFTER_THE_LINKS:
+            stage(table)
 
     # After the link stage and the computed tables, whose census, timing and
     # segments it reads. Under its own lock: it is `GET /sessions`' one

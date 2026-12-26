@@ -117,10 +117,12 @@ def test_preprocessing_parameters_are_checked_before_they_are_registered(ps):
     """A misspelt `refrence_mode` would register, and run the default reference under a row that says otherwise
     (design spec `2026-08-26-phase-2b2-reader-and-chain-design.md` section 8.3)."""
     for paramset_type in ("preprocessing_ap", "preprocessing_lf"):
+        # Another file's daemon passes, in the same database, have registered the defaults.
+        before = len(ps.ParamSet & {"paramset_type": paramset_type})
         for params in ({"refrence_mode": "none"}, {"reference_mode": "medain"}):
             with pytest.raises(ValueError, match="refrence_mode|reference_mode"):
                 ps.register(paramset_type, params)
-        assert len(ps.ParamSet & {"paramset_type": paramset_type}) == 0
+        assert len(ps.ParamSet & {"paramset_type": paramset_type}) == before
 
 
 def test_a_preprocessing_default_is_one_set_however_it_is_written(ps):

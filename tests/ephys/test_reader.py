@@ -21,7 +21,7 @@ from tests.ephys.recorded_run import (
     write_run,
 )
 from wl_xsavefile.ephys.geometry import electrode_rows
-from wl_xsavefile.ephys.reader import SitesDisagree, Unreadable, check_sites, open_intan, open_probe
+from wl_xsavefile.ephys.reader import SitesDisagree, Unreadable, check_sites, open_intan, open_probe, stimulated
 
 BITS = np.random.default_rng(3).integers(-200, 200, (3000, N_READOUT))
 
@@ -324,6 +324,29 @@ def test_an_intan_header_that_is_none_is_unreadable(rhs):
     (rhs / "info.rhs").write_bytes(b"not a header at all")
     with pytest.raises(Unreadable, match="info.rhs"):
         open_intan(rhs)
+
+
+def test_whether_an_intan_stimulated_is_read_from_its_currents(rhs, monkeypatch):
+    """The amplifiers' own bits, which are set without a current too, say nothing of it."""
+    from wl_xsavefile.ephys import reader
+
+    # So that no current is in the first piece.
+    monkeypatch.setattr(reader, "TIME_CHUNK", 1000)
+    words = np.fromfile(rhs / "stim.dat", dtype="<u2")
+    assert not np.any(words[:1000]) and stimulated(rhs)
+    (words & 0xFF00).tofile(rhs / "stim.dat")
+    assert np.any(words & 0xFF00) and not stimulated(rhs)
+
+
+@pytest.mark.parametrize("damage", ["gone", "empty", "odd"])
+def test_an_intan_that_does_not_say_whether_it_stimulated_is_unreadable(rhs, damage):
+    stim = rhs / "stim.dat"
+    if damage == "gone":
+        stim.unlink()
+    else:
+        stim.write_bytes(b"" if damage == "empty" else b"abc")
+    with pytest.raises(Unreadable, match="stim.dat"):
+        stimulated(rhs)
 
 
 # -- cost ------------------------------------------------------------------------------------------------------------
