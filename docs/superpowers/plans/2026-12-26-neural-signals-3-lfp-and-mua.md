@@ -123,3 +123,32 @@ names it.
 - [ ] Time and size for an hour of four probes of 384 channels on the workstation, beside the design's section 5.
 - [ ] Full suite once on the workstation; the reference-gated eye tests on the Mac; a fresh reviewer; merge by the standing
   approval.
+
+## State on 2026-12-26, and what Task 1 found for the rest
+
+Task 1 is done (`10d8d820`; 629 passed on its covering files; its tests were written beside the code, and 25 mutations stand in
+for seeing them fail). Tasks 2 to 5 are open. No single-process run was made yet.
+
+Rulings of Task 1: callers use `gaps.shortest(n_channels)`, 96 zero values in all, since three zero samples are ordinary noise
+on few channels. In a fill SpikeGLX sets bit 11 of the SY word and carries the neighbouring flags, and the synthetic files do so.
+
+**Task 2:**
+- Measured on scratch at 30 kHz, 10% of a step early / 1% reached at / half height: LFP 1.10 ms / 6.03 ms / on time; the whole
+  MUA chain 0.73 ms / 3.10 ms / on time for sparse spikes and 0.11 ms early for dense noise. Store the whole chain's figure.
+- SpikeGLX's zeros are a step as large as a channel's offset: at 1 mV, 11 uV (LFP) and 7 uV (MUA) are left just outside
+  `edge_ms`. So `gaps.bridged(recording, gaps)` draws a line across each gap in the raw samples before the chain, and the gap and
+  `edge_ms` on each side are still left out. `filtered_recording` needs a small split for it.
+- Check how `ingest/params.py` uses `MODELS` before registering `lfp` and `mua`: it refuses every type listed there.
+- Margins to try first: 10 periods of the lowest corner; 2 to 5 s of AP a piece; up to 4 threads. Speed and memory unmeasured.
+
+**Task 3:** `write` takes a function from sample to session time, so that gaps get times too. The pieces go to a temporary
+float32 file first, since the scale needs the largest value.
+
+**Task 4:**
+- `free_session` refuses a file in the session folder that is not in the archive, and archiving copies the whole folder. So the
+  signals go beside it and are removed when the session is freed.
+- After a restore the old rows would stand without files: freeing must remove the `Signal` rows too. `_forget_preprocessing` uses
+  `delete_quick`, so it removes `Signal` rows first.
+- Times go stale when a probe's clock is made again: a nullable foreign key to `ProbeClock` is untried.
+- By grep only `tests/schema/test_ephys.py` (lines 122 to 142) names `ephys.LFP` or `ephys.MUA`. Confirm that no live database
+  exists.
