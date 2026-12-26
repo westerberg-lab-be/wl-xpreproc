@@ -36,6 +36,9 @@ END_DIFFERENCE_S = 0.25
 #: How far from the map an edge may be before it is doubted, in microseconds. Both files know an edge to a sample, 33 us
 #: on a probe, and clocks do not jump: a larger distance is samples that one file lost or gained.
 RESIDUAL_US = 250.0
+#: The part of either file's edges that may be without a partner, where both have the wave, before the map is doubted.
+#: The lab's own number, not measured.
+UNPAIRED_SHARE = 0.05
 
 TERMINATION_WRONG = "ni_termination_not_nrse"
 TERMINATION_ABSENT = "ni_termination_not_stated"
@@ -49,7 +52,7 @@ CODES = (TERMINATION_WRONG, TERMINATION_ABSENT, RATE_WRONG, MISSING, CLOCK_UNCER
          WAVE_INTERRUPTED)
 
 #: What `probe_clock_problems` reads of an `ephys.ProbeClock` row.
-CLOCK_COLUMNS = ("method", "reason", "longest_gap_s", "end_difference_s", "residual_us_max")
+CLOCK_COLUMNS = ("method", "reason", "longest_gap_s", "end_difference_s", "residual_us_max", "unpaired_share")
 
 MISSING_WORDS = "the session has no nidq file: SpikeGLX's NI recording was never found"
 
@@ -100,6 +103,10 @@ def _doubts(row: Mapping) -> list[str]:
     if residual_us > RESIDUAL_US:
         doubts.append(f"an edge of the wave lies {residual_us / 1000:.1f} ms from where it puts it, as when a file "
                       "lost samples, so times on this probe may be wrong by that much")
+    if row["unpaired_share"] > UNPAIRED_SHARE:
+        doubts.append(f"{100 * row['unpaired_share']:.0f} % of the wave's edges in one file have no partner in the "
+                      "other where both have the wave, so a false edge may have been taken for a true one: times on "
+                      "this probe may be wrong by milliseconds, and nothing here says by how many")
     return doubts
 
 

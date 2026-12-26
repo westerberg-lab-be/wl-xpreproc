@@ -139,6 +139,7 @@ def test_a_probe_with_the_wave_is_placed_by_it(landed):
     (row,) = _rows(landed["minute"][1])
     assert (row["method"], row["reason"]) == ("wave", "")
     assert row["n_pairs"] >= 118 and (row["n_unpaired_probe"], row["n_unpaired_ni"]) == (0, 0)
+    assert row["unpaired_share"] == 0.0
     assert row["drift_ppm"] == pytest.approx(FAST_PPM, abs=1.0)
     assert 0 < row["residual_us_max"] < 60.0 and row["longest_gap_s"] == pytest.approx(0.5, abs=0.5)
     # The generator's NI file is longer by the session's own drift, a few ms.
@@ -170,7 +171,9 @@ def test_a_wave_that_stopped_shows_its_gap_to_the_files_end(landed):
     (row,) = _rows(landed["stopped"][1])
     assert row["method"] == "wave"
     assert row["longest_gap_s"] == pytest.approx(40.0, abs=1.5)
+    # More than half of the probe's edges have no partner, and nearly all of them come after the wave had gone.
     assert row["n_unpaired_probe"] > 70 and row["n_unpaired_ni"] <= 1
+    assert row["unpaired_share"] < 0.05
 
 
 @pytest.mark.parametrize(("name", "says"), [
@@ -182,7 +185,8 @@ def test_a_recording_without_the_wave_is_placed_by_its_headers_and_says_why(land
     (row,) = _rows(landed[name][1])
     assert row["method"] == "header" and says in row["reason"]
     assert row["n_pairs"] == 0
-    assert {row[name] for name in ("longest_gap_s", "end_difference_s", "drift_ppm", "residual_us_max")} == {None}
+    assert {row[name] for name in ("longest_gap_s", "unpaired_share", "end_difference_s", "drift_ppm",
+                                      "residual_us_max")} == {None}
     times = np.array([0.0, 12.5])
     assert np.array_equal(ephys.probe_clock(row).to_ni(times), times)
 

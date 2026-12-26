@@ -214,6 +214,7 @@ class ProbeClockFit:
     n_pairs: int = 0
     n_unpaired_probe: int = 0
     n_unpaired_ni: int = 0
+    unpaired_share: float | None = None
     longest_gap_s: float | None = None
     end_difference_s: float | None = None
     drift_ppm: float | None = None
@@ -249,7 +250,7 @@ def fit_probe_clock(nidq_bin: Path, stream: str) -> ProbeClockFit:
                              n_unpaired_probe=len(probe or ()), n_unpaired_ni=len(ni or ()))
     return ProbeClockFit(
         "wave", "", clock, n_pairs=len(paired.ni_s), n_unpaired_probe=paired.n_unpaired_probe,
-        n_unpaired_ni=paired.n_unpaired_ni,
+        n_unpaired_ni=paired.n_unpaired_ni, unpaired_share=paired.unpaired_share,
         longest_gap_s=sync_wave.longest_gap_s(paired, clock, duration_s, ni_duration_s),
         end_difference_s=sync_wave.end_difference_s(clock, duration_s, ni_duration_s),
         drift_ppm=drift_ppm, residual_us_max=residual_us_max)

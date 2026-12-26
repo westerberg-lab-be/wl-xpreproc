@@ -23,6 +23,11 @@ MAX_OFF_PERIODS = 0.25
 #: Fewer pairs than this are no wave. It is twice `_NEIGHBOURS`, the fewest that can all have neighbours on one side.
 MIN_PAIRS = 10
 
+#: The least part of either file's edges that must have a partner, of those where both have the wave. A few edges of
+#: anything, noise or a square of another rate, lie near the wave's by accident, and a line that bounces at every edge
+#: has two false edges for each true one.
+MIN_PAIRED_SHARE = 0.5
+
 # The walk's step, in periods. The offset is carried from one stretch to the next, so a stretch must be too short for
 # the drift inside it to matter: until the rate is known, 200 ppm over the 7.5 s from one stretch's middle to the
 # next one's end is 1.5 ms, less than half of the 5 ms that a doubled edge may be from its original.
@@ -71,17 +76,22 @@ class Paired:
     """The edges that both files have, in order: `probe_s[i]` and `ni_s[i]` are one edge.
 
     `longest_gap_s` is the longest stretch of the NI file without a pair, the one before the first pair included. What
-    follows the last pair is not, since how long the file goes on isn't known here: `longest_gap_s()` adds it."""
+    follows the last pair is not, since how long the file goes on isn't known here: `longest_gap_s()` adds it.
+
+    `unpaired_share` is the part of a file's edges that have no partner, of the file where it is larger, counted only
+    where both files have the wave."""
 
     probe_s: np.ndarray
     ni_s: np.ndarray
     n_unpaired_probe: int
     n_unpaired_ni: int
+    unpaired_share: float
     longest_gap_s: float
 
 
 def pair(probe: Edges, ni: Edges, period_s: float = 1.0) -> Paired:
-    """The edges of `probe` and `ni` that are the same edge of the wave. Raises `NoWave` below `MIN_PAIRS`.
+    """The edges of `probe` and `ni` that are the same edge of the wave. Raises `NoWave` below `MIN_PAIRS`,
+    and where fewer than `MIN_PAIRED_SHARE` of either file's edges have a partner.
 
     The walk goes through the probe's edges a stretch at a time, from the files' common start. It predicts each edge's
     place on the NI card from the offset and the rate found so far, and pairs it with the nearest of its own kind,
@@ -97,13 +107,40 @@ def pair(probe: Edges, ni: Edges, period_s: float = 1.0) -> Paired:
     if len(probe_s) < MIN_PAIRS:
         raise NoWave(f"both files have edges, and only {len(probe_s)} of them are the same wave's: {len(probe)} on the "
                      f"probe, {len(ni)} on the NI card, paired within {MAX_OFF_PERIODS * period_s:g} s")
+    unpaired = _unpaired_shares(probe, ni, probe_s, ni_s, period_s)
+    if low := [name for name, share in zip(("the probe", "the NI card"), unpaired, strict=True)
+               if 1.0 - share < MIN_PAIRED_SHARE]:
+        raise NoWave(f"fewer than half of {' and of '.join(f"{name}'s" for name in low)} edges are the other file's "
+                     f"too, where both have any: {len(probe_s)} pairs, {len(probe)} edges on the probe, {len(ni)} on "
+                     "the NI card, so one of the lines holds something else than the wave")
     return Paired(
         probe_s=probe_s,
         ni_s=ni_s,
         n_unpaired_probe=len(probe) - len(probe_s),
         n_unpaired_ni=len(ni) - len(ni_s),
+        unpaired_share=max(unpaired),
         longest_gap_s=float(np.max(np.diff(ni_s, prepend=0.0))),
     )
+
+
+def _unpaired_shares(probe: Edges, ni: Edges, probe_s: np.ndarray, ni_s: np.ndarray,
+                     period_s: float) -> tuple[float, float]:
+    """The part of the probe's edges, and of the NI card's, that have no partner, of those where both files have edges.
+
+    A wave that starts late in one file, stops early or goes away leaves the other's edges there without a partner, and
+    says nothing against the pairs. So an edge counts only if the other file has one, of either kind, no further off
+    than its next edge can be: half a period, and `MAX_OFF_PERIODS` of play."""
+    every_probe_s = np.sort(np.concatenate((probe.rising_s, probe.falling_s)))
+    every_ni_s = np.sort(np.concatenate((ni.rising_s, ni.falling_s)))
+    # The probe's edges on the NI card's clock, by the pairs around each.
+    placed_s = every_probe_s - np.interp(every_probe_s, probe_s, probe_s - ni_s)
+    reach_s = (0.5 + MAX_OFF_PERIODS) * period_s
+
+    def share(times_s: np.ndarray, others_s: np.ndarray) -> float:
+        near = np.abs(others_s[_nearest(others_s, times_s)] - times_s) <= reach_s
+        return 1.0 - len(probe_s) / int(np.sum(near))
+
+    return share(placed_s, every_ni_s), share(every_ni_s, placed_s)
 
 
 def _walk(probe: Edges, ni: Edges, period_s: float) -> tuple[np.ndarray, np.ndarray]:

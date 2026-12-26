@@ -72,6 +72,7 @@ def _problems(probe: Edges, ni: Edges, probe_duration_s: float, ni_duration_s: f
     found, _, residual_us = build(paired, probe_duration_s)
     return probe_clock_problems({
         "method": "wave", "reason": "", "residual_us_max": residual_us,
+        "unpaired_share": paired.unpaired_share,
         "longest_gap_s": longest_gap_s(paired, found, probe_duration_s, ni_duration_s),
         "end_difference_s": end_difference_s(found, probe_duration_s, ni_duration_s)})
 
@@ -417,10 +418,72 @@ def test_a_late_wave_within_a_quarter_second_is_kept(ppm):
 def test_the_start_is_held_to_a_quarter_of_the_waves_own_period():
     """Of a 10 s wave a map 1 s off at the start is within a quarter, and of a 1 s wave it is not."""
     ni_s = np.arange(0.35, 600.0, 0.5)
-    shifted = Paired(ni_s + 1.0, ni_s, 0, 0, 0.5)
+    shifted = Paired(ni_s + 1.0, ni_s, 0, 0, 0.0, 0.5)
     assert build(shifted, 601.0, period_s=10.0)[0].to_ni(1.0) == pytest.approx(0.0, abs=1e-6)
     with pytest.raises(NoWave, match="files' start"):
         build(shifted, 601.0)
+
+
+# --- A few accidental pairs are no wave -------------------------------------------------------------------------------
+
+
+def _levels(times_s: np.ndarray) -> Edges:
+    """The edges of a line that changes at each of `times_s`, up first."""
+    return Edges(_sampled(times_s[::2]), _sampled(times_s[1::2]))
+
+
+@pytest.mark.parametrize("a_second", [20, 200, 2000])
+def test_random_edges_are_no_wave(a_second):
+    """Enough of them lie near the wave's to be paired, and agree well enough with one another."""
+    probe, _ = _wave(600.0, _fast(10.0))
+    noise = _levels(np.sort(np.random.default_rng(a_second).uniform(0.0, 600.0, 600 * a_second)))
+    with pytest.raises(NoWave, match="fewer than half of .*the NI card's"):
+        pair(probe, noise)
+    with pytest.raises(NoWave, match="fewer than half of the probe's"):
+        pair(noise, probe)
+
+
+def test_a_square_of_another_rate_is_no_wave():
+    """Of a 1 kHz square on a crystal 5 ppm from the card's, one edge or another is always within a millisecond."""
+    probe, _ = _wave(3600.0, _fast(10.0))
+    with pytest.raises(NoWave, match="fewer than half"):
+        pair(probe, _levels((np.arange(7_199_999) / 2 + 0.3) / (1000.0 * (1 + 5e-6))))
+
+
+@pytest.mark.parametrize("side", ["probe", "ni"])
+def test_a_line_that_bounces_at_every_edge_is_no_wave(side):
+    """Each edge comes three times within 3 ms, and which of them the other file has can't be told: the map would be
+    late by the whole bounce."""
+    edges = dict(zip(("probe", "ni"), _wave(600.0, _fast(10.0)), strict=True))
+    rising, falling = edges[side].rising_s, edges[side].falling_s
+    edges[side] = Edges(np.sort(np.concatenate((rising, rising + 3e-3, falling + 1.5e-3))),
+                        np.sort(np.concatenate((falling, falling + 3e-3, rising + 1.5e-3))))
+    with pytest.raises(NoWave, match="fewer than half"):
+        pair(edges["probe"], edges["ni"])
+
+
+def test_edges_lost_on_both_sides_leave_a_wave_that_is_doubted():
+    rng = np.random.default_rng(1)
+    sides = [Edges(edges.rising_s[rng.random(len(edges.rising_s)) > 0.2],
+                   edges.falling_s[rng.random(len(edges.falling_s)) > 0.2]) for edges in _wave(3600.0, _fast(30.0))]
+    paired = pair(*sides)
+    assert paired.unpaired_share == pytest.approx(0.2, abs=0.02)
+    _assert_right(paired, _fast(30.0))
+    (problem,) = _problems(*sides, 3600.108, 3600.0)
+    assert problem.code == "probe_clock_doubtful" and "% of the wave's edges" in problem.words
+
+
+@pytest.mark.parametrize("side", ["probe", "ni"])
+@pytest.mark.parametrize(("start_s", "stop_s"), [(100.0, 3600.0), (0.0, 3500.0), (100.0, 3500.0)])
+def test_a_wave_that_one_side_had_for_a_part_only_is_a_wave(side, start_s, stop_s):
+    """It stopped early, came late, or was away between: the other side's edges have no partner there, and rightly.
+    Only what both files had counts, whatever the share of the whole is."""
+    edges = dict(zip(("probe", "ni"), _wave(3600.0, _fast(20.0)), strict=True))
+    edges[side] = _without(edges[side], start_s, stop_s)
+    paired = pair(edges["probe"], edges["ni"])
+    assert max(paired.n_unpaired_probe, paired.n_unpaired_ni) > 6000
+    assert paired.unpaired_share < 0.02
+    _assert_right(paired, _fast(20.0))
 
 
 # --- Held against the files' ends as well -----------------------------------------------------------------------------

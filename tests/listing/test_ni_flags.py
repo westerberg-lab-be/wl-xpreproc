@@ -72,7 +72,7 @@ def test_probe_files_no_probe_was_read_from_are_flagged_once():
 
 
 _CLOCK = {"segment_id": "100.nidq.bin", "stream": "imec0", "method": "wave", "reason": "", "longest_gap_s": 0.5,
-          "end_difference_s": 1e-5, "residual_us_max": 31.0}
+          "end_difference_s": 1e-5, "residual_us_max": 31.0, "unpaired_share": 0.0}
 
 
 def _clock_flags(*rows) -> list[dict]:
@@ -86,7 +86,8 @@ def test_a_probe_placed_by_the_wave_is_not_flagged():
 
 
 def test_each_probe_placed_without_the_wave_is_flagged_for_itself():
-    placed = {"method": "header", "longest_gap_s": None, "end_difference_s": None, "residual_us_max": None}
+    placed = {"method": "header", "longest_gap_s": None, "end_difference_s": None, "residual_us_max": None,
+              "unpaired_share": None}
     flags = _clock_flags({**placed, "stream": "imec1", "reason": "the probe has no wave"}, {},
                          {**placed, "segment_id": "200.nidq.bin", "reason": "line P0.7 was not recorded"})
     assert [(flag["code"], flag["segment_id"]) for flag in flags] == [
@@ -119,12 +120,19 @@ def test_a_map_that_does_not_hold_is_flagged_in_plain_words(found, says):
     assert "imec2" in flag["message"] and says in flag["message"] and "may be wrong by" in flag["message"]
 
 
-def test_the_limits_of_a_doubtful_map():
-    from wl_xsavefile.timebase.ni_checks import END_DIFFERENCE_S, RESIDUAL_US
+def test_edges_without_a_partner_are_flagged_in_plain_words():
+    (flag,) = _clock_flags({"unpaired_share": 0.123})
+    assert flag["code"] == "probe_clock_doubtful" and "12 % of the wave's edges" in flag["message"]
 
-    assert (END_DIFFERENCE_S, RESIDUAL_US) == (0.25, 250.0)
-    assert _clock_flags({"end_difference_s": 0.25, "residual_us_max": 250.0}, {"end_difference_s": -0.25}) == []
-    for past in ({"end_difference_s": 0.251}, {"end_difference_s": -0.251}, {"residual_us_max": 250.1}):
+
+def test_the_limits_of_a_doubtful_map():
+    from wl_xsavefile.timebase.ni_checks import END_DIFFERENCE_S, RESIDUAL_US, UNPAIRED_SHARE
+
+    assert (END_DIFFERENCE_S, RESIDUAL_US, UNPAIRED_SHARE) == (0.25, 250.0, 0.05)
+    assert _clock_flags({"end_difference_s": 0.25, "residual_us_max": 250.0, "unpaired_share": 0.05},
+                        {"end_difference_s": -0.25}) == []
+    for past in ({"end_difference_s": 0.251}, {"end_difference_s": -0.251}, {"residual_us_max": 250.1},
+                 {"unpaired_share": 0.051}):
         assert [flag["code"] for flag in _clock_flags(past)] == ["probe_clock_doubtful"]
 
 
