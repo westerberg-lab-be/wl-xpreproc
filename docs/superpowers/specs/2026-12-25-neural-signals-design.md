@@ -1,0 +1,124 @@
+# Neural signals without a graphics card: reading recordings, LFP and MUA
+
+**Status:** draft for the owner's approval. Nothing is built.
+
+The owner ruled on 2026-12-23 that this half of Phase 2b comes before the containers and before the server: reading
+recordings, filtering, LFP and MUA. Spike sorting, quality measures and stimulation artifacts stay where they were.
+
+**What stands and is not repeated here:** `2026-08-26-phase-2b2-reader-and-chain-design.md`, sections 4, 5 and 8 (the
+reader, the order of the steps, where parameters and bad channels are recorded), and the parent design's section 8.1.1
+(500 Hz for everything continuous). This document adds what was missing, and corrects one mistake.
+
+## 1. The mistake: a probe has a clock of its own
+
+The parent design's section 4.5 says "SpikeGLX handles imec-NI sync internally". It does not, for the files it saves.
+Its own documentation ([sync edges](https://billkarsh.github.io/SpikeGLX/help/syncEdges/Sync_edges/),
+[sync tab](https://billkarsh.github.io/SpikeGLX/Sgl_help/SyncTab_Help.html)), read 2026-12-25:
+
+- Every headstage and the NI card are streams with clocks of their own. Files start aligned, only if sync is on, and
+  then drift: "their alignment may slowly degrade". Nothing is resampled.
+- Between two calibrated clocks 0.3 Hz is "realistic": 10 ppm, which is 0.29 s after 8 hours.
+- The remedy is one 1 Hz square wave recorded by all of them. A PXI base station can make it. Every probe then has it
+  by itself (the SY word, bit 6); the NI card needs a wire from the base station's SMA to one of its inputs.
+
+**Built to that sentence, spikes and LFP would sit up to a third of a second away from the events**, and nothing would
+say so. No code places a probe's samples yet, so nothing is wrong today. No test could have shown it: the synthetic recording gives a probe the NI card's clock and leaves its SY word at zero.
+
+**What is built:**
+
+1. The synthetic recording gives each probe its own drift and the wave, on the probe and on the NI card.
+2. `ephys.ProbeClock`, one row per probe and segment: the map from the probe's samples to the NI card's, made from the
+   paired edges. It is piecewise linear between edges and not one straight line, because clocks follow temperature. It
+   records the number of edges, the largest residual, and the measured rate. The NI card's own map to session time,
+   from the barcode, is unchanged.
+3. Edges are paired by time within a quarter of a period, starting from the files' own start. A count that differs, a gap
+   or a jump is a problem that is named, never a pairing by order.
+4. **Without the wave** the two starts and the two rates in the headers place the probe. The row says `header`, the
+   file and the listing say so, and the timing counts as uncertain. Its accuracy is stated by nobody.
+5. A check for the daily report, beside the other NI checks: a recording with a probe and no wave, on either side.
+
+**The wire is not in any plan of the lab.** The breakout board gives the NI card 24 digital lines, all taken. Two ways,
+asked of the board's session on 2026-12-25: the wave into a free NI input; or a barcode output into the base station's
+SMA, so that each probe records the barcode itself. The second needs no NI input but has to be tried on the bench. The
+code above needs to know only which line the wave is on, so it is configuration.
+
+## 2. Reading
+
+As in the earlier design's section 4: one recording per segment, in µV, with the sites that were recorded. Added:
+
+- SpikeInterface becomes a dependency of the software and not only of its tests.
+- What is read is the scratch copy, or a restored one. The compressed archive is not read directly.
+- A probe whose sites disagree with the recorded configuration stops that probe, by name. The others go on.
+
+## 3. Filtering
+
+The steps and their order are the earlier design's section 5: align the channels' sample times, high-pass at 300 Hz
+(AP only), find bad channels, interpolate the dead and the noisy ones, subtract the median of all live channels (AP only).
+Channels outside the brain keep their samples and stay out of the median.
+
+Bad channels are found once per probe and segment, on ten stretches of a second spread over it, and kept in
+`ephys.Preprocessing`. A person can override a channel with a new parameter set, never by editing a row.
+
+## 4. LFP and MUA
+
+| | LFP | MUA |
+|---|---|---|
+| From | the LF band (Neuropixels 1.0); else the wide band | the wide band after section 3 |
+| Reference | none | the median, before rectifying |
+| Steps | low-pass 200 Hz, keep one sample in n | band 500 to 5000 Hz, rectify, low-pass 200 Hz, keep one in n |
+| Kept at | 500 Hz | 500 Hz |
+
+- **Filters run forward and backward**, so they add no delay. Each stretch is read with a margin, so that a block's
+  edge is no filter's edge. At the start and end of a segment there is no margin: that half second is marked.
+- **The MUA has the median taken off** because chewing, licking and the reward pump reach all sites of a head-fixed
+  animal alike. Spikes of different neurons do not line up at 30 kHz, so little of the wanted signal is in the median.
+  It is a parameter, and the file states it. *My call.*
+- **Samples stay the probe's own, and each has its time.** Taking one in n leaves a rate that is 500 Hz only to some
+  parts per million. The file gives each sample its session time (section 1). Nothing is interpolated in time. That
+  is 4 KB a second a probe, one column for both signals.
+- **Whole numbers with a scale.** 16-bit, scaled per probe so that nothing clips and a step is far below the noise.
+- **MUA's source is still to be cited**: Supèr & Roelfsema (2005) is the parent design's suggestion. It is read before
+  the numbers in the table are written into code.
+
+## 5. Where it goes
+
+- **Worked out once** for each probe, segment and parameter set, on scratch, and freed with the session. An activation's
+  file copies the part that falls in its blocks. Two montages of one session do not filter it twice.
+- **In the NWB file**, layout 8 or later: `processing/ecephys`, with `LFP` and a `MUA` series for each probe, tied to the
+  electrodes the file already has. Each electrode gains `label` and `interpolated`, for each signal apart.
+- **The file waits for its signals.** If they fail, it is published without them and says why. When they work later, it
+  is replaced as any correction is.
+- **Intan** goes the same way, with one difference: a session with stimulation gets neither signal until artifacts are
+  removed (piece 2b-4). It says so, and is not silently spoilt.
+
+**Size:** 384 sites, two signals, 500 Hz, 16-bit: 2.8 GB an hour a probe before compression. For the first year's two
+rigs, 20 hours each a week and four probes, about 440 GB a week and 22 TB a year. This stays online for good, and
+section 11 of the storage design does not count it. How far it compresses is measured in the first task.
+
+**Time:** an hour of four probes is about 360 GB to read. The first task also measures how long that takes on this
+software's machine, without a graphics card. Kilosort shares that machine.
+
+## 6. Order of building
+
+1. The synthetic recording with clocks of its own and the wave; measurements of size and speed.
+2. `ProbeClock`, the check, and the correction of the parent design.
+3. The reader and the filters, with `Preprocessing`.
+4. LFP and MUA on scratch.
+5. The NWB file, its reader and the listing.
+
+Real recordings then confirm it: the bad channels, the median for MUA, and the wave itself.
+
+## 7. How it is tested
+
+- A planted event sits at the same session time on the probe and on the NI card after 8 simulated hours at 10 ppm, to
+  within 0.1 ms. **With the wave ignored, the same test must fail.**
+- A wave that is missing, late, doubled or interrupted is named and never paired wrongly.
+- A sine at 40 Hz comes through LFP with its height and phase; one at 400 Hz does not appear at a false frequency.
+- MUA rises where planted units fire more, and has no delay against their spikes.
+- Dead and noisy sites that were planted are found. A slow gradient along the probe survives in the LFP.
+- Two stretches worked out apart are the same, sample for sample, as one.
+
+## 8. Decided before, so not asked again
+
+500 Hz for both signals; no reference for LFP; bad channels interpolated and outside channels kept; nothing filtered is
+kept but these two signals. A project that needs 1 kHz makes its own from the archive with another parameter set.
