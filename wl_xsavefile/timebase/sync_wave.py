@@ -59,12 +59,19 @@ class Edges:
         return len(self.rising_s) + len(self.falling_s)
 
 
+def edges_of(levels: tuple[tuple[int, int], ...]) -> Edges:
+    """The edges in what `timebase/channels.py::bit_edges` gives, whose first entry is the level at the file's start."""
+    ticks_us, level = np.array(levels[1:], dtype=np.int64).reshape(-1, 2).T
+    times_s = ticks_us / 1e6
+    return Edges(times_s[level == 1], times_s[level == 0])
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class Paired:
     """The edges that both files have, in order: `probe_s[i]` and `ni_s[i]` are one edge.
 
     `longest_gap_s` is the longest stretch of the NI file without a pair, the one before the first pair included. What
-    follows the last pair is not, since how long the file goes on isn't known here."""
+    follows the last pair is not, since how long the file goes on isn't known here: `longest_gap_s()` adds it."""
 
     probe_s: np.ndarray
     ni_s: np.ndarray
@@ -217,13 +224,18 @@ def from_headers(duration_s: float) -> ClockMap:
     return ClockMap(ends, ends.copy())
 
 
-def build(paired: Paired, duration_s: float) -> tuple[ClockMap, float, float]:
+def build(paired: Paired, duration_s: float, period_s: float = 1.0) -> tuple[ClockMap, float, float]:
     """The map from `paired`, for a probe file of `duration_s`; the probe's mean rate against the NI card's, in ppm,
     positive where the probe counts more seconds; and the largest distance of an edge from the map, in microseconds.
 
     An edge is known only to a sample, so a knot is not an edge but the value there of a line through the edges within
     `KNOT_S` of it. Across a gap in the wave the map is one straight line. The file's own ends are knots as well,
-    placed by the rate of the wave next to them."""
+    placed by the rate of the wave next to them.
+
+    Raises `NoWave` where the map puts the start of the probe's file more than `MAX_OFF_PERIODS` from the NI file's.
+    The two files start together, and nothing else tells a wave paired a whole period off from one paired rightly: a
+    wave that first comes after 83 minutes, on a clock 200 ppm fast, is paired with its neighbour throughout, and the
+    pairs agree with one another to a sample."""
     # Lines are fitted to the offset, which is small, and not to the times, whose squares would cost digits.
     probe_s, offset_s = paired.probe_s, paired.probe_s - paired.ni_s
     knots = []
@@ -249,8 +261,20 @@ def build(paired: Paired, duration_s: float) -> tuple[ClockMap, float, float]:
         at, offsets = np.append(at, duration_s), np.append(offsets, offsets[-1] + rate * (duration_s - at[-1]))
 
     found = ClockMap(at, at - offsets)
+    start_s = float(found.to_ni(0.0))
+    if abs(start_s) > MAX_OFF_PERIODS * period_s:
+        raise NoWave(f"the wave could not be placed against the files' start: by its edges the probe's file starts "
+                     f"{abs(start_s):.3f} s {'after' if start_s > 0 else 'before'} the NI card's, and the two start "
+                     "together")
     residual_s = np.max(np.abs(found.to_ni(probe_s) - paired.ni_s))
     return found, float((mean_rate - 1.0) * 1e6), float(residual_s * 1e6)
+
+
+def longest_gap_s(paired: Paired, found: ClockMap, probe_duration_s: float, ni_duration_s: float) -> float:
+    """The longest stretch without a pair, in the NI card's seconds, up to where the shorter of the two files ends:
+    `paired.longest_gap_s`, or what follows the last pair, so that a wave that stopped early is seen."""
+    end_s = min(float(found.to_ni(probe_duration_s)), ni_duration_s)
+    return max(paired.longest_gap_s, end_s - float(paired.ni_s[-1]))
 
 
 def _stretches(times_s: np.ndarray) -> list[tuple[int, int]]:

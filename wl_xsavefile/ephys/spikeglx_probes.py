@@ -23,13 +23,23 @@ The rig's real layout has not been seen yet, so both are read.
 format it knows. Each contact is then numbered by its place in the full probe,
 `ephys/geometry.py::electrode_rows`'s numbering, so a recorded site and
 `ProbeType.Electrode` name the same electrode.
+
+**And each probe's clock** (`fit_probe_clock`; design spec
+`2026-12-25-neural-signals-design.md` section 1), from the wave that its AP
+file and the run's NI file both hold.
 """
 
 from __future__ import annotations
 
 import dataclasses
+import os
 import re
 from pathlib import Path
+
+import numpy as np
+
+from wl_xsavefile.timebase import ni_lines, sync_wave
+from wl_xsavefile.timebase.channels import bit_edges, column_chunks, n_rows, n_values
 
 _STREAM = re.compile(r"imec(\d+)\.ap\.meta$")
 # The first field of a `~imroTbl` header: the probe's type before SpikeGLX
@@ -159,3 +169,85 @@ def unmatched_probe_files(spikeglx: Path, nidq_bins: list[Path]) -> list[str]:
     holding = {parent for path in named for parent in path.parents}
     return [str(path.relative_to(spikeglx)) for path in named
             if path not in holding and not path.name.startswith(probes)]
+
+
+def _number(fields: dict[str, str], name: str, meta: Path) -> float:
+    """A positive number of the `.meta`, by name."""
+    try:
+        value = float(fields[name])
+    except (KeyError, ValueError):
+        value = 0.0
+    if not 0 < value < float("inf"):
+        raise ValueError(f"{meta.name}: {name} is {fields.get(name, 'missing')}, and a positive number is needed")
+    return value
+
+
+def wave_edges(ap_meta: Path) -> tuple[sync_wave.Edges, float]:
+    """The edges of the 1 Hz wave in one probe's AP file, and how long the file is, in its own seconds.
+
+    The wave is in the SY word, the last channel saved. The AP file is read and not the LF one: its SY word is
+    sampled twelve times as often, and a Neuropixels 2.0 probe has no LF file. Every page of the file is read for that
+    one channel."""
+    fields = _fields(ap_meta)
+    ap_bin = ap_meta.with_suffix(".bin")
+    rate_hz, n_channels = _number(fields, "imSampRate", ap_meta), int(_number(fields, "nSavedChans", ap_meta))
+    if fields.get("snsApLfSy", "").rpartition(",")[2].strip() != "1":
+        raise ValueError(f"{ap_meta.name}: snsApLfSy is {fields.get('snsApLfSy', 'missing')}, so the file has no SY "
+                         "channel, which would hold the wave")
+    if not ap_bin.is_file():
+        raise FileNotFoundError(f"{ap_bin.name} is missing, and its .meta is there")
+    if n_values(ap_bin, np.int16) % n_channels:
+        raise ValueError(f"{ap_bin.name}: {n_values(ap_bin, np.int16)} int16 samples do not divide into the "
+                         f"{n_channels} channels its .meta declares, so it was cut short or is another recording's")
+    words = column_chunks(ap_bin, n_channels, n_channels - 1, np.int16)
+    return (sync_wave.edges_of(bit_edges(words, ni_lines.PROBE_WAVE_BIT, rate_hz)),
+            n_rows(ap_bin, n_channels, np.int16) / rate_hz)
+
+
+@dataclasses.dataclass(frozen=True)
+class ProbeClockFit:
+    """How one probe's clock was placed on the NI card's: `ephys.ProbeClock`'s columns."""
+
+    method: str  # "wave" or "header"
+    reason: str  # why not by the wave; empty for "wave"
+    clock: sync_wave.ClockMap
+    n_pairs: int = 0
+    n_unpaired_probe: int = 0
+    n_unpaired_ni: int = 0
+    longest_gap_s: float | None = None
+    drift_ppm: float | None = None
+    residual_us_max: float | None = None
+
+
+def fit_probe_clock(nidq_bin: Path, stream: str) -> ProbeClockFit:
+    """The clock of the probe `stream` ("imec0") of the run whose NI file is `nidq_bin`.
+
+    What the files hold never raises, as in `read_probe`: a landed file does not change, so a wave that can't be used
+    is the headers' map with the reason. FileNotFoundError where the run's folder, its NI file or the probe's `.meta`
+    is gone. The segment was placed from the one and the census read the other, so they were there: the session's
+    folder has been freed or moved, whole, and what is recorded now would stay when it is back."""
+    ap_meta = next((meta for meta in _metas(nidq_bin) if f"imec{_STREAM.search(meta.name).group(1)}" == stream), None)
+    if ap_meta is None:
+        raise FileNotFoundError(f"{nidq_bin.parent}: {stream}'s .ap.meta is gone, which the census has read")
+    probe = ni = None
+    duration_s = 0.0
+    try:
+        # The NI file first. It is a small part of the size, and one without the line needs no probe's file read.
+        ni, ni_duration_s = ni_lines.wave_edges(nidq_bin)
+        probe, duration_s = wave_edges(ap_meta)
+        paired = sync_wave.pair(probe, ni)
+        clock, drift_ppm, residual_us_max = sync_wave.build(paired, duration_s)
+    except (OSError, ValueError) as exc:
+        needed = (ap_meta, nidq_bin, nidq_bin.with_suffix(".meta"))
+        gone = [path.name for path in needed if not path.is_file()]
+        if gone:
+            raise FileNotFoundError(f"{nidq_bin.parent}: {', '.join(gone)} gone while the clock was read") from exc
+        # The reason goes to wl.works, which has no use for this machine's folders.
+        reason = str(exc).replace(f"{ap_meta.parent}{os.sep}", "").replace(f"{nidq_bin.parent}{os.sep}", "")
+        return ProbeClockFit("header", reason, sync_wave.from_headers(duration_s),
+                             n_unpaired_probe=len(probe or ()), n_unpaired_ni=len(ni or ()))
+    return ProbeClockFit(
+        "wave", "", clock, n_pairs=len(paired.ni_s), n_unpaired_probe=paired.n_unpaired_probe,
+        n_unpaired_ni=paired.n_unpaired_ni,
+        longest_gap_s=sync_wave.longest_gap_s(paired, clock, duration_s, ni_duration_s),
+        drift_ppm=drift_ppm, residual_us_max=residual_us_max)

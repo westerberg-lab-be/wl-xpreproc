@@ -199,6 +199,11 @@ def _computed_tables() -> list:
         # names the run it reads (design spec `2026-09-30-nwb-probes-design.md`
         # section 2.1).
         ephys.ProbeCensus,
+        # After `ProbeCensus`, whose probes are its key_source: above it a
+        # session's first pass would name none, and the listing would be sent
+        # a session whose probes nobody had placed yet. The longest stage, as
+        # it reads every probe's whole AP file.
+        ephys.ProbeClock,
         # After `Segment`, whose extents it intersects.
         coverage.RunCoverage,
         # After `Segment` for exactly `RunCoverage`'s reason -- it intersects
@@ -290,7 +295,8 @@ _COMPUTED_TABLES_EXEMPT: frozenset[str] = frozenset()
 # `_computed_tables()` or `reap_stale_jobs` need a new stage for it.
 # *True when written; since the probes design (2026-09-30) `ephys` also
 # declares one `dj.Computed`, `ProbeCensus`, so it now owns a `~jobs` table
-# and is in `_computed_tables()` as a stage.*
+# and is in `_computed_tables()` as a stage. Two since 2026-12-25, with
+# `ProbeClock`.*
 #
 # It stays a written list rather than a `pkgutil` sweep because the outbound
 # guardrail bans `importlib` inside `wl_xsavefile/` (its ruling is recorded in

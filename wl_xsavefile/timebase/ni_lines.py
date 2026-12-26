@@ -32,6 +32,7 @@ import numpy as np
 
 if TYPE_CHECKING:
     from wl_xsavefile.timebase._nidq_meta import NidqMeta
+    from wl_xsavefile.timebase.sync_wave import Edges
 
 #: Event bits 0 to 15, in order.
 EVENT_LINES = tuple(range(8, 24))
@@ -82,6 +83,20 @@ def event_word_chunks(nidq_bin: Path, meta: NidqMeta) -> Iterator[np.ndarray]:
     low, high = (column_chunks(nidq_bin, meta.n_channels, places[k][0], np.int16) for k in (0, -1))
     for low_word, high_word in zip(low, high, strict=True):
         yield (low_word >> np.uint16(offset)) | (high_word << np.uint16(WORD_BITS - offset))
+
+
+def wave_edges(nidq_bin: Path) -> tuple[Edges, float]:
+    """The edges of the probes' wave in one NI file, and how long the file is, in its own seconds. Raises ValueError
+    where the wave's line was not recorded (`place`)."""
+    from wl_xsavefile.timebase._nidq_meta import read_nidq_meta
+    from wl_xsavefile.timebase.channels import bit_edges, column_chunks, n_rows
+    from wl_xsavefile.timebase.sync_wave import edges_of
+
+    meta = read_nidq_meta(nidq_bin.with_suffix(".meta"))
+    column, bit = place(meta, WAVE_LINE, nidq_bin)
+    words = column_chunks(nidq_bin, meta.n_channels, column, np.int16)
+    return (edges_of(bit_edges(words, bit, meta.sample_rate_hz)),
+            n_rows(nidq_bin, meta.n_channels, np.int16) / meta.sample_rate_hz)
 
 
 def parse_lines(text: str | None) -> tuple[int, ...] | None:

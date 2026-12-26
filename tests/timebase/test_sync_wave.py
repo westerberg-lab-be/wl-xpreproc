@@ -11,7 +11,18 @@ import time
 import numpy as np
 import pytest
 
-from wl_xsavefile.timebase.sync_wave import KNOT_S, ClockMap, Edges, NoWave, Paired, build, from_headers, pair
+from wl_xsavefile.timebase.sync_wave import (
+    KNOT_S,
+    ClockMap,
+    Edges,
+    NoWave,
+    Paired,
+    build,
+    edges_of,
+    from_headers,
+    longest_gap_s,
+    pair,
+)
 
 HZ = 30_000.0
 SAMPLE_S = 1 / HZ
@@ -340,3 +351,73 @@ def test_the_headers_alone_say_the_two_clocks_are_one(duration_s):
 def test_knots_that_do_not_go_forward_are_no_map(probe_s, ni_s):
     with pytest.raises(ValueError, match="knots"):
         ClockMap(np.array(probe_s), np.array(ni_s))
+
+
+# --- Placed against the files' start ---------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("ppm", "off_s"), [(200.0, 1.0), (-200.0, -1.0)])
+@pytest.mark.parametrize("first_s", [5000.35, 5600.35])
+def test_a_late_wave_paired_a_second_off_is_refused(ppm, off_s, first_s):
+    """At 200 ppm the clocks are a second apart after 83 minutes, so a wave that starts then is paired with its
+    neighbour, and every pair agrees with every other. Only the files' common start says that it is wrong."""
+    probe, ni = _wave(HOURS_8, _fast(ppm), phase_s=first_s)
+    paired = pair(probe, ni)
+    # Without the check nothing shows it: as many pairs, as close to one another, and a second off.
+    assert len(paired.ni_s) >= _n(ni) - 2
+    assert np.median(_fast(ppm)(paired.ni_s) - paired.probe_s) == pytest.approx(off_s, abs=1e-3)
+    with pytest.raises(NoWave, match="files' start"):
+        build(paired, HOURS_8 * (1 + ppm * 1e-6))
+
+
+@pytest.mark.parametrize("ppm", [5.0, -5.0])
+def test_a_late_wave_within_a_quarter_second_is_kept(ppm):
+    probe, ni = _wave(HOURS_8, _fast(ppm), phase_s=5000.35)
+    paired = pair(probe, ni)
+    found, drift_ppm, _ = build(paired, HOURS_8 * (1 + ppm * 1e-6))
+    assert drift_ppm == pytest.approx(ppm, abs=0.01)
+    assert abs(found.to_ni(_fast(ppm)(5000.35)) - 5000.35) < 1e-3
+    assert abs(found.to_ni(0.0)) < 5e-3
+
+
+def test_the_start_is_held_to_a_quarter_of_the_waves_own_period():
+    """Of a 10 s wave a map 1 s off at the start is within a quarter, and of a 1 s wave it is not."""
+    ni_s = np.arange(0.35, 600.0, 0.5)
+    shifted = Paired(ni_s + 1.0, ni_s, 0, 0, 0.5)
+    assert build(shifted, 601.0, period_s=10.0)[0].to_ni(1.0) == pytest.approx(0.0, abs=1e-6)
+    with pytest.raises(NoWave, match="files' start"):
+        build(shifted, 601.0)
+
+
+# --- The longest stretch without a pair -------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("probe_s", "ni_s", "expect_s"), [
+    (3600.0, 3600.0, 2600.0),  # the wave stopped at 1000 s
+    (2000.0, 3600.0, 1000.0),  # and the probe's file ends first
+    (3600.0, 2000.0, 1000.0),  # and the NI card's does
+    (1000.4, 1000.4, 0.5)])
+def test_a_wave_that_stops_early_leaves_a_gap_to_the_shorter_files_end(probe_s, ni_s, expect_s):
+    paired = pair(*_wave(1000.0, _fast(50.0)))
+    found, _, _ = build(paired, probe_s)
+    assert longest_gap_s(paired, found, probe_s, ni_s) == pytest.approx(expect_s, abs=0.7)
+
+
+def test_the_probes_end_is_taken_on_the_ni_cards_clock():
+    paired = pair(*_wave(600.0, _fast(1000.0)))
+    found, _, _ = build(paired, 10_010.0)
+    assert longest_gap_s(paired, found, 10_010.0, 20_000.0) == pytest.approx(10_000.0 - paired.ni_s[-1], abs=0.01)
+
+
+def test_a_gap_inside_that_is_longer_than_the_end_is_kept():
+    probe, ni = _wave(1000.0)
+    paired = pair(probe, _without(ni, 200.0, 500.0))
+    found, _, _ = build(paired, 1100.0)
+    assert longest_gap_s(paired, found, 1100.0, 1100.0) == paired.longest_gap_s == pytest.approx(300.0, abs=1.0)
+
+
+def test_the_level_a_file_starts_with_is_no_edge():
+    """`bit_edges` gives it first, as an entry of its own."""
+    found = edges_of(((0, 1), (350_000, 0), (850_000, 1), (1_350_000, 0)))
+    assert (found.rising_s.tolist(), found.falling_s.tolist()) == ([0.85], [0.35, 1.35])
+    assert len(edges_of(())) == len(edges_of(((0, 1),))) == 0

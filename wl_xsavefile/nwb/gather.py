@@ -275,11 +275,16 @@ def readiness(activation_key: dict) -> str | None:
     # `ProbeCensus` for every SpikeGLX segment of the session, not only the
     # montage's: a segment not yet read has no extent to place it by. A
     # session with no SpikeGLX segment has nothing to wait for.
+    # `ProbeClock` for every probe the census read, after it, since a segment
+    # not yet read has no probe to name: the file's times of a probe's samples
+    # go through it. Freeing scratch waits for the published file
+    # (`archive/reclaim.py`), so it waits for the clock too, which can't be
+    # made from the files once they are gone.
     # A wl-xeyes session's pieces' cross-checks, and its coarse map and mask,
     # which only it has (each table's `key_source` holds only its sessions).
-    for table in (coverage.RunCoverage, coverage.TrialCoverage, ephys.ProbeCensus, eye_schema.EyeCalibration,
-                  detect.EyeValidity, detect.EyeDetection, consensus.DetectorAgreement, timebase.XeyesCrossCheck,
-                  eye_schema.CoarseCalibration, detect.CoarseValidity):
+    for table in (coverage.RunCoverage, coverage.TrialCoverage, ephys.ProbeCensus, ephys.ProbeClock,
+                  eye_schema.EyeCalibration, detect.EyeValidity, detect.EyeDetection, consensus.DetectorAgreement,
+                  timebase.XeyesCrossCheck, eye_schema.CoarseCalibration, detect.CoarseValidity):
         pending = (table().key_source & session_key & read.get(table, {})) - table.proj()
         if len(pending):
             return (f"waiting on {table.__name__}: {len(pending)} key(s) of this session not yet computed, "

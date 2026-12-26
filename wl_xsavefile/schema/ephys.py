@@ -19,9 +19,11 @@ from __future__ import annotations
 import re
 
 import datajoint as dj
+import numpy as np
 
 from wl_xsavefile.ephys import geometry
 from wl_xsavefile.schema import DEFAULT_PREFIX, core, paramset, pipeline, request
+from wl_xsavefile.timebase.sync_wave import ClockMap
 
 schema = dj.Schema()
 
@@ -369,6 +371,79 @@ class ProbeCensus(dj.Computed):
         unmatched = {path[:255].casefold(): path[:255]
                      for path in unmatched_probe_files(session_dir / key["system"], nidq_files(session_dir))}
         self.Unmatched.insert([{**key, "file_path": path} for path in unmatched.values()])
+
+
+@schema
+class ProbeClock(dj.Computed):
+    definition = """
+    # One probe's clock against the NI card's, in one SpikeGLX segment (design
+    # spec 2026-12-25-neural-signals-design.md section 1). Every headstage
+    # samples on a clock of its own, and the 1 Hz wave that both record says
+    # what the one read when the other read something else. Key: (subject,
+    # session_datetime, system, segment_id, stream).
+    #
+    # `header`: no wave could be used, and `reason` says why. The map is then
+    # the two files' common start and their headers' rates, which may be a
+    # third of a second out after 8 hours. It is never chosen in silence: the
+    # listing and the daily report name each one (probe_clock_uncertain).
+    -> ProbeCensus.Probe
+    ---
+    method                 : enum('wave','header')
+    reason                 : varchar(255)   # why not by the wave, cut to fit; empty for wave
+    n_pairs                : int unsigned   # edges found in both files, which the map stands on
+    n_unpaired_probe       : int unsigned   # edges in the probe's file alone
+    n_unpaired_ni          : int unsigned   # edges in the NI card's alone
+    longest_gap_s = null   : double         # the longest stretch without a pair, up to the shorter file's end
+    drift_ppm = null       : double         # the probe's mean rate against the NI card's, positive where it is fast
+    residual_us_max = null : double         # the farthest a pair lies from the map
+    knots_probe_s          : <blob>         # the map: seconds of the probe's file,
+    knots_ni_s             : <blob>         # and of the NI card's, a straight line from each knot to the next
+    """
+
+    def make(self, key: dict) -> None:
+        """Read the wave in both files. A fault of this probe's own files is its row's `reason` and stops no other
+        probe; files that are gone raise, as every stage's do, and are never recorded as a probe without the wave
+        (`ephys/spikeglx_probes.py::fit_probe_clock`)."""
+        from pathlib import Path
+
+        from wl_xsavefile.ephys.spikeglx_probes import fit_probe_clock
+        from wl_xsavefile.schema import ingest
+
+        session_key = {k: key[k] for k in pipeline.Session.primary_key}
+        session_dir = Path((ingest.Ingestion & session_key).fetch1("session_dir"))
+        fit = fit_probe_clock(session_dir / key["system"] / key["segment_id"], key["stream"])
+        self.insert1({
+            **key, "method": fit.method, "reason": fit.reason[:255], "n_pairs": fit.n_pairs,
+            "n_unpaired_probe": fit.n_unpaired_probe, "n_unpaired_ni": fit.n_unpaired_ni,
+            "longest_gap_s": fit.longest_gap_s, "drift_ppm": fit.drift_ppm, "residual_us_max": fit.residual_us_max,
+            "knots_probe_s": fit.clock.probe_s, "knots_ni_s": fit.clock.ni_s,
+        })
+
+
+def probe_clock(key: dict) -> ClockMap:
+    """The map between one probe's file and its run's NI file. `key` names one `ProbeClock` row."""
+    knots_probe_s, knots_ni_s = (ProbeClock & _clock_key(key)).fetch1("knots_probe_s", "knots_ni_s")
+    return ClockMap(knots_probe_s, knots_ni_s)
+
+
+def probe_session_s(key: dict, sample: np.ndarray, rate_hz: float) -> np.ndarray:
+    """The session time of each `sample` of one probe's file, at the file's own header rate `rate_hz` (the AP's or the
+    LF's: both bands are of one clock).
+
+    Two maps in turn: the probe's to the NI card's clock, then the segment's from there to session time
+    (`core.Segment.offset_s` and `timebase.SystemTimebase`'s rate)."""
+    from wl_xsavefile.schema import timebase
+    from wl_xsavefile.timebase.segments import rate_fit_from_row
+
+    of_the_segment = {name: key[name] for name in core.Segment.primary_key}
+    offset_s = (core.Segment & of_the_segment).fetch1("offset_s")
+    of_the_system = {name: key[name] for name in timebase.SystemTimebase.primary_key}
+    rate = rate_fit_from_row((timebase.SystemTimebase & of_the_system).fetch1())
+    return probe_clock(key).to_ni(np.asarray(sample) / rate_hz) / rate.scale + offset_s
+
+
+def _clock_key(key: dict) -> dict:
+    return {name: key[name] for name in ProbeClock.primary_key}
 
 
 @schema
