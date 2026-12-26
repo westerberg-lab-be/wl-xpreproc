@@ -109,8 +109,14 @@ Bad channels are found once per probe and segment, on ten stretches of a second 
   parts per million. The file gives each sample its session time (section 1). Nothing is interpolated in time. That
   is 12 KB a second a probe, a column for each signal.
 - **Whole numbers with a scale.** 16-bit, scaled per probe so that nothing clips and a step is far below the noise.
-- **MUA's source is still to be cited**: Supèr & Roelfsema (2005) is the parent design's suggestion. It is read before
-  the numbers in the table are written into code.
+- **The published method it follows** was read on 2026-12-26: Chen et al. 2022, 1024 channels in macaque V1 and V4 (DOI
+  10.1038/s41597-022-01180-1): "the raw data were filtered between 0.5 and 9 kHz. A full-wave rectification was performed
+  on the filtered signal, followed by a low-pass filter of 200 Hz", Butterworth of order 4, kept at 1 kHz. Their LFP is
+  low-passed at 150 Hz and kept at 500 Hz. They do not say whether the filters ran both ways, or that a reference was
+  taken off. Supèr & Roelfsema (2005), which the parent design names, could not be read openly.
+- **Where ours differs:** the band ends at 5 kHz, as the parent design has it; the low-pass is 400 Hz; the median is taken
+  off first. **A person who wants their 200 Hz filters our MUA once more**, which gives nearly the same signal. The other way
+  round is not possible, so the wider one is kept.
 
 ## 5. Where it goes
 
@@ -166,3 +172,35 @@ Real recordings then confirm it: the bad channels, the median for MUA, and the w
 
 500 Hz for the LFP; no reference for LFP; bad channels interpolated and outside channels kept; nothing filtered is
 kept but these two signals. A project that needs a faster LFP makes its own from the archive with another parameter set.
+
+## 9. What the file must say (added 2026-12-26, after wl-xcon's answer)
+
+wl-xgameover is the first program outside this one to read these signals. It asked for four things, and each helps any
+analysis:
+
+- **Reading is lazy.** Opening a file's view loads no samples. One call takes a probe, a signal, channels and a time span,
+  and gives the samples with their times.
+- **The clock is named.** Sample times are the file's session time, the same as the trials' and events', and a field says
+  so. No sample is made up for a gap: samples are missing there, their times jump, and a table lists each gap.
+- **Why a signal isn't there is a code and not a sentence:** the session recorded no probe; the signals failed, with a
+  second field for the reason; the probe was stimulated. A file of a layout before 8 has no such field, and the reader
+  answers for it.
+- **The filters' edges:** the filters run both ways, so their delay is zero, and the file says so. It also gives, for each
+  signal, how long after a start, before an end and on each side of a gap the values aren't to be trusted. That length is
+  measured in a test, and not only calculated.
+
+- **What a filter run both ways does to an onset** (wl-xcon's caution): it has no delay, and it spreads a sharp change
+  backward as well as forward, so a response can seem to begin before it did. For each signal the file gives every filter
+  (kind, order, corner frequencies, run both ways) and the width of this in ms, with the sentence that an onset finer than
+  that needs the spikes or the raw data. Measured on 2026-12-26 for a sudden step, with the fourth-order low-pass:
+
+  | | reaches 10% of the step | small ripple (over 1%) from | half height |
+  |---|---|---|---|
+  | LFP, 200 Hz | 1.1 ms early | 6 ms early | on time |
+  | MUA, 400 Hz | 0.6 ms early | 3 ms early | on time |
+
+  The MUA's band-pass before it adds about 0.6 ms at 5% of a spike's peak. The numbers in the file come from the filters as
+  built, by a test.
+
+**The test file** for layout 8 has two probes, a dead channel that was interpolated, one that could not be, a gap, and a
+second activation whose signals failed. wl-xcon gets it, and the format, before the merge.
