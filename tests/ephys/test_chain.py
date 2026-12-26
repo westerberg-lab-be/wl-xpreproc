@@ -351,16 +351,18 @@ def test_a_bad_channel_with_no_live_one_near_it_is_not_called_interpolated():
 
 
 def _as_recorded(rate_hz: float, seconds: float) -> np.ndarray:
-    """An offset, a field ten times the noise, and noise as the probe's own low-pass leaves it, in whole steps."""
+    """Offsets of 1 mV, up or down, a field ten times the noise, and noise as
+    the probe's own low-pass leaves it, in whole steps."""
     rng = np.random.default_rng(6)
     n = round(rate_hz * seconds)
     corner = butter(1, 10_000 if rate_hz == AP_HZ else 500, fs=rate_hz, output="sos")
     noise = sosfilt(corner, rng.normal(0, 9, (n, 26)), axis=0)
-    return np.rint((300 + 60 * _slow(rng, n, 26, rate_hz) + noise) / AP_BIT_UV) * AP_BIT_UV
+    return np.rint((np.resize([1000, -1000, -1000, 1000], 26) + 60 * _slow(rng, n, 26, rate_hz) + noise) / AP_BIT_UV) * AP_BIT_UV
 
 
 @BANDS
 def test_any_stretch_read_alone_is_the_same_stretch_of_a_long_read(rate_hz, params):
+    """To 0.1 uV, with offsets of 1 mV."""
     uv = _as_recorded(rate_hz, 4 if rate_hz == AP_HZ else 30)
     recording = _recording(uv, rate_hz)
     made = filtered(recording, params, _labels(recording, dead=[4], out=[24, 25]))

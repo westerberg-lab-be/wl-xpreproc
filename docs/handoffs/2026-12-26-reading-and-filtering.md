@@ -61,8 +61,10 @@ command for it, as there is none for any parameter set.
 - A file that two insertions share is looked at once for each.
 - The samples are not kept. SpikeInterface makes them from the raw files when they are read, by the version installed
   then; `software` says which version found the labels.
-- Both chains are the same however a recording is cut up to be read, to 0.1 uV, but for the first and last few
-  milliseconds of a file.
+- Both chains are the same however a recording is cut up to be read, but for the first and last few milliseconds of a
+  file: to 0.1 uV where no channel's offset is over 1 mV. The difference grows with the offset, which the margins of
+  the first filter cut off. Measured on synthetic noise, at most 0.09 uV in the AP band and 0.04 uV in the LF band at
+  1 mV, and by the review's measurement 0.28 uV and 0.14 uV at 5 mV.
 
 ## Chosen on the way
 

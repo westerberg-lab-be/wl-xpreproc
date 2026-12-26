@@ -143,7 +143,7 @@ def _judged(traces: np.ndarray, rate_hz: float, params: PreprocessingApParams | 
 def filtered(recording: BaseRecording, params: PreprocessingApParams | PreprocessingLfParams,
              labels: Labels) -> BaseRecording:
     """`recording` through the chain, in float32 microvolts: worked out for a stretch when it is read, and the same
-    however it is cut up, to 0.1 uV.
+    however it is cut up, to 0.1 uV where no channel's offset is over 1 mV. The difference grows with the offset.
 
     A dead or noisy channel is replaced by its neighbours where it has a live one in reach, and else keeps its samples
     and stays out of the median. So does a channel outside the brain. At the two ends of a segment the filters have
