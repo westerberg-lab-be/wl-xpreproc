@@ -555,6 +555,7 @@ def test_the_place_of_one_that_left_is_taken_by_no_other(ready, leave, nas, shel
     from wl_xsavefile.schema import pipeline
 
     pipeline.session.Session.insert1(other, skip_duplicates=True)
+    nas.keys.append(other)  # taken away again by the fixture
     archive.ArchiveArtifact.insert1({**row, **other, "manifest_digest": "f" * 64})
     root.mkdir()
     (root / "theirs.bin").write_bytes(b"theirs")
