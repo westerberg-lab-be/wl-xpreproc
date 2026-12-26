@@ -13,10 +13,12 @@ a signal that is high reads as 1 (`hardware/gen/gen_breakout_opto_ni.py`, "NON-I
 **A line's number is its bit.** SpikeGLX counts the bytes it saves from line 0 up to the highest line asked for
 (`Src-params/CniCfg.cpp::deriveChanCounts`, `xdBytes1 = 1 + vc[nc-1]/8`) and copies the port's 32-bit sample as it is
 (`Src-run/CniAcqDmx.cpp::demuxMerge`), so P0.k is bit k % 16 of digital word k // 16, whichever other lines were
-recorded. Read in its source on 2026-12-25, never yet seen in a recording of ours (`docs/hardware-checks.md`, row 42).
+recorded. That the driver hands it line k at bit k when only some lines were asked for is what SpikeGLX itself relies
+on. Read in its source on 2026-12-25, never yet seen in a recording of ours (`docs/hardware-checks.md`, row 42).
 
 A line that was not recorded is 0 in the file, which looks like a signal that never came. So a line is looked up in the
-sidecar's own list (`niXDChans1`), and one that is missing is refused by name.
+sidecar's own list (`niXDChans1`), and one that is missing is refused by name. Without the barcode's line the recording
+is not read at all, as a truncated one is not.
 """
 
 from __future__ import annotations

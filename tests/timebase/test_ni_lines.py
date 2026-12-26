@@ -101,3 +101,21 @@ def test_the_word_is_read_at_the_far_edge_across_both_digital_words(tmp_path):
     port[100:110] = np.uint32((0x1234 << 8) | (1 << 24))
     path = _file(tmp_path, port, "8:31")
     assert extract_nidq_words(path).words == ((100, 0xA5C3),)
+
+
+@pytest.mark.parametrize("rows", [1, 3, 64, 1_000])
+def test_the_event_word_is_the_same_whatever_the_chunks(tmp_path, monkeypatch, rows):
+    """Behind three analog channels, and read in chunks that end inside the strobe."""
+    from wl_xsavefile.timebase import channels
+
+    port = np.random.default_rng(1).integers(0, 1 << 32, 1_000, dtype=np.uint32)
+    path = _file(tmp_path, port, "0:31")
+    words = np.fromfile(path, dtype=np.int16).reshape(-1, 2)
+    np.column_stack([np.full((1_000, 3), 0x5555, dtype=np.int16), words]).tofile(path)
+    path.with_suffix(".meta").write_text(f"niSampRate={FS}\nsnsMnMaXaDw=0,0,3,2\nniXDChans1=0:31\n")
+
+    whole = channels.column_chunks
+    monkeypatch.setattr(channels, "column_chunks", lambda *args: whole(*args, chunk_rows=rows))
+    chunks = list(ni_lines.event_word_chunks(path, read_nidq_meta(path.with_suffix(".meta"))))
+    assert len(chunks) == -(-1_000 // rows)
+    np.testing.assert_array_equal(np.concatenate(chunks), (port >> 8) & 0xFFFF)

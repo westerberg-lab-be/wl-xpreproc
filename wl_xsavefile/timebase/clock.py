@@ -122,7 +122,9 @@ REASON_WIDTH = 255
 # reader, the sync box's), changes which clock it chooses or why.
 # "+animal-id" (2026-12-09): a rig record naming the animal's folder spelling
 # is this animal's (`contracts/animals.py`), here and in `rigruns`/`rigtrials`.
-CHOICE_RULES = "lab-time+animal-id"
+# "+ni-lines" (2026-12-25): the NI's codes are read from the breakout board's
+# lines (`timebase/ni_lines.py`), where they were not looked for before.
+CHOICE_RULES = "lab-time+animal-id+ni-lines"
 
 
 def clipped(reason: str, width: int = REASON_WIDTH) -> str:
