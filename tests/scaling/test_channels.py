@@ -158,3 +158,32 @@ def test_edges_scale_linearly(sized_files):
 
 def test_edges_memory_is_flat(sized_files):
     assert peak_ratio(_edges_of, 2_000_000) <= PEAK_RATIO_BOUND
+
+
+# --- A limit on the edges --------------------------------------------------------------------------------------------
+
+
+def test_past_its_limit_no_further_chunk_is_read():
+    """A line that chatters at every sample has an edge at each, and a tuple for each is 100 bytes and more."""
+    from wl_xsavefile.timebase.channels import TooManyEdges, bit_edges
+
+    read = []
+
+    def chunks():
+        for index in range(50):
+            read.append(index)
+            yield (np.arange(1000) % 2).astype(np.uint16)
+
+    with pytest.raises(TooManyEdges, match="more than 2500 edges"):
+        bit_edges(chunks(), 0, FS, most=2500)
+    assert read == [0, 1, 2]
+
+
+def test_as_many_edges_as_the_limit_are_all_given():
+    """The entry for the level at the start is one of them, as in what is returned."""
+    from wl_xsavefile.timebase.channels import TooManyEdges, bit_edges
+
+    words = (np.arange(1000) % 2).astype(np.uint16)
+    assert bit_edges([words], 0, FS, most=1000) == bit_edges([words], 0, FS)
+    with pytest.raises(TooManyEdges):
+        bit_edges([words], 0, FS, most=999)

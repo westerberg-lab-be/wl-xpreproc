@@ -264,12 +264,15 @@ def render_traces(
     seed: int,
     time_offset_s: float,
     drift_ppm: float,
+    clock_rate: float = 1.0,
 ) -> np.ndarray:
     """Correlated noise with every planted spike summed onto it, in µV.
 
     `drift_ppm` and `time_offset_s` are applied here rather than by the caller
     so that a spike lands at the same session time in every emitter that renders
-    the same ground truth.
+    the same ground truth. `clock_rate` is for a probe on a clock of its own:
+    its seconds per second of the clock the other two describe, counted from
+    the file's first sample.
     """
     from wl_xsavefile.synth.timeline import apply_drift
 
@@ -278,7 +281,7 @@ def render_traces(
     before = int(TEMPLATE_MS_BEFORE * sampling_rate_hz / 1000.0)
 
     for time_s, unit_id in spikes:
-        peak = int((apply_drift(time_s, drift_ppm) + time_offset_s) * sampling_rate_hz)
+        peak = int((apply_drift(time_s, drift_ppm) + time_offset_s) * clock_rate * sampling_rate_hz)
         start = peak - before
         stop = start + templates.shape[1]
         if start < 0 or stop >= n_samples:

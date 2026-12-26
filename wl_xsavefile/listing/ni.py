@@ -7,22 +7,24 @@ import collections
 import datetime
 from typing import NamedTuple
 
-from wl_xsavefile.timebase.ni_checks import nidq_missing
+from wl_xsavefile.timebase.ni_checks import CLOCK_COLUMNS, nidq_missing
 
 
 class NiFacts(NamedTuple):
     """`headers`: its `core.NidqHeader` rows, by file. `missing`: it should
-    have a nidq file and has none. A demo's and a synthetic session's are
-    empty and False: their data is made up."""
+    have a nidq file and has none. `probe_clocks`: its `ephys.ProbeClock`
+    rows, by file and stream, without their maps. A demo's and a synthetic
+    session's are empty and False: their data is made up."""
 
     headers: list[dict]
     missing: bool
+    probe_clocks: list[dict]
 
 
 def gather_ni(keys) -> dict[tuple[str, datetime.datetime], NiFacts]:
     """The `NiFacts` of each landed session among `keys` (any DataJoint
     restriction), each table read once. Never the disk: scratch is freed."""
-    from wl_xsavefile.schema import core, ingest, timebase
+    from wl_xsavefile.schema import core, ephys, ingest, timebase
 
     def sessions(table) -> set:
         return {(row["subject"], row["session_datetime"]) for row in (table & keys).proj().to_dicts()}
@@ -38,10 +40,15 @@ def gather_ni(keys) -> dict[tuple[str, datetime.datetime], NiFacts]:
     for row in (core.NidqHeader & keys).to_dicts(order_by="file_path"):
         headers[(row["subject"], row["session_datetime"])].append(
             {name: row[name] for name in ("file_path", "sample_rate_hz", "ai_termination")})
+    clocks = collections.defaultdict(list)
+    for row in (ephys.ProbeClock & keys).proj(*CLOCK_COLUMNS).to_dicts(
+            order_by=("segment_id", "stream")):
+        clocks[(row["subject"], row["session_datetime"])].append(
+            {name: row[name] for name in ("segment_id", "stream", *CLOCK_COLUMNS)})
     found = {}
     for session, synthetic in landed.items():
         exempt = synthetic or session in demos
         found[session] = NiFacts([] if exempt else headers.get(session, []), nidq_missing(
             timed=session in timed, has_spikeglx=session in has_spikeglx, fit_status=fits.get(session),
-            kiosk=session in kiosks, exempt=exempt))
+            kiosk=session in kiosks, exempt=exempt), [] if exempt else clocks.get(session, []))
     return found

@@ -702,6 +702,10 @@ _EXPECTED_EXERCISED_BLOB_ATTRIBUTES = frozenset(
         # `2026-09-29-nwb-publishing-design.md` section 2), added 2026-09-29.
         "wl_xsavefile.schema.nwb.NwbFile.description",
         "wl_xsavefile.schema.nwb.ActiveSet.activations",
+        # Each probe's clock against the NI card's (design spec
+        # `2026-12-25-neural-signals-design.md` section 1), added 2026-12-25.
+        "wl_xsavefile.schema.ephys.ProbeClock.knots_probe_s",
+        "wl_xsavefile.schema.ephys.ProbeClock.knots_ni_s",
         "wl_xsavefile.schema.ephys.Unit.spike_times",
         "wl_xsavefile.schema.ephys.Unit.spike_sites",
         "wl_xsavefile.schema.ephys.Unit.spike_depths",
@@ -788,7 +792,9 @@ def test_every_blob_attribute_round_trips_an_array(all_tables, dj_conn):
         _build_parents(table)
         row = {**_synthetic_row(table, exclude=attr), attr: arr}
         key = {k: row[k] for k in table.primary_key}
-        table.insert1(row, skip_duplicates=True)
+        # A computed table takes a row only from its own `make`, which would want
+        # real files (`ephys.ProbeClock`, the first of them with an array).
+        table.insert1(row, skip_duplicates=True, allow_direct_insert=True)
         inserted.append((table, key))
         got = (table & key).fetch1(attr)
         assert isinstance(got, np.ndarray), f"{table_name}.{attr} returned {type(got).__name__}"
@@ -802,10 +808,12 @@ def test_every_blob_attribute_round_trips_an_array(all_tables, dj_conn):
     # 2026-09-29, design spec `2026-09-29-nwb-publishing-design.md`). Removed
     # once round-tripped; the synthetic activation it hangs from stays, and
     # the NWB readiness gate keeps it out of the build stage.
+    # `ephys.ProbeClock` too: the daily report reads every one of the week.
+    from wl_xsavefile.schema import ephys as ephys_schema
     from wl_xsavefile.schema import nwb as nwb_schema
 
     for table, key in inserted:
-        if table is nwb_schema.ActiveSet or table is nwb_schema.NwbFile:
+        if table in (nwb_schema.ActiveSet, nwb_schema.NwbFile, ephys_schema.ProbeClock):
             (table & key).delete(prompt=False)
 
     exercised_set = set(exercised)
