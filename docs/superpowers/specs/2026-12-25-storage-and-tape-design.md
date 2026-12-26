@@ -211,6 +211,7 @@ both copies checked.
   scratch and the NAS; a release for one is not a release for the other.
 - **What stays on the NAS for good:** the NWB files, eye measurements and outlines, body points and movement, and the
   very small video: about 20 TB a year, NWB files not counted. **[my call]**
+- **A kiosk folder's leftovers stay on the NAS too [my call]** (part 3): they are tiny, and belong to no one session.
 - **At most five sessions a pass**, the oldest first, as scratch is freed today.
 - **Nothing is deleted to make room.** If the NAS fills, landing pauses with a warning, as scratch does today.
 - **When something stays too long** (a mark missing for a week after it was due), the daily report and wl.works name the
