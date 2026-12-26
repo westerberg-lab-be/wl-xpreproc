@@ -223,6 +223,26 @@ def test_a_probe_that_loses_samples_is_paired_on_both_sides_of_the_loss():
     assert problem.code == "probe_clock_doubtful" and "ms" in problem.words
 
 
+@pytest.mark.parametrize("off_s", [1e-3, -1e-3, 0.4e-3])
+def test_an_edge_that_is_not_where_its_neighbours_say_is_no_pair(off_s):
+    """Under half a millisecond is still over ten samples, and clocks do not jump. Paired, it would bend the map."""
+    probe, ni = _wave(600.0, _fast(20.0))
+    moved = ni.rising_s.copy()
+    moved[200] += off_s
+    paired = pair(probe, Edges(moved, ni.falling_s))
+    assert (paired.n_unpaired_probe, paired.n_unpaired_ni) == (1, 1)
+    _assert_right(paired, _fast(20.0))
+
+
+@pytest.mark.parametrize("by_s", [0.24, -0.24])
+def test_a_large_step_is_not_taken_for_a_rate(by_s):
+    """The stretches on either side of it give 4000 ppm, and at that rate the next one's edges are out of reach."""
+    probe, ni = _lossy(3600.0, by_s, 1800.1, ppm=10.0)
+    paired = pair(probe, ni)
+    assert paired.n_unpaired_probe == 0 and paired.n_unpaired_ni <= 1
+    _assert_right(paired, _lost(by_s, 1800.1, ppm=10.0))
+
+
 def test_a_wave_that_starts_late_is_paired_and_the_wait_counted():
     probe, ni = _wave(900.0, _fast(200.0), phase_s=300.35)
     paired = pair(probe, ni)
@@ -528,6 +548,15 @@ def test_a_few_seconds_of_wave_before_a_long_gap_are_told_by_the_files_ends(ppm,
 @pytest.mark.parametrize("ppm", [-200.0, 10.0, 200.0])
 def test_a_clean_recording_has_nothing_to_tell(ppm):
     assert _codes(*_wave(HOURS_8, _fast(ppm)), HOURS_8 * (1 + ppm * 1e-6), HOURS_8) == []
+
+
+@pytest.mark.parametrize("apart_s", [0.26, 0.4, -0.26, -0.4])
+def test_a_start_over_a_quarter_second_off_is_refused(apart_s):
+    ni_s = np.arange(0.35, 600.0, 0.5)
+    with pytest.raises(NoWave, match="files' start"):
+        build(Paired(ni_s + apart_s, ni_s, 0, 0, 0.0, 0.5), 600.0)
+    kept = np.sign(apart_s) * 0.24
+    assert build(Paired(ni_s + kept, ni_s, 0, 0, 0.0, 0.5), 600.0)[0].to_ni(kept) == pytest.approx(0.0, abs=1e-6)
 
 
 # --- The longest stretch without a pair -------------------------------------------------------------------------------

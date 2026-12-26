@@ -40,7 +40,8 @@ STROBE_LINE = 24
 BARCODE_LINE = 25
 
 #: The 1 Hz square wave that the probes record too, from their base station (design spec
-#: `2026-12-25-neural-signals-design.md` section 1). Only a board of revision B or later brings it.
+#: `2026-12-25-neural-signals-design.md` section 1). Only a board of revision B or later brings it: wl-sync's netlist
+#: contract at db4cab4 (branch `breakout-rev-b`), net PROBE_SYNC_NI, connector J36 pin 48. That board isn't built yet.
 WAVE_LINE = 7
 
 #: The same wave's bit in a probe's SY word, the last saved channel of its files.

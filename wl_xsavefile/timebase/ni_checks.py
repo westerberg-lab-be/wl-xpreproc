@@ -31,7 +31,8 @@ RATE_TOLERANCE = 1e-3
 WAVE_GAP_S = 60.0
 
 #: How far apart the two files may end by the map before it is doubted, in seconds: the quarter period that an edge may
-#: be from its place. A warning and no refusal, since how real files end has not been seen yet.
+#: be from its place. The vendor's manual says that a run's files end about a thousandth of a second apart
+#: (`docs/hardware-checks.md` row 44). A warning and no refusal, since no recording of ours has shown it yet.
 END_DIFFERENCE_S = 0.25
 #: How far from the map an edge may be before it is doubted, in microseconds. Both files know an edge to a sample, 33 us
 #: on a probe, and clocks do not jump: a larger distance is samples that one file lost or gained.

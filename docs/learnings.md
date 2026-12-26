@@ -463,9 +463,14 @@ A probe and the NI card share a 1 Hz wave, and its edges are paired by time. Whe
 recording, on clocks 200 ppm apart, the two were already a second out, so every edge was paired with its neighbour: every
 edge had a partner, the residual was below a sample, the rate was right, and the probe was a second off throughout.
 
-- **Cost:** none; asked about in review before the merge (2026-12-25), and then shown by a test.
-- **Rule:** a fit to something periodic needs one fact from outside the period, here that both files start together
-  (`timebase/sync_wave.py::build`). A small residual says nothing about which period it is.
+The first fix held the map against the files' common start, and that settles only an error that is already there at
+sample 0. A file that loses a second of samples partway is paired rightly up to the loss and a second off after it: the
+start is right, the residual is below a sample, and the rest of the file is wrong.
+
+- **Cost:** none; both were found in review before the merge (2026-12-25 and 2026-12-26), and then shown by tests.
+- **Rule:** a fit to something periodic needs facts from outside the period, and one at each end: here that both files
+  start together (`timebase/sync_wave.py::build`) and end together (`end_difference_s`). A small residual says nothing
+  about which period it is, and a check at one end says nothing about the other.
 
 ## A test run that waits for its turn tests what is there when it starts
 
