@@ -63,7 +63,13 @@ def column_chunks(
         del mapped
 
 
-def bit_edges(chunks: Iterable[np.ndarray], bit: int, fs_hz: float) -> tuple[tuple[int, int], ...]:
+class TooManyEdges(ValueError):
+    """A line changed more often than the caller's signal can."""
+
+
+def bit_edges(
+    chunks: Iterable[np.ndarray], bit: int, fs_hz: float, most: int | None = None
+) -> tuple[tuple[int, int], ...]:
     """`(tick_us, level)` for bit `bit` of the words `chunks` carry, equal to
     `wl_sync.barcode.edges_from_samples` over the whole trace: sample 0, then
     every sample whose level differs from the one before, a change across a
@@ -72,10 +78,14 @@ def bit_edges(chunks: Iterable[np.ndarray], bit: int, fs_hz: float) -> tuple[tup
     `bit` is ZERO-BASED. Intan's own documentation numbers bits from 1, and
     reading it literally keys a mask to the wrong signal silently (parent spec
     section 6.3). The edge at sample 0 is what makes the idle before the first
-    barcode verifiable by a caller that decodes without passing `start_us`."""
+    barcode verifiable by a caller that decodes without passing `start_us`.
+
+    Past `most` entries, where it is given, it raises `TooManyEdges` and reads
+    no further: a line that chatters can have an edge at every sample, and the
+    tuples of an hour of those at 50 kHz are over 10 GB."""
     indices: list[np.ndarray] = []
     levels: list[np.ndarray] = []
-    offset = 0
+    offset = n_edges = 0
     previous: int | None = None
     for chunk in chunks:
         level = ((chunk >> bit) & 1).astype(np.int8)
@@ -84,6 +94,9 @@ def bit_edges(chunks: Iterable[np.ndarray], bit: int, fs_hz: float) -> tuple[tup
         changed = np.flatnonzero(np.diff(level)) + 1
         if previous is None or level[0] != previous:
             changed = np.concatenate(([0], changed))
+        n_edges += len(changed)
+        if most is not None and n_edges > most:
+            raise TooManyEdges(f"more than {most} edges on bit {bit}")
         indices.append(changed + offset)
         levels.append(level[changed])
         previous = int(level[-1])

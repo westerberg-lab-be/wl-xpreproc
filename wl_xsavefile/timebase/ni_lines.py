@@ -46,6 +46,11 @@ WAVE_LINE = 7
 #: The same wave's bit in a probe's SY word, the last saved channel of its files.
 PROBE_WAVE_BIT = 6
 
+#: More edges a second than this, over a whole file, are not the wave's, which has two: ten times that is a line that
+#: chatters or another signal. Far more than the pairing accepts (`timebase/sync_wave.py::MIN_PAIRED_SHARE`), so this
+#: decides nothing that it would not, and is only there to stop before the edges fill the memory.
+MOST_EDGES_A_SECOND = 20
+
 #: Lines per digital word of the file.
 WORD_BITS = 16
 
@@ -89,14 +94,28 @@ def wave_edges(nidq_bin: Path) -> tuple[Edges, float]:
     """The edges of the probes' wave in one NI file, and how long the file is, in its own seconds. Raises ValueError
     where the wave's line was not recorded (`place`)."""
     from wl_xsavefile.timebase._nidq_meta import read_nidq_meta
-    from wl_xsavefile.timebase.channels import bit_edges, column_chunks, n_rows
-    from wl_xsavefile.timebase.sync_wave import edges_of
+    from wl_xsavefile.timebase.channels import column_chunks, n_rows
 
     meta = read_nidq_meta(nidq_bin.with_suffix(".meta"))
     column, bit = place(meta, WAVE_LINE, nidq_bin)
     words = column_chunks(nidq_bin, meta.n_channels, column, np.int16)
-    return (edges_of(bit_edges(words, bit, meta.sample_rate_hz)),
-            n_rows(nidq_bin, meta.n_channels, np.int16) / meta.sample_rate_hz)
+    duration_s = n_rows(nidq_bin, meta.n_channels, np.int16) / meta.sample_rate_hz
+    return wave_on(words, bit, meta.sample_rate_hz, duration_s, f"the NI card's line P0.{WAVE_LINE}"), duration_s
+
+
+def wave_on(words: Iterator[np.ndarray], bit: int, rate_hz: float, duration_s: float, line: str) -> Edges:
+    """The edges on `bit` of a file's `words`. Raises ValueError, naming `line`, where there are more than
+    `MOST_EDGES_A_SECOND` over the file's `duration_s`, and then reads no further."""
+    from wl_xsavefile.timebase.channels import TooManyEdges, bit_edges
+    from wl_xsavefile.timebase.sync_wave import edges_of
+
+    # One entry is the level at the start, and no file is too short for a few.
+    most = 10 + int(MOST_EDGES_A_SECOND * duration_s)
+    try:
+        return edges_of(bit_edges(words, bit, rate_hz, most=most))
+    except TooManyEdges as exc:
+        raise ValueError(f"{line} changes more often than {MOST_EDGES_A_SECOND} a second over the whole file, and a 1 Hz "
+                         "wave changes twice, so it holds something else") from exc
 
 
 def parse_lines(text: str | None) -> tuple[int, ...] | None:

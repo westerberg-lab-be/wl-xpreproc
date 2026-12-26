@@ -39,7 +39,7 @@ from pathlib import Path
 import numpy as np
 
 from wl_xsavefile.timebase import ni_lines, sync_wave
-from wl_xsavefile.timebase.channels import bit_edges, column_chunks, n_rows, n_values
+from wl_xsavefile.timebase.channels import column_chunks, n_rows, n_values
 
 _STREAM = re.compile(r"imec(\d+)\.ap\.meta$")
 # The first field of a `~imroTbl` header: the probe's type before SpikeGLX
@@ -197,8 +197,8 @@ def _ap_samples(ap_meta: Path, fields: dict[str, str]) -> int:
     return n_rows(ap_bin, n_channels, np.int16)
 
 
-def wave_edges(ap_meta: Path, fields: dict[str, str]) -> sync_wave.Edges:
-    """The edges of the 1 Hz wave in one probe's AP file, in the file's own seconds. `fields` is its `.meta`.
+def wave_edges(ap_meta: Path, fields: dict[str, str], duration_s: float) -> sync_wave.Edges:
+    """The edges of the 1 Hz wave in one probe's AP file of `duration_s`, in its own seconds. `fields` is its `.meta`.
 
     The wave is in the SY word, the last channel saved. The AP file is read and not the LF one: its SY word is
     sampled twelve times as often, and a Neuropixels 2.0 probe has no LF file. Every page of the file is read for that
@@ -215,7 +215,8 @@ def wave_edges(ap_meta: Path, fields: dict[str, str]) -> sync_wave.Edges:
         raise ValueError(f"{ap_meta.name}: the file has {int(n_sy)} SY channels, and this software knows only a file "
                          "with one, so the wave was not looked for")
     words = column_chunks(ap_meta.with_suffix(".bin"), n_channels, n_channels - 1, np.int16)
-    return sync_wave.edges_of(bit_edges(words, ni_lines.PROBE_WAVE_BIT, rate_hz))
+    return ni_lines.wave_on(words, ni_lines.PROBE_WAVE_BIT, rate_hz, duration_s,
+                            f"the probe's line (bit {ni_lines.PROBE_WAVE_BIT} of its SY channel)")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -261,7 +262,7 @@ def fit_probe_clock(nidq_bin: Path, stream: str) -> ProbeClockFit:
         # The NI's edges before the probe's: its file is a small part of the size, and one without the line needs no
         # probe's file read.
         ni, ni_duration_s = ni_lines.wave_edges(nidq_bin)
-        probe = wave_edges(ap_meta, fields)
+        probe = wave_edges(ap_meta, fields, duration_s)
         paired = sync_wave.pair(probe, ni)
         clock, drift_ppm, residual_us_max = sync_wave.build(paired, duration_s)
     except ValueError as exc:

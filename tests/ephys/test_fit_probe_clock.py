@@ -121,3 +121,27 @@ def test_a_line_that_is_stuck_is_no_wave_whichever_way(run, side, stuck):
     assert fit.method == "header" and f"{side} has no wave" in fit.reason
     # The file's length and rate are known all the same.
     assert (fit.sample_rate_hz, fit.clock.probe_s[-1]) == (AP_HZ, fit.n_samples / AP_HZ)
+
+
+@pytest.mark.parametrize(("side", "says"), [("probe", "the probe's line (bit 6 of its SY channel)"),
+                                            ("ni", "the NI card's line P0.7")])
+def test_a_line_that_chatters_is_named_and_not_read_to_its_end(run, monkeypatch, side, says):
+    """An edge at every other sample: 300 000 of them in 20 s, and over a gigabyte of tuples in an hour."""
+    from wl_xsavefile.timebase import sync_wave
+
+    # Its edges are never paired, so the limit alone has stopped it.
+    monkeypatch.setattr(sync_wave, "pair", None)
+    chatter = np.arange(round(SECONDS * (AP_HZ if side == "probe" else NI_HZ))) % 2 == 1
+    (_ap if side == "probe" else _ni)(run[0].parent, chatter)
+    fit = fit_probe_clock(run[0], "imec0")
+    assert fit.method == "header" and says in fit.reason and "20 a second" in fit.reason
+
+
+def test_a_line_that_bounces_is_still_read(run):
+    """Three times the wave's edges are far below the limit: what they say is for the pairing to judge."""
+    high = _high(NI_HZ)
+    rises = np.flatnonzero(np.diff(high.astype(int)) == 1) + 1
+    high[rises + 10] = False
+    _ni(run[0].parent, high)
+    fit = fit_probe_clock(run[0], "imec0")
+    assert "a second" not in fit.reason and fit.n_unpaired_ni >= 40
