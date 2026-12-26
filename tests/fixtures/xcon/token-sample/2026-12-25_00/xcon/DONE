@@ -1,0 +1,31 @@
+schema_version: 1
+system: "xcon"
+transfer_finished_at: "2026-12-25T14:14:22.250000-05:00"
+files:
+  - path: "clock.jsonl"
+    bytes: 422
+    blake3: "66923edc9323d6dfcee3304af2be1ab3b9550d12aeb04b832d25bbed189306bf"
+  - path: "config.json"
+    bytes: 2870
+    blake3: "2a3b38d23c40cb4e738b3799ffef412441c21bb25b3c7c3d937cf32fa7150cb3"
+  - path: "controls.jsonl"
+    bytes: 3732
+    blake3: "a0fb5a85bda044d4cb8501474fd0b3f4d96994d0f633c28aa02fea8522e1b8b0"
+  - path: "parameter_changes.jsonl"
+    bytes: 884
+    blake3: "52ddf812e18207eab278915700e3de0326390c3c318b9f48192dba431dc0f52e"
+  - path: "runs.jsonl"
+    bytes: 15792
+    blake3: "569562d9e9533039caf616bc597e4c8ae9c4f6501dc13a427d604c0d6bdb819d"
+  - path: "trial_starts.jsonl"
+    bytes: 5451
+    blake3: "b0d4b75445742e13ed6dd207e0c40c26ee2c067024b479c4592b14a71554c013"
+  - path: "trials.jsonl"
+    bytes: 52753
+    blake3: "ca71b1a3b43cfe97c765e9dd4333ad3c364f7241c29de1a96632f759c0a6f90e"
+  - path: "welfare_notes.jsonl"
+    bytes: 1243
+    blake3: "e92652cf1708c7455edd1fcb3cf7beeb937593766c54ab523071083fbb8c2214"
+  - path: "words.jsonl"
+    bytes: 44398
+    blake3: "d87e360877fb048caad3f43cd5921bacec1a5a391f39c4ad978b509faf0698c9"

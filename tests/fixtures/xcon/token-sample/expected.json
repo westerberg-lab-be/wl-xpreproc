@@ -1,0 +1,552 @@
+{
+  "about": "worked out by tools/token_session.py from its own script, never from the record; a volume is commanded mL",
+  "rules": {
+    "most": 6,
+    "every": 4,
+    "correct_ml": 0.1,
+    "exchange_most_ml": 0.4
+  },
+  "trials": [
+    {
+      "trial_number": 1,
+      "run": 0,
+      "index": 0,
+      "outcome": "correct",
+      "start": 0,
+      "end": 2,
+      "changes": [
+        {
+          "kind": "gain",
+          "count": 1,
+          "reason": "action:landed"
+        },
+        {
+          "kind": "gain",
+          "count": 1,
+          "reason": "correct"
+        }
+      ],
+      "fluid_ml": 0.1
+    },
+    {
+      "trial_number": 2,
+      "run": 0,
+      "index": 1,
+      "outcome": "wrong_target",
+      "start": 2,
+      "end": 0,
+      "changes": [
+        {
+          "kind": "loss",
+          "count": -2,
+          "reason": "wrong_target"
+        }
+      ],
+      "fluid_ml": 0.0
+    },
+    {
+      "trial_number": 3,
+      "run": 0,
+      "index": 2,
+      "outcome": "wrong_target",
+      "start": 0,
+      "end": 0,
+      "changes": [
+        {
+          "kind": "refused",
+          "count": -2,
+          "reason": "wrong_target"
+        }
+      ],
+      "fluid_ml": 0.0
+    },
+    {
+      "trial_number": 4,
+      "run": 0,
+      "index": 3,
+      "outcome": "no_response",
+      "start": 0,
+      "end": 0,
+      "changes": [],
+      "fluid_ml": 0.0
+    },
+    {
+      "trial_number": 5,
+      "run": 0,
+      "index": 4,
+      "outcome": "correct",
+      "start": 0,
+      "end": 2,
+      "changes": [
+        {
+          "kind": "gain",
+          "count": 1,
+          "reason": "action:landed"
+        },
+        {
+          "kind": "gain",
+          "count": 1,
+          "reason": "correct"
+        }
+      ],
+      "fluid_ml": 0.1
+    },
+    {
+      "trial_number": 6,
+      "run": 0,
+      "index": 5,
+      "outcome": "correct",
+      "start": 2,
+      "end": 4,
+      "changes": [
+        {
+          "kind": "gain",
+          "count": 1,
+          "reason": "action:landed"
+        },
+        {
+          "kind": "gain",
+          "count": 1,
+          "reason": "correct"
+        }
+      ],
+      "fluid_ml": 0.1
+    },
+    {
+      "trial_number": 7,
+      "run": 0,
+      "index": 6,
+      "outcome": "target_break",
+      "start": 4,
+      "end": 5,
+      "changes": [
+        {
+          "kind": "gain",
+          "count": 1,
+          "reason": "action:landed"
+        }
+      ],
+      "fluid_ml": 0.0
+    },
+    {
+      "trial_number": 8,
+      "run": 0,
+      "index": 7,
+      "outcome": "correct",
+      "start": 5,
+      "end": 6,
+      "changes": [
+        {
+          "kind": "gain",
+          "count": 1,
+          "reason": "action:landed"
+        },
+        {
+          "kind": "refused",
+          "count": 1,
+          "reason": "correct"
+        }
+      ],
+      "fluid_ml": 0.1
+    },
+    {
+      "trial_number": 9,
+      "run": 0,
+      "index": 8,
+      "outcome": "correct",
+      "start": 6,
+      "end": 0,
+      "changes": [
+        {
+          "kind": "refused",
+          "count": 1,
+          "reason": "action:landed"
+        },
+        {
+          "kind": "refused",
+          "count": 1,
+          "reason": "correct"
+        },
+        {
+          "kind": "exchange",
+          "count": -6,
+          "reason": "every 4 trials",
+          "spent": 6,
+          "kept": 0
+        }
+      ],
+      "fluid_ml": 0.4
+    },
+    {
+      "trial_number": 10,
+      "run": 0,
+      "index": 9,
+      "outcome": "correct",
+      "start": 3,
+      "end": 5,
+      "changes": [
+        {
+          "kind": "gain",
+          "count": 1,
+          "reason": "action:landed"
+        },
+        {
+          "kind": "gain",
+          "count": 1,
+          "reason": "correct"
+        }
+      ],
+      "fluid_ml": 0.1
+    },
+    {
+      "trial_number": 11,
+      "run": 0,
+      "index": 10,
+      "outcome": "wrong_target",
+      "start": 5,
+      "end": 3,
+      "changes": [
+        {
+          "kind": "loss",
+          "count": -2,
+          "reason": "wrong_target"
+        }
+      ],
+      "fluid_ml": 0.0
+    },
+    {
+      "trial_number": 12,
+      "run": 0,
+      "index": 11,
+      "outcome": "correct",
+      "start": 2,
+      "end": 4,
+      "changes": [
+        {
+          "kind": "gain",
+          "count": 1,
+          "reason": "action:landed"
+        },
+        {
+          "kind": "gain",
+          "count": 1,
+          "reason": "correct"
+        }
+      ],
+      "fluid_ml": 0.1
+    },
+    {
+      "trial_number": 13,
+      "run": 0,
+      "index": 12,
+      "outcome": "correct",
+      "start": 4,
+      "end": 2,
+      "changes": [
+        {
+          "kind": "gain",
+          "count": 1,
+          "reason": "action:landed"
+        },
+        {
+          "kind": "gain",
+          "count": 1,
+          "reason": "correct"
+        },
+        {
+          "kind": "exchange",
+          "count": -4,
+          "reason": "every 4 trials",
+          "spent": 4,
+          "kept": 2
+        }
+      ],
+      "fluid_ml": 0.5
+    },
+    {
+      "trial_number": 14,
+      "run": 0,
+      "index": 13,
+      "outcome": "correct",
+      "start": 2,
+      "end": 4,
+      "changes": [
+        {
+          "kind": "gain",
+          "count": 1,
+          "reason": "action:landed"
+        },
+        {
+          "kind": "gain",
+          "count": 1,
+          "reason": "correct"
+        }
+      ],
+      "fluid_ml": 0.1
+    },
+    {
+      "trial_number": 15,
+      "run": 0,
+      "index": 14,
+      "outcome": "correct",
+      "start": 0,
+      "end": 2,
+      "changes": [
+        {
+          "kind": "gain",
+          "count": 1,
+          "reason": "action:landed"
+        },
+        {
+          "kind": "gain",
+          "count": 1,
+          "reason": "correct"
+        }
+      ],
+      "fluid_ml": 0.1
+    },
+    {
+      "trial_number": 16,
+      "run": 0,
+      "index": 15,
+      "outcome": "correct",
+      "start": 2,
+      "end": 4,
+      "changes": [
+        {
+          "kind": "gain",
+          "count": 1,
+          "reason": "action:landed"
+        },
+        {
+          "kind": "gain",
+          "count": 1,
+          "reason": "correct"
+        }
+      ],
+      "fluid_ml": 0.1
+    },
+    {
+      "trial_number": 17,
+      "run": 0,
+      "index": 16,
+      "outcome": "correct",
+      "start": 4,
+      "end": 6,
+      "changes": [
+        {
+          "kind": "gain",
+          "count": 1,
+          "reason": "action:landed"
+        },
+        {
+          "kind": "gain",
+          "count": 1,
+          "reason": "correct"
+        }
+      ],
+      "fluid_ml": 0.1
+    },
+    {
+      "trial_number": 18,
+      "run": 0,
+      "index": 17,
+      "outcome": "no_response",
+      "start": 6,
+      "end": 6,
+      "changes": [],
+      "fluid_ml": 0.0
+    },
+    {
+      "trial_number": 19,
+      "run": 1,
+      "index": 0,
+      "outcome": "correct",
+      "start": 1,
+      "end": 3,
+      "changes": [
+        {
+          "kind": "gain",
+          "count": 1,
+          "reason": "action:landed"
+        },
+        {
+          "kind": "gain",
+          "count": 1,
+          "reason": "correct"
+        }
+      ],
+      "fluid_ml": 0.1
+    },
+    {
+      "trial_number": 20,
+      "run": 1,
+      "index": 1,
+      "outcome": "correct",
+      "start": 3,
+      "end": 5,
+      "changes": [
+        {
+          "kind": "gain",
+          "count": 1,
+          "reason": "action:landed"
+        },
+        {
+          "kind": "gain",
+          "count": 1,
+          "reason": "correct"
+        }
+      ],
+      "fluid_ml": 0.1
+    },
+    {
+      "trial_number": 21,
+      "run": 2,
+      "index": 0,
+      "outcome": "correct",
+      "start": 0,
+      "end": 2,
+      "changes": [
+        {
+          "kind": "gain",
+          "count": 1,
+          "reason": "action:landed"
+        },
+        {
+          "kind": "gain",
+          "count": 1,
+          "reason": "correct"
+        }
+      ],
+      "fluid_ml": 0.1
+    },
+    {
+      "trial_number": 22,
+      "run": 2,
+      "index": 1,
+      "outcome": "correct",
+      "start": 2,
+      "end": 4,
+      "changes": [
+        {
+          "kind": "gain",
+          "count": 1,
+          "reason": "action:landed"
+        },
+        {
+          "kind": "gain",
+          "count": 1,
+          "reason": "correct"
+        }
+      ],
+      "fluid_ml": 0.1
+    },
+    {
+      "trial_number": 23,
+      "run": 2,
+      "index": 2,
+      "outcome": "target_break",
+      "start": 4,
+      "end": 5,
+      "changes": [
+        {
+          "kind": "gain",
+          "count": 1,
+          "reason": "action:landed"
+        }
+      ],
+      "fluid_ml": 0.0
+    }
+  ],
+  "hand_tokens": [
+    {
+      "run": 0,
+      "trial_number": 10,
+      "asked": 3,
+      "count": 3,
+      "balance": 3
+    },
+    {
+      "run": 0,
+      "trial_number": 12,
+      "asked": -1,
+      "count": -1,
+      "balance": 2
+    },
+    {
+      "run": 1,
+      "trial_number": 19,
+      "asked": 1,
+      "count": 1,
+      "balance": 1
+    }
+  ],
+  "exchanges": [
+    {
+      "run": 0,
+      "trial_number": 9,
+      "spent": 6,
+      "kept": 0,
+      "ml": 0.3
+    },
+    {
+      "run": 0,
+      "trial_number": 13,
+      "spent": 4,
+      "kept": 2,
+      "ml": 0.4
+    }
+  ],
+  "exchanges_refused": [
+    {
+      "run": 0,
+      "trial_index": 16,
+      "reason": "every 4 trials",
+      "balance": 6
+    }
+  ],
+  "payouts": [
+    {
+      "run": 0,
+      "trial_number": 15,
+      "spent": 4,
+      "kept": 0,
+      "ml": 0.4
+    },
+    {
+      "run": 0,
+      "trial_number": null,
+      "spent": 6,
+      "kept": 0,
+      "ml": 0.3
+    }
+  ],
+  "tokens_lost": [
+    {
+      "count": -5
+    },
+    {
+      "count": -5
+    }
+  ],
+  "runs": [
+    {
+      "run": 0,
+      "tokens_held": 6,
+      "lost_at_end": 0
+    },
+    {
+      "run": 1,
+      "tokens_held": 5,
+      "lost_at_end": 0
+    },
+    {
+      "run": 2,
+      "tokens_held": 5,
+      "lost_at_end": 0
+    }
+  ],
+  "given": 35,
+  "gone": 35,
+  "fluid_ml": 3.0
+}

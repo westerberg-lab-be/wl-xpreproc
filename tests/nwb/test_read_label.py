@@ -35,7 +35,7 @@ def _refused(path: Path, identifier: str, *said: str) -> None:
 def test_the_label_goes_by_the_layout():
     from wl_xsavefile.nwb.layout import IDENTITY_PATH, IDENTITY_PATHS, LAYOUT, identity_path
 
-    assert [identity_path(n) for n in (1, 2, 3, 4, 5, 6)] == [f"{OLD}/file_identity"] * 3 + [f"{NEW}/file_identity"] * 3
+    assert [identity_path(n) for n in (1, 2, 3, 4, 5, 6, 7)] == [f"{OLD}/file_identity"] * 3 + [f"{NEW}/file_identity"] * 4
     assert IDENTITY_PATH == identity_path(LAYOUT) == f"{NEW}/file_identity"
     assert set(IDENTITY_PATHS) == {identity_path(n) for n in range(1, LAYOUT + 1)}
 

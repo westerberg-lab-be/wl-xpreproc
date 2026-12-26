@@ -162,7 +162,7 @@ def test_its_file_is_built_at_the_newest_layout(built, profile):
     assert result.path.is_file()
     assert [finding["check"] for finding in result.findings if blocks(finding)] in (
         [], ["check_session_start_time_future_date"])
-    assert layout_of(result.path) == LAYOUT == 6
+    assert layout_of(result.path) == LAYOUT == 7
     assert findings(result.path, load(LAYOUT)) == []
 
 

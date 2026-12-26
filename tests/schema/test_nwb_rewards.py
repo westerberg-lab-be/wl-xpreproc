@@ -146,6 +146,6 @@ def test_a_layout_5_reader_reads_the_new_trial_columns(built):
 
     _key, result = built
     session = read_session(result.path)
-    assert session.layout == 6
+    assert session.layout == 7
     assert session.trials["tokens_end"].tolist() == [2.0, 2.0, 0.0, -1.0, -1.0]
     assert findings(result.path, load(5)) == []
