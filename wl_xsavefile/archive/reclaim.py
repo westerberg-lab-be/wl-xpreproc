@@ -136,7 +136,15 @@ def reclaim_conditions(
     timebase.activate(prefix=prefix)
     ephys.activate(prefix=prefix)
     ingest.activate(prefix=prefix)
-    not_looked_at = ephys.channels_not_looked_at(session_key)
+    failed, not_run = ephys.bands_waiting(session_key)
+    unplaced = ephys.probes_without_a_place(session_key)
+    waits = [f"{n} {what}" for n, what in ((failed, "failed"), (not_run, "not yet run")) if n]
+    looked_for = []
+    if waits:
+        looked_for.append("ephys.Preprocessing, which reads the raw files, is not done with its probes' bands: "
+                          + ", ".join(waits))
+    if unplaced:
+        looked_for.append("never looked at, since no insertion was placed for it: " + ", ".join(unplaced))
 
     artifact = archive.ArchiveArtifact & session_key
     verifications = archive.ArchiveVerification & session_key
@@ -253,12 +261,13 @@ def reclaim_conditions(
             # waits for them yet, so nothing else keeps those until then.
             # Judgement: freed all the same, a session costs a rehydration.
             # A row with a `problem` is done. One whose job failed is not, and
-            # holds the session until a person clears it, or forces.
+            # holds the session until it is tried again, a person clears it, or
+            # forces. A probe that no insertion was placed for is not waited
+            # for, since it may never be: the detail names it, passed or not.
             Condition(
                 "bad_channels_looked_for",
-                not not_looked_at,
-                f"{not_looked_at} of its probes' bands wait for ephys.Preprocessing, which reads the raw files"
-                if not_looked_at else "",
+                not waits,
+                "; ".join(looked_for),
                 overridable=True,
             ),
             # The requester's position is that reclamation follows the

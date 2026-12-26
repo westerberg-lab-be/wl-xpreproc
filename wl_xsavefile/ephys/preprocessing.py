@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from wl_xsavefile.ephys.chain import NoSites, NoSuchChannel, NothingLeft, TooShort, filtered, find_labels
-from wl_xsavefile.ephys.params import NotBuilt, PreprocessingApParams, PreprocessingLfParams
+from wl_xsavefile.ephys.params import PreprocessingApParams, PreprocessingLfParams
 from wl_xsavefile.ephys.reader import SitesDisagree, Unreadable, check_sites, open_intan, open_probe, stimulated
 from wl_xsavefile.ephys.spikeglx_probes import ap_meta_of
 from wl_xsavefile.timebase._rhs_header import INFO_FILENAME
@@ -28,8 +28,8 @@ class Stimulated(ValueError):
 
 
 #: What is wrong with the recording or with what a person chose, and stays so. Anything else raises: a fault of the
-#: machine passes, and one of the program is not the recording's.
-_FAULTS = (Unreadable, SitesDisagree, TooShort, NoSites, NothingLeft, NoSuchChannel, NotBuilt, Stimulated)
+#: machine passes, one of the program is not the recording's, and a choice that is not built is refused when it is made.
+_FAULTS = (Unreadable, SitesDisagree, TooShort, NoSites, NothingLeft, NoSuchChannel, Stimulated)
 
 
 def open_segment(run: Path, system: str, stream: str | None, band: Literal["ap", "lf"],

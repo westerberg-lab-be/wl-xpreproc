@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from wl_xsavefile.ephys.params import NotBuilt, PreprocessingApParams, PreprocessingLfParams
+from wl_xsavefile.ephys.params import PreprocessingApParams, PreprocessingLfParams, built
 
 if TYPE_CHECKING:
     from spikeinterface.core import BaseRecording
@@ -80,7 +80,7 @@ def find_labels(recording: BaseRecording, params: PreprocessingApParams | Prepro
     follows from that label but that a dead channel among them is not interpolated."""
     from spikeinterface.core import order_channels_by_depth
 
-    _built(params)
+    built(params)
     if not recording.has_channel_location():
         raise NoSites("the recording does not say where its channels are, so its bad channels cannot be found")
     rate_hz, n_samples = recording.get_sampling_frequency(), recording.get_num_samples()
@@ -150,7 +150,7 @@ def filtered(recording: BaseRecording, params: PreprocessingApParams | Preproces
     nothing to go on, and the first and last few milliseconds are not to be trusted."""
     from spikeinterface.preprocessing import common_reference, interpolate_bad_channels
 
-    _built(params)
+    built(params)
     if labels.channel_ids != recording.channel_ids.tolist():
         raise ValueError("the labels are another recording's: their channels are not this one's, in its order")
     if "good" not in labels.label:
@@ -168,11 +168,6 @@ def filtered(recording: BaseRecording, params: PreprocessingApParams | Preproces
         made = common_reference(made, reference="global", operator="median",
                                 ref_channel_ids=recording.channel_ids[live].tolist())
     return made
-
-
-def _built(params: PreprocessingApParams | PreprocessingLfParams) -> None:
-    if params.reference_mode not in ("global_cmr", "none"):
-        raise NotBuilt(f"reference_mode {params.reference_mode} is in the design and not built")
 
 
 def _conditioned(recording: BaseRecording, params: PreprocessingApParams | PreprocessingLfParams) -> BaseRecording:

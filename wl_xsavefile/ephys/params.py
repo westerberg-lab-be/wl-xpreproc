@@ -18,7 +18,8 @@ Label = Literal["good", "dead", "noise", "out"]
 
 
 class NotBuilt(NotImplementedError):
-    """A choice the design has and the code has not yet. It can be registered, and nothing can be made with it."""
+    """A choice the design has and the code has not yet. It can be registered, and nothing can be made with it:
+    `ephys.choose_preprocessing` refuses it, and no row records it."""
 
 
 class _Preprocessing(BaseModel):
@@ -60,6 +61,12 @@ MODELS: dict[str, type[_Preprocessing]] = {
     "preprocessing_ap": PreprocessingApParams,
     "preprocessing_lf": PreprocessingLfParams,
 }
+
+
+def built(params: _Preprocessing) -> None:
+    """Raise NotBuilt for parameters that nothing can be made with yet."""
+    if params.reference_mode not in ("global_cmr", "none"):
+        raise NotBuilt(f"reference_mode {params.reference_mode} is in the design and not built")
 
 
 def checked(paramset_type: str, params: dict) -> dict:

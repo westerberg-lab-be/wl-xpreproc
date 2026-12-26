@@ -4,6 +4,7 @@ from that record."""
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import errno
 from pathlib import Path
@@ -293,13 +294,30 @@ def test_a_label_for_a_channel_the_probe_lacks_is_its_rows_problem(choices, pref
     from wl_xsavefile.schema import ephys
 
     chosen = ephys.choose_preprocessing(_segment(choices), "ap", {"labels": {300: "dead"}})
-    built = ephys.choose_preprocessing(_segment(choices), "lf", {"reference_mode": "destripe"})
     _pass(prefix, choices)
-    (row,), (other,) = _rows(choices, **chosen), _rows(choices, **built)
+    (row,) = _rows(choices, **chosen)
     assert "label channel 300" in row["problem"] and _by_label(row) == {}
-    assert "not built" in other["problem"]
     with pytest.raises(ValueError, match="channel 300"):
         ephys.filtered_recording(chosen)
+
+
+@pytest.mark.parametrize("mode", ["demux_cmr", "destripe", "local_cmr"])
+def test_a_reference_that_is_not_built_is_refused_when_it_is_chosen(choices, mode):
+    """The person is there to hear it. A row that said so would still say so when the reference is built."""
+    from wl_xsavefile.ephys.params import NotBuilt
+    from wl_xsavefile.schema import ephys, paramset
+
+    before = ephys.held_preprocessing(_segment(choices), "ap")
+    with pytest.raises(NotBuilt, match=mode):
+        ephys.choose_preprocessing(_segment(choices), "ap", {"reference_mode": mode})
+    assert not ephys.PreprocessingChoice & choices
+    assert ephys.held_preprocessing(_segment(choices), "ap") == before
+    # Chosen past that, as by hand in the table, it is a job that failed and never a row.
+    where = {**before, "paramset_idx": paramset.register("preprocessing_ap", {"reference_mode": mode})}
+    ephys.PreprocessingChoice.insert1({**where, "band": "ap", "chosen_at": datetime.datetime(2026, 1, 1)})
+    with pytest.raises(NotBuilt, match=mode):
+        ephys.Preprocessing.populate(where)
+    assert not ephys.Preprocessing & where
 
 
 def test_a_probe_with_no_good_channel_left_says_so(choices, prefix):
@@ -328,6 +346,71 @@ def test_default_parameters_may_not_label_a_channel(sessions, monkeypatch):
     monkeypatch.setattr(ephys, "checked", lambda paramset_type, params: {"labels": {3: "dead"}})
     with pytest.raises(ValueError, match="for every probe"):
         ephys.register_default_paramsets()
+
+
+# -- the default parameters change ------------------------------------------------------------------------------------
+
+
+def _other_defaults(monkeypatch) -> None:
+    """A later version of this package, whose default sets are not the ones this module's sessions were looked at by."""
+    from wl_xsavefile.ephys.params import checked
+    from wl_xsavefile.schema import ephys
+
+    monkeypatch.setattr(
+        ephys, "checked", lambda paramset_type, params: checked(paramset_type, {"dead": -0.45, **params}))
+
+
+def test_a_change_of_the_defaults_does_not_touch_a_session_looked_at(sessions, prefix, monkeypatch):
+    """Its results stand on the first labels. Only a probe that was never looked at gets the new parameters."""
+    from wl_xsavefile.schema import ephys
+
+    key, gone = sessions["two"][0], sessions["gone"][0]
+    segment = _segment(key)
+    before, held = _rows(key), ephys.held_preprocessing(segment, "ap")
+    old = ephys.held_preprocessing(_segment(gone), "ap")
+    try:
+        with monkeypatch.context() as patched:
+            _other_defaults(patched)
+            # Before the new sets are registered, and after.
+            assert ephys.bands_waiting(key) == (0, 0) and ephys.held_preprocessing(segment, "ap") == held
+            (ephys.Preprocessing & gone & {"band": "ap"}).delete(prompt=False)
+            assert ephys.bands_waiting(gone) == (0, 1)
+            _pass(prefix, key)
+            assert _rows(key) == before
+            assert ephys.bands_waiting(key) == (0, 0) and ephys.held_preprocessing(segment, "ap") == held
+            new = ephys.held_preprocessing(_segment(gone), "ap")
+            assert new["paramset_idx"] > old["paramset_idx"]
+            assert [(row["band"], row["paramset_idx"]) for row in _rows(gone)] == [
+                ("ap", new["paramset_idx"]), ("lf", ephys.held_preprocessing(_segment(gone), "lf")["paramset_idx"])]
+            assert _by_label(_rows(gone)[0])["dead"] == _bad("imec0")["dead"]
+        # The first made holds, though the older set is the default again and was used for this probe since.
+        assert ephys.held_preprocessing(_segment(gone), "ap") == new
+        assert ephys.choose_preprocessing(_segment(gone), "ap", {}) == old
+        _pass(prefix, gone)
+        assert ephys.held_preprocessing(_segment(gone), "ap") == old and len(_rows(gone, band="ap")) == 2
+        (ephys.PreprocessingChoice & gone).delete(prompt=False)
+        assert ephys.held_preprocessing(_segment(gone), "ap") == new
+    finally:
+        (ephys.PreprocessingChoice & gone).delete(prompt=False)
+        (ephys.Preprocessing & gone).delete(prompt=False)
+        ephys.Preprocessing.populate(gone)
+
+
+def test_a_persons_own_row_does_not_stand_in_for_the_default(choices):
+    """With the default's row gone and the choice too, the probe is owed one by the default set."""
+    from wl_xsavefile.schema import ephys
+
+    segment = _segment(choices)
+    default = ephys.held_preprocessing(segment, "ap")
+    chosen = ephys.choose_preprocessing(segment, "ap", {"labels": {6: "dead"}})
+    ephys.Preprocessing.populate(chosen)
+    (ephys.PreprocessingChoice & chosen).delete(prompt=False)
+    (ephys.Preprocessing & default).delete(prompt=False)
+    try:
+        assert ephys.held_preprocessing(segment, "ap") == default and ephys.bands_waiting(choices) == (0, 1)
+    finally:
+        (ephys.Preprocessing & chosen).delete(prompt=False)
+        ephys.Preprocessing.populate(choices)
 
 
 # -- the filtered samples --------------------------------------------------------------------------------------------
@@ -462,6 +545,9 @@ def test_a_link_taken_back_takes_what_was_found_with_it(sessions, prefix):
     _pass(prefix, key)
     assert {row["insertion_number"] for row in _rows(key)} == {1}
     assert (ephys.ProbeInsertion & key).to_arrays("insertion_number").tolist() == [1]
+    # Freeing scratch does not wait for the probe that has no place now, and the person who frees it is told.
+    left = _condition(key, prefix)
+    assert left.passed and f"probe {serials[1]} (imec1) of " in left.detail and serials[0] not in left.detail
 
 
 def test_a_file_that_leaves_an_insertion_takes_what_was_found_with_it(sessions, prefix):
@@ -470,11 +556,15 @@ def test_a_file_that_leaves_an_insertion_takes_what_was_found_with_it(sessions, 
 
     key, (serial,) = sessions["gone"]
     where = {**key, "insertion_number": 1}
-    before = _rows(key)
+
+    def rows() -> list[dict]:
+        return [{name: value for name, value in row.items() if name != "looked_at"} for row in _rows(key)]
+
+    before = rows()
     assert ephys._link(where, serial, None, {}) == 1
     assert _rows(key) == [] and ephys.ProbeInsertion & where and not ephys.SegmentConfig & where
     _pass(prefix, key)
-    assert _rows(key) == before
+    assert rows() == before
 
 
 def test_a_persons_choice_stops_a_correction_until_it_is_deleted(sessions, prefix):
@@ -494,31 +584,59 @@ def test_a_persons_choice_stops_a_correction_until_it_is_deleted(sessions, prefi
     assert _rows(key) == [] and not ephys.ProbeInsertion & key
 
 
+# -- jobs that failed ------------------------------------------------------------------------------------------------
+
+
+@contextlib.contextmanager
+def _standing(errors: dict, minutes: int = 0):
+    """A job in `error` in each table of `errors`, `{table: (key, message)}`, for `minutes` already."""
+    for table, (key, message) in errors.items():
+        (table.jobs & key).delete_quick()
+        table.jobs.insert1({**key, "status": "error", "priority": 5, "error_message": message})
+        _age(table, key, minutes)
+    try:
+        yield
+    finally:
+        for table, (key, _message) in errors.items():
+            (table.jobs & key).delete_quick()
+
+
+def _age(table, key, minutes: int) -> None:
+    """The failures of `table` under `key` were that long ago, by the server's clock."""
+    import datajoint as dj
+
+    now = dj.conn().query("SELECT CURRENT_TIMESTAMP(3)").fetchone()[0]
+    for row in (table.jobs.errors & key).proj().to_dicts():
+        table.jobs.update1({**row, "completed_time": now - datetime.timedelta(minutes=minutes)})
+
+
 # -- who waits for it, and who hears of it ----------------------------------------------------------------------------
 
 
-def test_freeing_scratch_waits_until_the_channels_were_looked_at(sessions, prefix, monkeypatch):
+def _condition(key, prefix):
     from wl_xsavefile.archive.reclaim import reclaim_conditions
-    from wl_xsavefile.schema import ephys
 
-    def condition(key):
-        (found,) = [one for one in reclaim_conditions(key, 0, prefix=prefix).conditions
-                    if one.name == "bad_channels_looked_for"]
-        return found
+    (found,) = [one for one in reclaim_conditions(key, 0, prefix=prefix).conditions
+                if one.name == "bad_channels_looked_for"]
+    return found
+
+
+def test_freeing_scratch_waits_until_the_channels_were_looked_at(sessions, prefix):
+    from wl_xsavefile.schema import ephys
 
     key, _serials = sessions["gone"]
     # A row with a problem is done: no wait would change it.
-    assert condition(key).passed and condition(sessions["sites"][0]).passed
-    with monkeypatch.context() as patched:
-        # This host's daemon has not yet run since the parameters changed.
-        patched.setattr(ephys, "checked", lambda paramset_type, params: {"labels": {}, "another": 1})
-        assert not condition(key).passed
-    row = _rows(key)[0]
-    (ephys.Preprocessing & {name: row[name] for name in ephys.Preprocessing.primary_key}).delete(prompt=False)
-    waits = condition(key)
-    assert (waits.passed, waits.overridable) == (False, True) and waits.detail.startswith("1 of")
+    for done in (key, sessions["sites"][0]):
+        assert (_condition(done, prefix).passed, _condition(done, prefix).detail) == (True, "")
+    owed = (ephys.Preprocessing & key).keys(order_by="paramset_type")
+    (ephys.Preprocessing & owed).delete(prompt=False)
+    waits = _condition(key, prefix)
+    assert (waits.passed, waits.overridable) == (False, True) and "2 not yet run" in waits.detail
+    assert "failed" not in waits.detail
+    with _standing({ephys.Preprocessing: (owed[0], "ValueError: no")}):
+        assert "1 failed, 1 not yet run" in _condition(key, prefix).detail
     ephys.Preprocessing.populate(key)
-    assert condition(key).passed
+    assert _condition(key, prefix).passed
 
 
 def test_the_daily_report_names_each_problem_that_holds(sessions, choices, prefix, tmp_path, monkeypatch):
@@ -546,6 +664,6 @@ def test_the_daily_report_names_each_problem_that_holds(sessions, choices, prefi
     assert "label channel 300" in line
     ephys.choose_preprocessing(_segment(choices), "ap", {})
     assert lines("chosen") == []
-    # This host's daemon has not yet run since the default parameters changed, so none hold: nothing is left out.
-    monkeypatch.setattr(ephys, "checked", lambda paramset_type, params: {"labels": {}, "another": 1})
+    # This host's daemon has not yet run since the default parameters changed.
+    _other_defaults(monkeypatch)
     assert len(lines("sites")) == 2

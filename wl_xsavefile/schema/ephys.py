@@ -24,7 +24,7 @@ import datajoint as dj
 import numpy as np
 
 from wl_xsavefile.ephys import geometry
-from wl_xsavefile.ephys.params import MODELS, checked
+from wl_xsavefile.ephys.params import MODELS, built, checked
 from wl_xsavefile.schema import DEFAULT_PREFIX, core, paramset, pipeline, request
 from wl_xsavefile.timebase.sync_wave import ClockMap
 
@@ -511,6 +511,8 @@ class Preprocessing(dj.Computed):
     #
     # A row for each band by its default parameters, and one more for each
     # PreprocessingChoice. Which of them holds is `held_preprocessing`'s to say.
+    # A probe that has its `by_default` row gets no other when the defaults
+    # change in a later version: what was made of it stands on that row.
     #
     # With a `problem` there are no channels, and nothing can be made of the
     # probe by these parameters. The other band and the other probes have rows
@@ -521,6 +523,8 @@ class Preprocessing(dj.Computed):
     band         : enum('ap','lf')
     problem = '' : varchar(255)  # why no channel was looked at, cut to fit
     software     : varchar(64)   # SpikeInterface's version
+    by_default   : bool          # the set was the band's default when it was looked at
+    looked_at    : datetime(6)   # naive UTC
     """
 
     class Channel(dj.Part):
@@ -537,12 +541,14 @@ class Preprocessing(dj.Computed):
 
     @property
     def key_source(self):
-        """Every probe the link stage placed, by the default parameters of each band and by each choice made for it.
-        Without the defaults registered, which a daemon pass does first, the choices alone."""
+        """Every probe the link stage placed, by each choice made for it, and by the default parameters of each band
+        in which it has no row by a default set yet. Without the defaults registered, which a daemon pass does first,
+        the choices alone."""
         from wl_xsavefile.schema import ingest
 
         every = SegmentConfig.proj() * paramset.ParamSet.proj()
-        return (every & [_default_sets(), PreprocessingChoice.proj()]) & ingest.Ingestion.proj()
+        by_default = (every & _default_sets()) - (Preprocessing & "by_default").proj(by="paramset_idx")
+        return (every & [by_default, PreprocessingChoice.proj()]) & ingest.Ingestion.proj()
 
     # Three-part make, as `timebase.SessionClock`'s: finding the bad channels reads files for seconds, outside any
     # transaction. DataJoint then runs `make_fetch` again and refuses the row if what it read has changed, as when
@@ -581,7 +587,8 @@ class Preprocessing(dj.Computed):
         from spikeinterface import __version__
 
         self.insert1({**key, "band": _BAND_OF[key["paramset_type"]], "problem": problem[:255],
-                      "software": __version__})
+                      "software": __version__, "looked_at": datetime.datetime.now(datetime.UTC).replace(tzinfo=None),
+                      "by_default": bool(_default_sets() & {k: key[k] for k in paramset.ParamSet.primary_key})})
         self.Channel.insert(channels)
 
 
@@ -610,10 +617,11 @@ def register_default_paramsets() -> dict[str, int]:
 def choose_preprocessing(key: dict, band: Literal["ap", "lf"], params: dict) -> dict:
     """Have one probe in one segment (`key`, a `SegmentConfig`) filtered by a person's `params` in `band` from now on.
     What they leave out is as in the default set. The next daemon pass looks at the channels again. Returns the key of
-    the `Preprocessing` row it will write.
+    the `Preprocessing` row it will write. Raises NotBuilt for a reference that the design has and the code has not.
 
     Called outside any transaction, as `paramset.register` must be."""
     paramset_type = _PREPROCESSING_TYPE[band]
+    built(MODELS[paramset_type].model_validate(params))
     where = {**{k: key[k] for k in SegmentConfig.primary_key}, "paramset_type": paramset_type,
              "paramset_idx": paramset.register(paramset_type, params)}
     row = {**where, "band": band, "chosen_at": datetime.datetime.now(datetime.UTC).replace(tzinfo=None)}
@@ -626,25 +634,49 @@ def choose_preprocessing(key: dict, band: Literal["ap", "lf"], params: dict) -> 
 
 def held_preprocessing(key: dict, band: Literal["ap", "lf"]) -> dict | None:
     """**Which `Preprocessing` row holds** for one probe in one segment (`key`, a `SegmentConfig`): the newest choice a
-    person made for the band, or the default set. Every later piece asks here and no other way.
+    person made for the band, or else the first row made by a default set, whatever the default is today, or else the
+    default set. Every later piece asks here and no other way.
 
     The key of that row, which may have a `problem`, or not be written yet: another row must not be used for it. None
-    where there is no choice and no daemon pass has registered the default set."""
+    where there is none of these, as before a daemon pass has registered the default set."""
     where = {k: key[k] for k in SegmentConfig.primary_key}
     chosen = (PreprocessingChoice & where & {"band": band}).keys(order_by=("chosen_at DESC", "paramset_idx DESC"),
                                                                  limit=1)
     if chosen:
         return chosen[0]
+    made = (Preprocessing & where & {"band": band} & "by_default").keys(order_by=("looked_at", "paramset_idx"), limit=1)
+    if made:
+        return made[0]
     default = (_default_sets() & {"paramset_type": _PREPROCESSING_TYPE[band]}).keys()
     return {**where, **default[0]} if default else None
 
 
-def channels_not_looked_at(session_key: dict) -> int:
-    """How many rows `Preprocessing` still owes the session, each of which needs its raw files."""
-    placed = len(SegmentConfig & session_key)
-    # Without the default sets `key_source` names none of theirs. They are owed all the same.
-    unregistered = len(_BAND_OF) - len(_default_sets())
-    return placed * unregistered + len((Preprocessing().key_source & session_key) - Preprocessing)
+def bands_waiting(session_key: dict) -> tuple[int, int]:
+    """How many rows `Preprocessing` still owes the session, each of which needs its raw files: those whose job failed,
+    and those not run yet."""
+    owed = (Preprocessing().key_source & session_key) - Preprocessing
+    # Without its default set registered, `key_source` names no row by it. It is owed all the same.
+    registered = _default_sets().to_arrays("paramset_type").tolist()
+    unnamed = sum(
+        len((SegmentConfig & session_key).proj()
+            - (Preprocessing & "by_default" & {"paramset_type": paramset_type}).proj(
+                by="paramset_idx", of="paramset_type"))
+        for paramset_type in _BAND_OF if paramset_type not in registered)
+    # From the list of job tables, since `Preprocessing.jobs` would make one that is not there.
+    failed = sum(len(job.errors.restrict(owed.proj(), semantic_check=False)) for job in schema.jobs
+                 if job.target.full_table_name == Preprocessing().full_table_name)
+    return failed, len(owed) + unnamed - failed
+
+
+def probes_without_a_place(session_key: dict) -> list[str]:
+    """Each probe the session recorded that no insertion was placed for, in words, by segment. `Preprocessing` never
+    looks at it."""
+    names = ("segment_id", "probe_serial")
+    placed = {tuple(row[name] for name in names)
+              for row in (SegmentConfig * ProbeInsertion.proj("probe_serial") & session_key).to_dicts()}
+    return [f"probe {row['probe_serial'] or 'without a serial'} ({row['stream']}) of {row['segment_id']}"
+            for row in (ProbeCensus.Probe & session_key).to_dicts(order_by=("segment_id", "stream"))
+            if tuple(row[name] for name in names) not in placed]
 
 
 def filtered_recording(key: dict) -> BaseRecording:
