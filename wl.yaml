@@ -176,6 +176,8 @@ status:
     The behaviour job runs wl-xgameover's wlxgo on canonical NWB files and serves
     the frozen results to wl.works (POST /jobs with domain behaviour, GET
     /behaviour/results; docs/handoffs/2026-12-07-behaviour-job.md).
+    What is on which tape is recorded, written twice and read back, on a
+    folder until the drive is bought (8fd9ca30; docs/ops/tapes.md).
     Fine-tuning U'n'Eye waits for hand-labelled lab data.
     Done: the behaviour job. Before it,
     automatic reclamation (d0cb211). Before it,
@@ -399,8 +401,9 @@ status:
   # Was `edc8b584` until the rename's and rewards and tokens' merges `7c171fe0` on 2026-12-24.
   # Was `7c171fe0` until the eye maps' merge `59cdf7fe` on 2026-12-25.
   # Was `59cdf7fe` until the merge of wl-xgameover's name `88af14a9` on 2026-12-25.
+  # Was `88af14a9` until the tape record's merge `8fd9ca30` on 2026-12-25.
   # Quoted: an all-digit SHA is otherwise read by YAML as an integer.
-  describes: "88af14a9"
+  describes: "8fd9ca30"
 
 learnings:
   - at: docs/learnings.md
