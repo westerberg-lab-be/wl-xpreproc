@@ -34,9 +34,10 @@ def test_leaving_is_off_until_switched_on_and_a_second_on_keeps_the_first(tape, 
 def ready(published, nas, pair, shelf, swap, tape, tmp_path, prefix):  # noqa: F811
     """Factory: sessions that meet every condition but the week on the list,
     with the switch on. Returns their `ArchiveArtifact` rows."""
-    from wl_xsavefile.schema import archive
+    from wl_xsavefile.schema import archive, ingest, timebase
 
-    archive.activate(prefix=prefix)
+    for module in (archive, ingest, timebase):
+        module.activate(prefix=prefix)
 
     def make(*subjects: str) -> list[dict]:
         labels, rows = pair(), []
