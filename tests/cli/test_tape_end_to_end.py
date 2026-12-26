@@ -1,12 +1,14 @@
-"""A real archived session to two cartridges and off again without this
-package, and a drive that fails at every step in turn."""
+"""A real archived session to two cartridges, off them without this package,
+and all the way back to scratch."""
 
 from __future__ import annotations
 
+import shutil
 
 import blake3
 import pytest
 
+from tests.cli.test_reclaim_and_rehydrate import _timing, _verdict
 from wl_xsavefile.cli.main import main
 
 
@@ -17,7 +19,7 @@ def tape(dj_conn, prefix):
     archive.activate(prefix=prefix), tape.activate(prefix=prefix)
     yield tape
     for table in (tape.TapeCheck, tape.TapeCopy, tape.TapeSet.File, tape.TapeSet, tape.CartridgeChange, tape.Cartridge,
-                  tape.NwbContent):
+                  tape.NwbContent, tape.RestoreEvent, tape.RestoreRequest):
         table().delete_quick()
 
 
@@ -38,7 +40,7 @@ def test_an_archived_session_reads_off_either_cartridge_as_it_is_on_the_nas(land
                  "--share", "cold", "--prefix", prefix]) == 0
 
     def wlxsf(action, cartridge):
-        more = ["--nas-root", str(nas_root)] if action == "write" else []
+        more = ["--nas-root", str(nas_root)] if action in ("write", "restore") else []
         return main(["tape", action, *more, "--prefix", prefix, "--drive-folder", str(tmp_path / "shelf"),
                      "--capacity-bytes", str(10**10), "--cartridge", cartridge])
 
@@ -53,3 +55,20 @@ def test_an_archived_session_reads_off_either_cartridge_as_it_is_on_the_nas(land
         copies = [folder for folder in (tmp_path / "shelf" / name / "sets").iterdir()
                   if _tree(folder) == expected]
         assert len(copies) == 1
+    # And back: off scratch, off the NAS, asked for, and on scratch again.
+    before = _tree(session_dir)
+    _timing(key, prefix, tier="A")
+    _verdict(key, "force", hour=11, prefix=prefix)  # it has no NWB file
+    assert main(["reclaim", "--session", str(session_dir), "--no-dry-run", "--confirm", str(session_dir),
+                 "--nas-root", str(nas_root), "--prefix", prefix]) == 0, capsys.readouterr().out
+    assert not session_dir.exists()
+    shutil.rmtree(store)
+    rehydrate = ["rehydrate", "--session", str(session_dir), "--nas-root", str(nas_root), "--prefix", prefix]
+    capsys.readouterr()
+    assert main(rehydrate) == 1
+    asked = f"tape ask tpe2e {key['session_datetime'].isoformat()}"
+    assert f"`wlxsf {asked}`" in capsys.readouterr().out
+    assert main([*asked.split(), "--prefix", prefix]) == 0
+    assert wlxsf("restore", "y") == 0, capsys.readouterr().out
+    assert main(rehydrate) == 0
+    assert _tree(session_dir) == before

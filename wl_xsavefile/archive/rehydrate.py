@@ -287,7 +287,8 @@ def rehydrate_session(
     artifact, digest = recorded_artifact(key, nas_root, prefix=prefix)
     preflight = prove_artifact(artifact, digest, None)
     if not preflight.passed:
-        raise Refused(preflight.reason)
+        raise Refused(f"{preflight.reason}. If it is on tape, `wlxsf tape ask {key['subject']} "
+                      f"{key['session_datetime'].isoformat()}` asks for it back")
 
     need = stored_size(artifact)
     if not headroom_after(str(session_path.parent), need):

@@ -32,8 +32,8 @@ NWB file of the same size stayed "on tape") and 9 important ones. `tests/tape` h
 - The lock is one for each drive folder, not for each machine (part 8, with the real drive).
 - The folder drive does not count the room its indexes take.
 - The test that cuts the power does not cut inside a pair's labelling or a replacement; two tests cut each of those once.
-- A session that moved to a later pair and lost one copy, when the NAS no longer has it, is named by `status` but needs
-  part 2: restored to the NAS, it is written again.
+- A session that moved to a later pair and lost one copy, when the NAS no longer has it, is named by `status`.
+  Restored to the NAS (part 2, `2026-12-25-tape-restore.md`), it is written again.
 
 **For the next parts**
 - Part 3 must read `Record.on_tape` for the version on the NAS worked out then, and turn itself off after `rebuild`.

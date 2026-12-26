@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import datetime
 import fcntl
 from collections.abc import Callable
 from pathlib import Path
@@ -59,6 +60,16 @@ def add_parser(subparsers, absolute_path: Callable[[str], Path]) -> None:
     copied.add_argument("--kind", default="folder")
     action("check", "read every session on the loaded cartridge again", drive=True)
     action("rebuild", "read a lost record back from the loaded cartridge", drive=True)
+    asked = action("ask", "ask for something on tape to be put back on the NAS")
+    asked.add_argument("subject", nargs="?")
+    asked.add_argument("session_datetime", nargs="?", type=datetime.datetime.fromisoformat,
+                       help="the session's start, as ISO 8601")
+    asked.add_argument("--kiosk", default=None, metavar="ID", help="a kiosk session's leftovers instead")
+    asked.add_argument("--nwb", default=None, metavar="MONTAGE/ACTIVATION",
+                       help="an NWB file of the session instead of its raw data, such as 0/0")
+    withdrawn = action("withdraw", "end a request that is still open")
+    withdrawn.add_argument("request_id", help="as `status` names it")
+    action("restore", "put back on the NAS what was asked for and is on the loaded cartridge", drive=True, nas=True)
     action("status", "what waits, which cartridge to load, and every cartridge", nas=True)
     marked = action("mark", "record what happened to a cartridge")
     marked.add_argument("label")
@@ -78,7 +89,8 @@ def _only_one(folder: Path):
 
 def _status(args) -> int:
     from wl_xsavefile.tape.record import Record
-    from wl_xsavefile.tape.run import wants
+    from wl_xsavefile.tape.restore import DONE, KEEP_DAYS, states
+    from wl_xsavefile.tape.run import now_utc, wants
     from wl_xsavefile.tape.sources import sources
 
     record = Record.read(args.prefix)
@@ -100,11 +112,49 @@ def _status(args) -> int:
         held = ", ".join(sorted(record.copied_to(row.set_id))) or "none"
         nas = "" if row.key in here else ", and it was not found on the NAS"
         print(f"fewer than two good copies: {row.kind} {row.owner}, on {held}{nas}")
-    wanted = wants(record, waiting)
+    asked = states(record, prefix=args.prefix)
+    for one in asked:
+        # What ended is shown for two weeks. A session with no copy left stays
+        # until a person withdraws the request.
+        ended = one.state in DONE and one.code != "no_copy"
+        if not ended or (one.state != "withdrawn"
+                         and one.changed_at >= now_utc() - datetime.timedelta(days=KEEP_DAYS)):
+            print(f"asked for, as {one.request_id}: {one.key[0]} {one.key[1]}: "
+                  + {"restoring": "begun and not finished,"}.get(one.state, one.state.replace("_", " "))
+                  + (f" {one.label}" if one.state in ("waiting_for_cartridge", "restoring") else "")
+                  + (f" ({one.code})" if one.code else "")
+                  + (f", kept until {one.keep_until:%Y-%m-%d}" if one.keep_until else ""))
+    wanted = wants(record, waiting, [one for one in asked if one.state not in DONE])
     print(f"next: {wanted}" if wanted else "next: nothing to load")
     if problems or any(row.key not in here for row in short):
         return FAILED
     return WANTS_ANOTHER if wanted else OK
+
+
+def _ask(args) -> int:
+    from wl_xsavefile.ingest.landing import to_naive_utc
+    from wl_xsavefile.tape.record import Record
+    from wl_xsavefile.tape.restore import NotOnTape, ask, states, version_on_tape
+
+    if (args.kiosk is None) == (args.session_datetime is None) or (args.kiosk and args.nwb):
+        print("refused: give a session's subject and start, or --kiosk")
+        return FAILED
+    if args.session_datetime is not None and args.session_datetime.tzinfo is not None:
+        args.session_datetime = to_naive_utc(args.session_datetime)
+    if args.kiosk:
+        kind, owner = "kiosk_leftovers", args.kiosk
+    elif args.nwb:
+        kind, owner = "nwb", f"{args.subject}/{args.session_datetime.isoformat()}/{args.nwb}"
+    else:
+        kind, owner = "archive", f"{args.subject} @ {args.session_datetime:%Y-%m-%d %H:%M:%S}"
+    try:
+        request_id = ask(version_on_tape(kind, owner, prefix=args.prefix), prefix=args.prefix)
+    except NotOnTape as error:
+        print(f"refused: {error}")
+        return FAILED
+    (one,) = [one for one in states(Record.read(args.prefix), prefix=args.prefix) if one.request_id == request_id]
+    print(f"asked, as {request_id}: it is on {one.label}, side {one.label[-1]}, place: {one.place}")
+    return OK
 
 
 def _rebuild(drive, prefix: str) -> int:
@@ -128,10 +178,24 @@ def _rebuild(drive, prefix: str) -> int:
 def run(args) -> int:
     from wl_xsavefile.tape.cartridge import ForeignCartridge
     from wl_xsavefile.tape.drive import DriveError, FolderDrive
+    from wl_xsavefile.tape.restore import restore_loaded, withdraw
     from wl_xsavefile.tape.run import WrongCartridge, check_loaded, mark, new_pair, replace_partner, write_loaded
 
     if args.action == "status":
         return _status(args)
+    if args.action == "ask":
+        return _ask(args)
+    if args.action == "withdraw":
+        try:
+            withdraw(args.request_id, prefix=args.prefix)
+        except ValueError as error:
+            print(f"refused: {error}")
+            return FAILED
+        print(f"withdrawn: {args.request_id}")
+        return OK
+    if args.action == "restore" and args.nas_root is None:
+        print("not checked: no --nas-root given, so nothing was restored")
+        return NOT_CHECKED
     if args.action == "mark":
         if args.state is None and args.place is None:
             print("refused: give a new state, or --place, or both")
@@ -158,6 +222,8 @@ def run(args) -> int:
                     return _rebuild(drive, args.prefix)
                 if args.action == "check":
                     result = check_loaded(drive, prefix=args.prefix)
+                elif args.action == "restore":
+                    result = restore_loaded(drive, args.nas_root, dict(args.nwb_share), prefix=args.prefix)
                 elif args.action == "copy":
                     result = replace_partner(drive, args.label, args.staging, args.kind, prefix=args.prefix)
                 else:
@@ -180,7 +246,7 @@ def run(args) -> int:
         print("not checked: no --nas-root given, so nothing was written")
         return NOT_CHECKED
     for line in result.written:
-        print(f"written and checked: {line}")
+        print(line if args.action == "restore" else f"written and checked: {line}")
     for line in result.checked:
         print(f"read again, and whole: {line}")
     for line in result.failed:

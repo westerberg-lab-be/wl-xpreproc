@@ -396,6 +396,24 @@ for "a lost cartridge" even asserted that.
 - **Cost:** none; found by the review before the merge (2026-12-25). It would have allowed the only copy to be deleted.
 - **Rule:** when something can leave and come back, only what was checked after its return counts.
 
+## What was true before a long copy is not true after it
+
+Restoring from tape looked at the place on the NAS, copied for what can be hours, and then moved the copy in. An archive
+made again meanwhile, or an annotation, was moved aside as "damaged" for the older copy, and the request said `restored`.
+
+- **Cost:** none; the independent review found it before the merge (2026-12-25).
+- **Rule:** look again directly before the step that replaces something, at the files and at the database. "A different
+  file is there" doesn't say which one is newer: ask the record.
+
+## HDF5 on a damaged file fails in any way, or never returns
+
+Of 300 NWB files with 512 bytes zeroed somewhere, h5py read 236, raised `RuntimeError` for 57 and `OSError` for 2, and
+didn't come back from 5. Code that caught only `OSError` crashed on just the file it was there to replace.
+
+- **Cost:** none; found by the same review.
+- **Rule:** read a file that may be damaged in a process of its own, with a time limit
+  (`nwb/checksums.py::checksums_of_a_doubtful_file`). Out of time is not the same as damaged.
+
 ## Code that reads a whole table meets every earlier test's rows
 
 The suite has one database for the whole run. The tape code asks for every published file, archive and hold there is, so

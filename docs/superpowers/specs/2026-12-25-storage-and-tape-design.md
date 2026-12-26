@@ -94,6 +94,18 @@ Kept forever whatever the setting:
 | Skin brightness of the face in every image, for the heart rate: only a live measure has it, as compression may erase the beat; breathing; booth temperature, humidity and door (the owner's additions to wl-xspectator, 2026-12-25; the list may grow) | small |
 | Per-frame records, settings, events, calibrations and their errors, head shape and its marks, model versions | small |
 
+**Coming from wl-xspectator** (told 2026-12-25: a design the owner approved that day; no file format yet):
+
+| Data | GB an hour |
+|---|---|
+| Heat camera, 384 x 240 at 25 images a second, 16 bits. Without loss only: its values are temperatures | 17 before packing |
+| Seven slow signals at about 500 a second, saved by wl-xtick's box: lever, chair motion on three axes, pulse, breath, chair force | 0.03 |
+| Pulse and breath once more in the recording card's file; heartbeats and breaths found, with "not measured" and why | small |
+
+- **They are kept forever whatever the setting [my call]**: the settings are about pictures of eyes and behavior, and the
+  ways to find a heartbeat will still change. If the owner wants `minimal` to drop the heat camera too, that is a setting
+  of its own. They leave the NAS as other raw data does.
+
 - **Missing, damaged or unknown setting: nothing is deleted.** The tracker records `original` with "not given". The
   session is flagged and listed until a person decides.
 - **A setting without video means nothing.** wl-xcon writes it in every `config.json`, a kiosk animal's too. Only a
@@ -291,6 +303,8 @@ $92 to $129 (listings, 2026-12-24).
 
 - **Full-quality sessions** add about 7 TB for a 4-hour session to each copy: four tenths of a cartridge (D21).
 - **Not in the table:** the unused end of a cartridge when the next session does not fit. Expect some more tapes.
+- **The heat camera** (section 4) is not in the table either: at most 1 TB a week for three rigs before packing, 5 to 6
+  tapes a year, and 4 to 5 TB on the NAS for its month.
 - **Eye originals are an upper bound**, taken before the tracker packs them without loss. That might halve them, a
   figure from simulated images only.
 - **Neuropixels 2.0** compress less (2.27 times): neural data would be about 6.3 TB a week, and tapes about 95 a year.

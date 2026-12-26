@@ -56,6 +56,37 @@ def test_a_cartridge_is_marked_and_a_sentence_is_refused(wlxsf, tape):
     assert wlxsf("mark", "WL0009A", "lost", "--reason", "missing")[0] == 1
 
 
+def test_a_session_is_asked_for_and_put_back(wlxsf, nas):
+    import shutil
+
+    one = nas.archive("tpcli2")
+    root = ("--nas-root", str(nas.root))
+    wlxsf("new-pair", cartridge="x"), wlxsf("new-pair", cartridge="y")
+    assert wlxsf("ask", "tpcli2", "2027-05-01T09:00:00") == (
+        1, "refused: archive tpcli2 @ 2027-05-01 09:00:00: its present version is not on tape\n")
+    wlxsf("write", *root, cartridge="x"), wlxsf("write", *root, cartridge="y")
+    shutil.rmtree(one["store"])
+    code, out = wlxsf("ask", "tpcli2", "2027-05-01T09:00:00")
+    assert code == 0 and "it is on WL0001A, side A, place: lab" in out
+    code, out = wlxsf("status", *root)
+    assert "waiting for cartridge WL0001A" in out and "run `wlxsf tape restore`" in out
+    assert wlxsf("restore", cartridge="x")[0] == 2
+    code, out = wlxsf("restore", *root, cartridge="x")
+    assert code == 0 and "back on the NAS" in out and (one["store"] / "a.bin").read_bytes() == b"data"
+    assert "restored, kept until" in wlxsf("status", *root)[1]
+    # Two hours ahead of UTC is the same moment.
+    code, out = wlxsf("ask", "tpcli2", "2027-05-01T11:00:00+02:00")
+    assert code == 0
+    request_id = out.split("asked, as ")[1].split(":")[0]
+    assert f"asked for, as {request_id}" in wlxsf("status", *root)[1]
+    assert wlxsf("withdraw", request_id) == (0, f"withdrawn: {request_id}\n")
+    assert wlxsf("withdraw", request_id)[0] == 1 and request_id not in wlxsf("status", *root)[1]
+    for more in (("--kiosk", "k"), ("tpcli2", "2027-05-01T09:00:00", "--nwb", "0/0")):
+        code, out = wlxsf("ask", *more)
+        assert code == 1 and "nothing of this name is recorded" in out
+    assert wlxsf("ask")[0] == 1 and wlxsf("ask", "nobody", "2027-05-01T09:00:00")[0] == 1
+
+
 def test_without_a_nas_nothing_is_called_done(wlxsf, tape):
     code, out = wlxsf("status")
     assert code == 2 and "not checked" in out

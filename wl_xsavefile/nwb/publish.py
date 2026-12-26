@@ -115,11 +115,11 @@ def key_of(row: dict) -> dict:
     return {k: row[k] for k in ("subject", "session_datetime", "montage_id", "activation_id")}
 
 
-def mismatches(path: Path, checksums: list[dict]) -> list[str]:
+def mismatches(path: Path, checksums: list[dict], read=dataset_checksums) -> list[str]:
     """The recorded datasets whose contents in `path` no longer hash the same.
     Datasets appended since (annotations) are not written-once and not
     compared."""
-    actual = {row["dataset_path"]: row["sha256"] for row in dataset_checksums(path)}
+    actual = {row["dataset_path"]: row["sha256"] for row in read(path)}
     return [row["dataset_path"] for row in checksums if actual.get(row["dataset_path"]) != row["sha256"]]
 
 
