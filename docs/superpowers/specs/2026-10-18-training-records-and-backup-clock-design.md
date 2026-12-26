@@ -986,7 +986,7 @@ such data "synced in a pinch" (amendment 51).
 - they are placed through the NI's own barcodes, over the sync box's own log.
 
 54. **The NI's own barcodes are the barcode reference under the NI.**
-    - While the sync box ran, the NI recorded its barcodes on its barcode line (bit 0 of digital word 0), at the
+    - While the sync box ran, the NI recorded its barcodes on its barcode line (`timebase/ni_lines.py`), at the
       NI's own samples.
     - Under the NI's clock, `Clock.barcode_reference()` returns those barcodes as value → NI seconds. They are
       the first NI file's, gap-clear, as `segments.scan_system` decodes them, on the identity map

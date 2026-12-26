@@ -186,12 +186,6 @@ def extract_rhs(session_dir: Path) -> BitStream:
     )
 
 
-# The consuming half of `wl_xsavefile/synth/spikeglx.py`'s wiring convention:
-# which Port 0 line the barcode is on. Zero-based. SpikeGLX records the digital
-# lines' existence (`niXDChans1`) but nothing about their meaning, so this is
-# stated here rather than discovered -- the same shape as the RHS digital bit.
-NIDQ_BARCODE_XD_LINE = 0
-
 _NIDQ_META_SUFFIX = ".meta"
 
 
@@ -212,6 +206,7 @@ def extract_spikeglx(nidq_bin: Path) -> BitStream:
     determines. A guessed channel count does not fail here; it reads a strided
     mixture of analog channels as though it were a digital line.
     """
+    from wl_xsavefile.timebase import ni_lines
     from wl_xsavefile.timebase._nidq_meta import read_nidq_meta
 
     meta_path = nidq_bin.with_suffix(_NIDQ_META_SUFFIX)
@@ -231,15 +226,14 @@ def extract_spikeglx(nidq_bin: Path) -> BitStream:
             "file is truncated mid-sample or the sidecar describes a different "
             "recording"
         )
-    # The first digital word. `n_analog_channels` is its offset because NI
-    # writes every analog channel ahead of every digital one, and a second
-    # word -- how a 32-line port is saved -- would follow this one. Read
-    # through a memory map in chunks, never the whole file (design spec
+    # Its digital word follows every analog channel (`timebase/ni_lines.py`).
+    # Read through a memory map in chunks, never the whole file (design spec
     # `2026-11-14-scaling-long-sessions-design.md` section 4.1).
-    words = column_chunks(nidq_bin, meta.n_channels, meta.n_analog_channels, np.int16)
+    column, bit = ni_lines.place(meta, ni_lines.BARCODE_LINE, nidq_bin)
+    words = column_chunks(nidq_bin, meta.n_channels, column, np.int16)
 
     return BitStream(
-        edges=bit_edges(words, NIDQ_BARCODE_XD_LINE, meta.sample_rate_hz),
+        edges=bit_edges(words, bit, meta.sample_rate_hz),
         fs_hz=meta.sample_rate_hz,
         n_samples=n_int16 // meta.n_channels,
     )
