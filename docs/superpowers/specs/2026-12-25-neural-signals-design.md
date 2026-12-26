@@ -42,11 +42,10 @@ the wave: a digital one on the recording card, one of P0.0 to P0.7. The exact li
 Feeding the barcode to the base station instead, so that each probe records it, stays possible later; it needs an
 isolating adapter and a bench test.
 
-**This moves the lines our reader knows.** Today the barcode is taken to be bit 0 of the digital word
-(`timebase/extract.py::NIDQ_BARCODE_XD_LINE`), because P0.8 is the first line recorded. With P0.0 to P0.7 recorded too,
-everything moves up by eight. So the reader names the card's lines, P0.8 for the barcode, and finds each one's bit from
-the recorded lines in the file's own header (`niXDChans1`). Files of both kinds then read rightly, and a line that
-was not recorded is named. This is built before the first recording with the new board, whatever else waits.
+**The lines our reader knows.** Recording P0.0 to P0.7 as well moves nothing: SpikeGLX puts line k at bit k % 16 of
+digital word k // 16, however many lines are recorded. Looking into it showed that our reader expected the barcode, the
+strobe and the event codes on lines the board does not use. That is corrected on its own
+(`wl_xsavefile/timebase/ni_lines.py`), and the wave's line is added there once it is chosen.
 
 ## 2. Reading
 
@@ -107,7 +106,7 @@ software's machine, without a graphics card. Kilosort shares that machine.
 ## 6. Order of building
 
 1. The synthetic recording with clocks of its own and the wave; measurements of size and speed.
-2. The lines from the header; `ProbeClock`, the check, and the correction of the parent design.
+2. `ProbeClock`, the check, and the correction of the parent design.
 3. The reader and the filters, with `Preprocessing`.
 4. LFP and MUA on scratch.
 5. The NWB file, its reader and the listing.
@@ -118,7 +117,6 @@ Real recordings then confirm it: the bad channels, the median for MUA, and the w
 
 - A planted event sits at the same session time on the probe and on the NI card after 8 simulated hours at 10 ppm, to
   within 0.1 ms. **With the wave ignored, the same test must fail.**
-- The same session recorded as P0.8 to P0.31 and as P0.0 to P0.31 gives the same codes and the same times.
 - A wave that is missing, late, doubled or interrupted is named and never paired wrongly.
 - A sine at 40 Hz comes through LFP with its height and phase; one at 400 Hz does not appear at a false frequency.
 - MUA rises where planted units fire more, and has no delay against their spikes.
