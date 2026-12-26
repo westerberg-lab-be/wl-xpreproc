@@ -12,24 +12,41 @@ import numpy as np
 import pytest
 
 from tests.ephys.recorded_run import AP_BIT_UV, LF_BIT_UV, imro_1, write_band
-from tests.ephys.test_chain import AP_HZ, DEAD, LF_HZ, NOISY, TOP, N, _planted
+from tests.ephys.test_chain import AP_HZ, LF_HZ, N, _planted
 from tests.identities import new_animal, new_serial
 from tests.positions import before_t0, land, passed, put
 from tests.schema.test_spikeglx_restart import _session
 
-PLANTED = {"dead": DEAD, "noise": NOISY, "out": TOP}
+#: Channels 0 to 47 are on the second bank, above the others, so no channel has its electrode's number, and the order of
+#: the one is not the order of the other.
+BANKS = [1 if channel < 48 else 0 for channel in range(384)]
+#: The bad channels of each probe, by its file: no two alike, so that labels cannot pass for the other probe's.
+PLANTED = {"imec0": {"dead": [20, 60], "noise": [10], "out": list(range(32, 48))},
+           "imec1": {"dead": [5, 75], "noise": [90], "out": list(range(40, 48))}}
+
+
+def _on(channels) -> list[int]:
+    """The electrodes those channels are on."""
+    return sorted(channel + 384 * BANKS[channel] for channel in channels)
+
+
+def _bad(stream: str) -> dict[str, list[int]]:
+    """The electrodes that must be found bad on that probe, by label."""
+    return {label: _on(channels) for label, channels in PLANTED[stream].items()}
 
 
 def _write(directory: Path, stream: str, serial: str, bands=("ap", "lf"), **said) -> None:
-    """The planted channels in place of the generator's four, on the lowest 96 sites of the same probe."""
+    """The planted channels of that file's probe in place of the generator's four, on 96 sites of two banks."""
+    planted = PLANTED[stream]
     (meta,) = directory.glob(f"*_{stream}.ap.meta")
     for band, rate_hz, bit_uv in (("ap", AP_HZ, AP_BIT_UV), ("lf", LF_HZ, LF_BIT_UV)):
         for old in directory.glob(f"*_{stream}.{band}.*"):
             old.unlink()
         if band in bands:
             write_band(directory, meta.name.removesuffix(".ap.meta"),
-                       np.round(_planted(rate_hz) / bit_uv).astype(np.int16), band, saved=np.arange(N),
-                       imDatPrb_sn=serial, **said)
+                       np.round(_planted(rate_hz, top=planted["out"], dead=planted["dead"], noisy=planted["noise"])
+                                / bit_uv).astype(np.int16),
+                       band, saved=np.arange(N), imDatPrb_sn=serial, imro=imro_1(banks=BANKS), **said)
 
 
 def _put(key, serials, prefix, seq=1) -> None:
@@ -37,15 +54,14 @@ def _put(key, serials, prefix, seq=1) -> None:
               for number, serial in enumerate(serials, start=1)], seq=seq, prefix=prefix)
 
 
-def _recorded(tmp_path_factory, probes=1, mutate=None, quiet=False):
-    """`(key, serials)` of a landed session with that many probes, each with the planted channels unless `quiet`."""
+def _recorded(tmp_path_factory, probes=1, mutate=None):
+    """`(key, serials)` of a landed session with that many probes, each with its planted channels."""
     session = new_animal().session()
     serials = [new_serial() for _ in range(probes)]
 
     def write(directory: Path) -> None:
         for number, serial in enumerate(serials):
-            if not quiet:
-                _write(directory, f"imec{number}", serial)
+            _write(directory, f"imec{number}", serial)
         if mutate is not None:
             mutate(directory)
 
@@ -106,7 +122,9 @@ def sessions(dj_conn, prefix, tmp_path_factory):
     _place_by_hand(made["intan"][0], "rhs")
     # The census has read this table, and then the file is another.
     (meta,) = _folder(made["sites"][0]).glob("*_imec0.ap.meta")
-    meta.write_text(meta.read_text().replace(imro_1(), imro_1(banks=[1] * 384)))
+    text = meta.read_text()
+    assert imro_1(banks=BANKS) in text
+    meta.write_text(text.replace(imro_1(banks=BANKS), imro_1(banks=[1] * 384)))
     report = daemon.run_once(prefix=prefix)
     mine = [error for error in report["errors"] if any(key["subject"] in error for key, _serials in made.values())]
     assert not mine, mine
@@ -162,13 +180,14 @@ def test_both_bands_of_both_probes_have_their_planted_channels(sessions):
     assert [(row["insertion_number"], row["band"], row["paramset_type"]) for row in rows] == [
         (number, band, f"preprocessing_{band}") for number in (1, 2) for band in ("ap", "lf")]
     for row in rows:
-        found = _by_label(row)
-        assert len(found.pop("good")) == N - len(DEAD + NOISY + TOP)
-        assert found == PLANTED
+        planted, found = _bad(f"imec{row['insertion_number'] - 1}"), _by_label(row)
+        assert len(found.pop("good")) == N - sum(map(len, planted.values()))
+        assert found == planted
         assert (row["problem"], row["software"]) == ("", __version__)
         where = {name: row[name] for name in ephys.Preprocessing.primary_key}
         channels = (ephys.Preprocessing.Channel & where).to_dicts()
-        assert sorted(c["electrode"] for c in channels if c["interpolated"]) == sorted(DEAD + NOISY)
+        assert sorted(c["electrode"] for c in channels if c["interpolated"]) == sorted(
+            planted["dead"] + planted["noise"])
         assert not any(c["overridden"] for c in channels)
 
 
@@ -177,12 +196,12 @@ def test_a_probe_whose_sites_disagree_is_named_and_the_other_is_complete(session
     for row in (first_ap, first_lf):
         assert "disagree with the database about their sites" in row["problem"] and _by_label(row) == {}
     for row in (second_ap, second_lf):
-        assert row["problem"] == "" and _by_label(row)["dead"] == DEAD
+        assert row["problem"] == "" and _by_label(row)["dead"] == _bad("imec1")["dead"]
 
 
 def test_a_probe_without_its_lf_file_has_its_ap_band(sessions):
     ap, lf = _rows(sessions["no_lf"][0])
-    assert ap["problem"] == "" and _by_label(ap)["dead"] == DEAD
+    assert ap["problem"] == "" and _by_label(ap)["dead"] == _bad("imec0")["dead"]
     assert "the LF file is gone" in lf["problem"] and _by_label(lf) == {}
 
 
@@ -190,6 +209,18 @@ def test_a_stimulated_intan_session_is_named_and_has_no_channels(sessions):
     rows = _rows(sessions["intan"][0])
     assert [row["band"] for row in rows] == ["ap", "lf"]
     assert all("stimulated" in row["problem"] and _by_label(row) == {} for row in rows)
+
+
+def test_a_long_problem_is_cut_to_its_column(choices, monkeypatch):
+    """The server refuses a longer one, and the key would stand in `error` for good."""
+    from wl_xsavefile.ephys import preprocessing
+    from wl_xsavefile.schema import ephys
+
+    chosen = ephys.choose_preprocessing(_segment(choices), "ap", {"labels": {4: "dead"}})
+    said = "".join(f"{k} " for k in range(200))
+    monkeypatch.setattr(preprocessing, "look", lambda *_args: (said, []))
+    ephys.Preprocessing.populate(chosen)
+    assert (ephys.Preprocessing & chosen).fetch1("problem") == said[:255]
 
 
 def test_no_problem_names_a_folder_of_this_machine(sessions):
@@ -228,7 +259,7 @@ def test_a_persons_label_gives_a_second_row_and_leaves_the_first(choices, prefix
     segment = _segment(choices)
     before = _rows(choices)
     default = ephys.held_preprocessing(segment, "ap")
-    chosen = ephys.choose_preprocessing(segment, "ap", {"labels": {7: "dead", DEAD[0]: "good"}})
+    chosen = ephys.choose_preprocessing(segment, "ap", {"labels": {7: "dead", 20: "good"}})
     # It holds from the moment it is made, though nothing has been found by it yet.
     assert ephys.held_preprocessing(segment, "ap") == chosen != default
     assert not ephys.Preprocessing & chosen
@@ -236,9 +267,9 @@ def test_a_persons_label_gives_a_second_row_and_leaves_the_first(choices, prefix
     after = _rows(choices)
     assert [row for row in after if row["paramset_idx"] != chosen["paramset_idx"] or row["band"] == "lf"] == before
     (row,) = _rows(choices, **chosen)
-    assert _by_label(row)["dead"] == sorted([7, *DEAD[1:]])
+    assert _by_label(row)["dead"] == _on([7, 60])
     overridden = (ephys.Preprocessing.Channel & chosen & "overridden").to_arrays("electrode").tolist()
-    assert sorted(overridden) == sorted([7, DEAD[0]])
+    assert sorted(overridden) == _on([7, 20])
     assert ephys.held_preprocessing(segment, "lf")["paramset_type"] == "preprocessing_lf"
 
 
@@ -314,10 +345,10 @@ def test_the_filtered_recording_is_the_chains_by_the_stored_labels(sessions, ban
     made = ephys.filtered_recording(held)
     raw = open_probe(_folder(key) / held["segment_id"], "imec1", band)
     label = np.full(N, "good", dtype=object)
-    for name, channels in PLANTED.items():
+    for name, channels in PLANTED["imec1"].items():
         label[channels] = name
     expected = filtered(raw, MODELS[held["paramset_type"]](), Labels(
-        raw.channel_ids.tolist(), label.tolist(), [c in DEAD + NOISY for c in range(N)]))
+        raw.channel_ids.tolist(), label.tolist(), np.isin(label, ["dead", "noise"]).tolist()))
     assert np.array_equal(made.get_traces(start_frame=1000, end_frame=3000),
                           expected.get_traces(start_frame=1000, end_frame=3000))
 
@@ -327,10 +358,10 @@ def test_the_filtered_recording_uses_the_rows_labels_and_finds_none_again(choice
 
     segment = _segment(choices)
     by_default = ephys.filtered_recording(ephys.held_preprocessing(segment, "ap"))
-    ephys.choose_preprocessing(segment, "ap", {"labels": {DEAD[0]: "good"}, "reference_mode": "none"})
+    ephys.choose_preprocessing(segment, "ap", {"labels": {20: "good"}, "reference_mode": "none"})
     _pass(prefix, choices)
     chosen = ephys.filtered_recording(ephys.held_preprocessing(segment, "ap"))
-    a, b = (made.get_traces(start_frame=30_000, end_frame=33_000)[:, DEAD[0]] for made in (by_default, chosen))
+    a, b = (made.get_traces(start_frame=30_000, end_frame=33_000)[:, 20] for made in (by_default, chosen))
     assert b.std() < 2 < a.std()
 
 
@@ -403,22 +434,23 @@ def test_a_freed_session_is_skipped_and_looked_at_when_it_is_back(sessions, pref
 
 
 def test_two_probes_corrected_for_each_other_are_looked_at_again(sessions, prefix):
-    """They have the same sites, so nothing of `SegmentConfig` changes: what was found is the other probe's."""
+    """They have the same sites, so nothing of `SegmentConfig` changes: what was found is the other probe's. Each
+    insertion then has the labels of the probe that is in it, whose file has the other's number."""
     from wl_xsavefile.schema import ephys
 
     key, (first, second) = sessions["swapped"]
-    # So that a row found again can be told from one kept, this one is made to say something else.
-    marked = ephys.held_preprocessing(_segment(key, 1), "ap")
-    assert _by_label(marked)["dead"] == DEAD
-    ephys.Preprocessing.Channel.update1({
-        **(ephys.Preprocessing.Channel & marked & {"electrode": 5}).fetch1("KEY"), "label": "noise"})
+
+    def dead() -> list:
+        return [(row["insertion_number"], row["band"], _by_label(row)["dead"]) for row in _rows(key)]
+
+    by_file = [_bad(stream)["dead"] for stream in ("imec0", "imec1")]
+    assert dead() == [(number, band, by_file[number - 1]) for number in (1, 2) for band in ("ap", "lf")]
     configs = (ephys.SegmentConfig & key).to_dicts(order_by="insertion_number")
     _put(key, [second, first], prefix, seq=2)
     _pass(prefix, key)
     assert (ephys.SegmentConfig & key).to_dicts(order_by="insertion_number") == configs
     assert (ephys.ProbeInsertion & key).to_arrays("probe_serial", order_by="insertion_number").tolist() == [second, first]
-    assert len(_rows(key)) == 4
-    assert all(_by_label(row)["noise"] == NOISY for row in _rows(key))
+    assert dead() == [(number, band, by_file[2 - number]) for number in (1, 2) for band in ("ap", "lf")]
 
 
 def test_a_link_taken_back_takes_what_was_found_with_it(sessions, prefix):

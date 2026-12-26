@@ -55,11 +55,11 @@ def _slow(rng, n_samples: int, n: int, rate_hz: float) -> np.ndarray:
     return wave / wave.std(axis=0)
 
 
-def _planted(rate_hz: float, seconds: float = 4.0, top=TOP) -> np.ndarray:
+def _planted(rate_hz: float, seconds: float = 4.0, top=TOP, dead=DEAD, noisy=NOISY) -> np.ndarray:
     rng = np.random.default_rng(7)
     uv = _brain(rate_hz, seconds)
-    uv[:, DEAD] = rng.normal(0, 1, (len(uv), len(DEAD)))
-    uv[:, NOISY] += rng.normal(0, 80, (len(uv), len(NOISY)))
+    uv[:, dead] = rng.normal(0, 1, (len(uv), len(dead)))
+    uv[:, noisy] += rng.normal(0, 80, (len(uv), len(noisy)))
     uv[:, top] = rng.normal(0, 4, (len(uv), len(top)))
     return uv
 
