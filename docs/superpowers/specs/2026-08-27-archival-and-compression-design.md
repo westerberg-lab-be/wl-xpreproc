@@ -424,6 +424,9 @@ working set guarantees the stall it exists to prevent.
 
 ## 7. Tape staging, and a bin-packer this does not build
 
+> **Replaced 2026-12-25** by `2026-12-25-storage-and-tape-design.md`, with section 0's lines on tape: this repository
+> writes the tapes and keeps their record.
+
 **The arithmetic removes the problem.** At CR 3.59 a session is ~100 GB, and at
 two sessions a week that is ~10.4 TB/year. **An LTO-9 cartridge at 18 TB native
 holds roughly eighteen months of output.**

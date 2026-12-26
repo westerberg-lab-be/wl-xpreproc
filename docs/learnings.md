@@ -373,6 +373,34 @@ gave the same rows.
 - **A watcher that waits on two runs in a loop ends with the last command's exit code.** This one ended 0 with a failed
   run in it. Read each run's conclusion.
 
+## MySQL calls `Notes.txt` and `notes.txt` the same
+
+The default collation compares text without case or accents, also in a primary key. Two files of one folder whose names
+differ only so cannot both be rows.
+
+- **Cost:** none yet; the independent review of the tape record found it (2026-12-25).
+- **Rule:** never key a table on a path or a name somebody else chose. Number the rows (`TapeSet.File.file_no`).
+
+## A record of "good" needs to know since when
+
+The tape record took a cartridge's checks as good again as soon as somebody marked it found, without reading it. The test
+for "a lost cartridge" even asserted that.
+
+- **Cost:** none; found by the review before the merge (2026-12-25). It would have allowed the only copy to be deleted.
+- **Rule:** when something can leave and come back, only what was checked after its return counts.
+
+## Code that reads a whole table meets every earlier test's rows
+
+The suite has one database for the whole run. The tape code asks for every published file, archive and hold there is, so
+its tests passed alone and failed after the modules that publish files: about 50 files nobody had asked for were waiting
+for a cartridge. The same run found the new `tape` database missing from `systems_enum.DATABASES`, which only
+`tests/schema/test_systems_enum.py` checks.
+
+- **Cost:** one full CI run, 3.5 hours (2026-12-25).
+- **Rule:** when code reads a table without naming a session, its fixture empties that table first (`tests/tape/conftest.py`),
+  and its tests are run once behind a module that fills it (`tests/schema/test_nwb_correct.py`) before the push. A new
+  schema module also needs `tests/schema/test_systems_enum.py` run.
+
 ## Installing a package from its folder leaves `build/` in it
 
 `uv pip install <folder>` and `pip install <folder>` build a setuptools package inside that folder and leave `build/`

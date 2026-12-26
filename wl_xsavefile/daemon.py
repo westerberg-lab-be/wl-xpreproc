@@ -60,6 +60,7 @@ from wl_xsavefile.schema import (
     pipeline,
     request,
     systems_enum,
+    tape,
     timebase,
 )
 
@@ -377,6 +378,7 @@ _PROJECT_SCHEMA_MODULES: tuple[tuple[str, object], ...] = (
     ("paramset", paramset),
     ("request", request),
     ("systems_enum", systems_enum),
+    ("tape", tape),
     ("timebase", timebase),
 )
 

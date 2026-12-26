@@ -1,0 +1,192 @@
+"""`wlxsf tape`: label a pair of cartridges, write what waits, say how it
+stands, and record what happened to a cartridge (design spec
+`2026-12-25-storage-and-tape-design.md`, section 6).
+
+Until the real drive (part 8 of that design) the only drive is a folder of
+cartridge folders, `--drive-folder`, and `--cartridge` names the one that is
+loaded.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import fcntl
+from collections.abc import Callable
+from pathlib import Path
+
+from wl_xsavefile.schema import DEFAULT_PREFIX
+
+STATES = ("open", "full", "lost", "damaged", "retired")
+PLACES = ("lab", "offsite", "elsewhere")
+REASONS = ("no_room", "moved", "missing", "found", "unreadable", "replaced", "worn")
+
+OK, FAILED, NOT_CHECKED, WANTS_ANOTHER = 0, 1, 2, 3
+
+
+def _share(text: str) -> tuple[str, Path]:
+    name, sep, path = text.partition("=")
+    if not (name and sep and Path(path).is_absolute()):
+        raise argparse.ArgumentTypeError(f"{text!r}: give NAME=PATH, with an absolute path")
+    return name, Path(path)
+
+
+def add_parser(subparsers, absolute_path: Callable[[str], Path]) -> None:
+    tape = subparsers.add_parser("tape", help="write, check and look up tape cartridges")
+    actions = tape.add_subparsers(dest="action", required=True)
+
+    def action(name: str, summary: str, *, drive: bool = False, nas: bool = False):
+        one = actions.add_parser(name, help=summary)
+        one.add_argument("--prefix", default=DEFAULT_PREFIX)
+        if drive:
+            one.add_argument("--drive-folder", type=absolute_path, required=True,
+                             help="a folder of cartridge folders, standing in for a drive")
+            one.add_argument("--capacity-bytes", type=int, required=True)
+            one.add_argument("--cartridge", required=True, help="which folder is loaded")
+        if nas:
+            one.add_argument("--nas-root", type=absolute_path, default=None)
+            one.add_argument("--nwb-share", type=_share, action="append", default=[], metavar="NAME=PATH",
+                             help="where a share with published NWB files is mounted; once for each share")
+        return one
+
+    action("new-pair", "label the loaded blank cartridge as the next pair's A, or its B", drive=True).add_argument(
+        "--kind", default="folder", help="the medium, as its maker names it, such as LTO-9")
+    action("write", "write and check all that waits for the loaded cartridge", drive=True, nas=True)
+    copied = action("copy", "make a new partner for a cartridge whose own is lost, one step for each loading", drive=True)
+    copied.add_argument("label", help="the cartridge that is left, such as WL0001B")
+    copied.add_argument("--staging", type=absolute_path, required=True,
+                        help="a folder on a disk, through which the sessions pass from one cartridge to the other")
+    copied.add_argument("--kind", default="folder")
+    action("check", "read every session on the loaded cartridge again", drive=True)
+    action("rebuild", "read a lost record back from the loaded cartridge", drive=True)
+    action("status", "what waits, which cartridge to load, and every cartridge", nas=True)
+    marked = action("mark", "record what happened to a cartridge")
+    marked.add_argument("label")
+    marked.add_argument("state", choices=STATES, nargs="?", default=None, help="its new state; without it, it stays")
+    marked.add_argument("--reason", choices=REASONS, required=True)
+    marked.add_argument("--place", choices=PLACES, default=None)
+
+
+@contextlib.contextmanager
+def _only_one(folder: Path):
+    """One run at a time with this drive. Raises `BlockingIOError`."""
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / ".lock").open("w") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
+def _status(args) -> int:
+    from wl_xsavefile.tape.record import Record
+    from wl_xsavefile.tape.run import wants
+    from wl_xsavefile.tape.sources import sources
+
+    record = Record.read(args.prefix)
+    for label, row in sorted(record.cartridges.items()):
+        partner = "" if len(record.live(row.pair)) >= 2 else ", its pair has no two good cartridges"
+        print(f"{label}: {row.state}, {row.place}, {max(record.room(label), 0) / 1e12:.2f} TB free{partner}")
+    found = sources(args.nas_root, dict(args.nwb_share), prefix=args.prefix)
+    if found is None:
+        print("not checked: no --nas-root given, so what waits is not known")
+        return NOT_CHECKED
+    waiting, problems = found
+    left = [one for one in waiting if not record.on_tape(*one.key)]
+    print(f"{len(left)} of {len(waiting)} not on tape, {sum(one.n_bytes for one in left) / 1e12:.2f} TB")
+    for problem in problems:
+        print(f"problem: {problem}")
+    short = record.short(one.key for one in waiting)
+    here = {one.key for one in waiting}
+    for row in short:
+        held = ", ".join(sorted(record.copied_to(row.set_id))) or "none"
+        nas = "" if row.key in here else ", and it was not found on the NAS"
+        print(f"fewer than two good copies: {row.kind} {row.owner}, on {held}{nas}")
+    wanted = wants(record, waiting)
+    print(f"next: {wanted}" if wanted else "next: nothing to load")
+    if problems or any(row.key not in here for row in short):
+        return FAILED
+    return WANTS_ANOTHER if wanted else OK
+
+
+def _rebuild(drive, prefix: str) -> int:
+    from wl_xsavefile.tape.rebuild import Disagrees, rebuild
+
+    try:
+        found = rebuild(drive, prefix=prefix)
+    except Disagrees as error:
+        print(f"refused, and nothing was changed: {error}")
+        return FAILED
+    print(f"read {found.label}: {found.added} new row(s)")
+    print(f"it knows nothing after {found.written_at}: mark again what was lost, damaged or retired since")
+    if found.without_files:
+        print(f"next: {len(found.without_files)} set(s) still lack their list of files: load "
+              f"{', '.join(found.load_for_files)}")
+    for subject, session, held_at, verdict in found.holds:
+        print(f"on the cartridge, to be entered again by a person: {verdict} on {subject} {session}, of {held_at}")
+    return OK
+
+
+def run(args) -> int:
+    from wl_xsavefile.tape.cartridge import ForeignCartridge
+    from wl_xsavefile.tape.drive import DriveError, FolderDrive
+    from wl_xsavefile.tape.run import WrongCartridge, check_loaded, mark, new_pair, replace_partner, write_loaded
+
+    if args.action == "status":
+        return _status(args)
+    if args.action == "mark":
+        if args.state is None and args.place is None:
+            print("refused: give a new state, or --place, or both")
+            return FAILED
+        try:
+            state = mark(args.label, args.state, args.reason, place=args.place, prefix=args.prefix)
+        except ValueError as error:
+            print(f"refused: {error}")
+            return FAILED
+        print(f"{args.label}: {state}" + (f", {args.place}" if args.place else ""))
+        return OK
+    try:
+        with _only_one(args.drive_folder):
+            drive = FolderDrive(args.drive_folder, args.capacity_bytes)
+            drive.load(args.cartridge)
+            try:
+                if args.action == "new-pair":
+                    label, wanted = new_pair(drive, args.kind, prefix=args.prefix)
+                    print(f"labelled {label}")
+                    if wanted:
+                        print(f"next: {wanted}")
+                    return OK
+                if args.action == "rebuild":
+                    return _rebuild(drive, args.prefix)
+                if args.action == "check":
+                    result = check_loaded(drive, prefix=args.prefix)
+                elif args.action == "copy":
+                    result = replace_partner(drive, args.label, args.staging, args.kind, prefix=args.prefix)
+                else:
+                    result = write_loaded(drive, args.nas_root, dict(args.nwb_share), prefix=args.prefix)
+            finally:
+                drive.unmount()
+    except BlockingIOError:
+        print("another `wlxsf tape` is using this drive: try again when it is done")
+        return FAILED
+    except WrongCartridge as error:
+        print(f"next: {error}")
+        return WANTS_ANOTHER
+    except (ForeignCartridge, DriveError) as error:
+        print(f"refused: {error}")
+        return FAILED
+    except OSError as error:
+        print(f"failed: {error}")
+        return FAILED
+    if result is None:
+        print("not checked: no --nas-root given, so nothing was written")
+        return NOT_CHECKED
+    for line in result.written:
+        print(f"written and checked: {line}")
+    for line in result.checked:
+        print(f"read again, and whole: {line}")
+    for line in result.failed:
+        print(f"failed: {line}")
+    if result.wants:
+        print(f"next: {result.wants}")
+    if result.failed:
+        return FAILED
+    return WANTS_ANOTHER if result.wants and not (result.written or result.checked) else OK
