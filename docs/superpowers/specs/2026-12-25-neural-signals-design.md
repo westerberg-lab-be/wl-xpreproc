@@ -38,7 +38,8 @@ say so. No code places a probe's samples yet, so nothing is wrong today. No test
 5. A check for the daily report, beside the other NI checks: a recording with a probe and no wave, on either side.
 
 **The wire.** It was in no plan of the lab. The owner decided on 2026-12-25 that the new breakout board gets an input for
-the wave: a digital one on the recording card, one of P0.0 to P0.7. The exact line follows from the board's design.
+the wave: a digital one on the recording card, one of P0.0 to P0.7. The board's design uses P0.7,
+in review on that date and not on the board yet.
 Feeding the barcode to the base station instead, so that each probe records it, stays possible later; it needs an
 isolating adapter and a bench test.
 
