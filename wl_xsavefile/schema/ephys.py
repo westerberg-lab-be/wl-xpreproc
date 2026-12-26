@@ -422,8 +422,9 @@ class ProbeClock(dj.Computed):
         self.insert1({
             **key, "method": fit.method, "reason": fit.reason[:255], "n_pairs": fit.n_pairs,
             "n_unpaired_probe": fit.n_unpaired_probe, "n_unpaired_ni": fit.n_unpaired_ni,
-            "unpaired_share": fit.unpaired_share, "longest_gap_s": fit.longest_gap_s, "end_difference_s": fit.end_difference_s,
-            "drift_ppm": fit.drift_ppm, "residual_us_max": fit.residual_us_max,
+            "unpaired_share": fit.unpaired_share, "longest_gap_s": fit.longest_gap_s,
+            "end_difference_s": fit.end_difference_s, "drift_ppm": fit.drift_ppm,
+            "residual_us_max": fit.residual_us_max,
             "sample_rate_hz": fit.sample_rate_hz, "n_samples": fit.n_samples,
             "knots_probe_s": fit.clock.probe_s, "knots_ni_s": fit.clock.ni_s,
         })

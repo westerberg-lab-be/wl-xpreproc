@@ -1,5 +1,5 @@
-"""One probe's clock from its files (`wl_xsavefile/ephys/spikeglx_probes.py::fit_probe_clock`): what is wrong with a file
-is recorded with its reason, and what is wrong with the machine that reads it is raised. Files made by hand."""
+"""One probe's clock from its files (`wl_xsavefile/ephys/spikeglx_probes.py::fit_probe_clock`): what is wrong with a
+file is recorded with its reason, and what is wrong with the machine that reads it is raised. Files made by hand."""
 
 from __future__ import annotations
 

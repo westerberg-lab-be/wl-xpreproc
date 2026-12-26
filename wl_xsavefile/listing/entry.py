@@ -326,8 +326,9 @@ def _eye_flags(facts: SessionFacts) -> list[dict]:
 def _ni_flags(facts: SessionFacts) -> list[dict]:
     """One flag per thing an NI file's header says that the lab's setting does not, naming the file; one
     `nidq_missing`; one `probe_files_unread` for every probe file no probe was read from; and one for each probe of a
-    file whose clock is not measured against the NI card's, or was not for over a minute, or doubtfully. Warnings: none holds the
-    session (design specs `2026-12-23-ni-checks-design.md` and `2026-12-25-neural-signals-design.md` section 1)."""
+    file whose clock is not measured against the NI card's, or was not for over a minute, or doubtfully. Warnings:
+    none holds the session (design specs `2026-12-23-ni-checks-design.md` and
+    `2026-12-25-neural-signals-design.md` section 1)."""
     flags = [_flag(problem.code, f"the NI file {header['file_path']}: {problem.words}", segment_id=header["file_path"])
              for header in sorted(facts.nidq_headers, key=lambda header: header["file_path"])
              for problem in ni_checks.header_problems(header["sample_rate_hz"], header["ai_termination"])]

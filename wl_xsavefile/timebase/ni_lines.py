@@ -115,8 +115,8 @@ def wave_on(words: Iterator[np.ndarray], bit: int, rate_hz: float, duration_s: f
     try:
         return edges_of(bit_edges(words, bit, rate_hz, most=most))
     except TooManyEdges as exc:
-        raise ValueError(f"{line} changes more often than {MOST_EDGES_A_SECOND} a second over the whole file, and a 1 Hz "
-                         "wave changes twice, so it holds something else") from exc
+        raise ValueError(f"{line} changes more often than {MOST_EDGES_A_SECOND} a second over the whole file, and a 1 "
+                         "Hz wave changes twice, so it holds something else") from exc
 
 
 def parse_lines(text: str | None) -> tuple[int, ...] | None:
