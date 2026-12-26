@@ -182,18 +182,10 @@ def _number(fields: dict[str, str], name: str, meta: Path) -> float:
     return value
 
 
-def wave_edges(ap_meta: Path) -> tuple[sync_wave.Edges, float]:
-    """The edges of the 1 Hz wave in one probe's AP file, and how long the file is, in its own seconds.
-
-    The wave is in the SY word, the last channel saved. The AP file is read and not the LF one: its SY word is
-    sampled twelve times as often, and a Neuropixels 2.0 probe has no LF file. Every page of the file is read for that
-    one channel."""
-    fields = _fields(ap_meta)
+def _ap_samples(ap_meta: Path, fields: dict[str, str]) -> int:
+    """How many samples of each channel the probe's AP file has. Raises ValueError where that can't be said."""
     ap_bin = ap_meta.with_suffix(".bin")
-    rate_hz, n_channels = _number(fields, "imSampRate", ap_meta), int(_number(fields, "nSavedChans", ap_meta))
-    if fields.get("snsApLfSy", "").rpartition(",")[2].strip() != "1":
-        raise ValueError(f"{ap_meta.name}: snsApLfSy is {fields.get('snsApLfSy', 'missing')}, so the file has no SY "
-                         "channel, which would hold the wave")
+    n_channels = int(_number(fields, "nSavedChans", ap_meta))
     try:
         ap_bin.stat()
     except FileNotFoundError as exc:
@@ -202,9 +194,28 @@ def wave_edges(ap_meta: Path) -> tuple[sync_wave.Edges, float]:
     if n_values(ap_bin, np.int16) % n_channels:
         raise ValueError(f"{ap_bin.name}: {n_values(ap_bin, np.int16)} int16 samples do not divide into the "
                          f"{n_channels} channels its .meta declares, so it was cut short or is another recording's")
-    words = column_chunks(ap_bin, n_channels, n_channels - 1, np.int16)
-    return (sync_wave.edges_of(bit_edges(words, ni_lines.PROBE_WAVE_BIT, rate_hz)),
-            n_rows(ap_bin, n_channels, np.int16) / rate_hz)
+    return n_rows(ap_bin, n_channels, np.int16)
+
+
+def wave_edges(ap_meta: Path, fields: dict[str, str]) -> sync_wave.Edges:
+    """The edges of the 1 Hz wave in one probe's AP file, in the file's own seconds. `fields` is its `.meta`.
+
+    The wave is in the SY word, the last channel saved. The AP file is read and not the LF one: its SY word is
+    sampled twelve times as often, and a Neuropixels 2.0 probe has no LF file. Every page of the file is read for that
+    one channel."""
+    rate_hz, n_channels = _number(fields, "imSampRate", ap_meta), int(_number(fields, "nSavedChans", ap_meta))
+    counts = fields.get("snsApLfSy", "").split(",")
+    n_sy = counts[2].strip() if len(counts) == 3 else ""
+    if not (n_sy.isascii() and n_sy.isdigit()):
+        raise ValueError(f"{ap_meta.name}: its snsApLfSy does not say how many SY channels it has, and one would hold "
+                         "the wave")
+    if int(n_sy) == 0:
+        raise ValueError(f"{ap_meta.name}: the file has no SY channel, which would hold the wave")
+    if int(n_sy) > 1:
+        raise ValueError(f"{ap_meta.name}: the file has {int(n_sy)} SY channels, and this software knows only a file "
+                         "with one, so the wave was not looked for")
+    words = column_chunks(ap_meta.with_suffix(".bin"), n_channels, n_channels - 1, np.int16)
+    return sync_wave.edges_of(bit_edges(words, ni_lines.PROBE_WAVE_BIT, rate_hz))
 
 
 @dataclasses.dataclass(frozen=True)
@@ -214,6 +225,8 @@ class ProbeClockFit:
     method: str  # "wave" or "header"
     reason: str  # why not by the wave; empty for "wave"
     clock: sync_wave.ClockMap
+    sample_rate_hz: float | None = None  # the AP file's, by its header
+    n_samples: int | None = None
     n_pairs: int = 0
     n_unpaired_probe: int = 0
     n_unpaired_ni: int = 0
@@ -237,12 +250,18 @@ def fit_probe_clock(nidq_bin: Path, stream: str) -> ProbeClockFit:
     ap_meta = next((meta for meta in _metas(nidq_bin) if f"imec{_STREAM.search(meta.name).group(1)}" == stream), None)
     if ap_meta is None:
         raise FileNotFoundError(f"{nidq_bin.parent}: {stream}'s .ap.meta is gone, which the census has read")
-    probe = ni = None
+    probe = ni = rate_hz = n_samples = None
     duration_s = 0.0
     try:
-        # The NI file first. It is a small part of the size, and one without the line needs no probe's file read.
+        # What the probe's file is, which costs nothing and is stored whatever becomes of the wave.
+        fields = _fields(ap_meta)
+        rate_hz = _number(fields, "imSampRate", ap_meta)
+        n_samples = _ap_samples(ap_meta, fields)
+        duration_s = n_samples / rate_hz
+        # The NI's edges before the probe's: its file is a small part of the size, and one without the line needs no
+        # probe's file read.
         ni, ni_duration_s = ni_lines.wave_edges(nidq_bin)
-        probe, duration_s = wave_edges(ap_meta)
+        probe = wave_edges(ap_meta, fields)
         paired = sync_wave.pair(probe, ni)
         clock, drift_ppm, residual_us_max = sync_wave.build(paired, duration_s)
     except ValueError as exc:
@@ -252,10 +271,10 @@ def fit_probe_clock(nidq_bin: Path, stream: str) -> ProbeClockFit:
             raise FileNotFoundError(f"{nidq_bin.parent}: {', '.join(gone)} gone while the clock was read") from exc
         # The reason goes to wl.works, which has no use for this machine's folders.
         reason = str(exc).replace(f"{ap_meta.parent}{os.sep}", "").replace(f"{nidq_bin.parent}{os.sep}", "")
-        return ProbeClockFit("header", reason, sync_wave.from_headers(duration_s),
+        return ProbeClockFit("header", reason, sync_wave.from_headers(duration_s), rate_hz, n_samples,
                              n_unpaired_probe=len(probe or ()), n_unpaired_ni=len(ni or ()))
     return ProbeClockFit(
-        "wave", "", clock, n_pairs=len(paired.ni_s), n_unpaired_probe=paired.n_unpaired_probe,
+        "wave", "", clock, rate_hz, n_samples, n_pairs=len(paired.ni_s), n_unpaired_probe=paired.n_unpaired_probe,
         n_unpaired_ni=paired.n_unpaired_ni, unpaired_share=paired.unpaired_share,
         longest_gap_s=sync_wave.longest_gap_s(paired, clock, duration_s, ni_duration_s),
         end_difference_s=sync_wave.end_difference_s(clock, duration_s, ni_duration_s),

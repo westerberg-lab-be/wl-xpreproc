@@ -97,3 +97,27 @@ def test_a_probe_without_its_ap_file_is_recorded_so(run):
     run[1].unlink()
     fit = fit_probe_clock(run[0], "imec0")
     assert (fit.method, fit.reason) == ("header", "r_g0_t0.imec0.ap.bin is missing, and its .meta is there")
+
+
+@pytest.mark.parametrize(("counts", "says"), [
+    ("1536,0,4", "has 4 SY channels, and this software knows only a file with one"),
+    ("4,0,0", "has no SY channel"), ("", "does not say")])
+def test_a_probe_without_one_sy_channel_says_how_many_it_has(run, counts, says):
+    """A quad base's file has four, one for each shank, and no such recording has been seen here."""
+    run[1].with_suffix(".meta").write_text(AP_META.replace("4,0,1", counts))
+    fit = fit_probe_clock(run[0], "imec0")
+    assert fit.method == "header" and says in fit.reason
+
+
+@pytest.mark.parametrize("stuck", [0, 1])
+@pytest.mark.parametrize("side", ["probe", "the NI card"])
+def test_a_line_that_is_stuck_is_no_wave_whichever_way(run, side, stuck):
+    """High is what the board's P0.7 reads with SpikeGLX's sync wave off, since the base station pulls the line up."""
+    if side == "probe":
+        _ap(run[0].parent, np.full(round(SECONDS * AP_HZ), bool(stuck)))
+    else:
+        _ni(run[0].parent, np.full(round(SECONDS * NI_HZ), bool(stuck)))
+    fit = fit_probe_clock(run[0], "imec0")
+    assert fit.method == "header" and f"{side} has no wave" in fit.reason
+    # The file's length and rate are known all the same.
+    assert (fit.sample_rate_hz, fit.clock.probe_s[-1]) == (AP_HZ, fit.n_samples / AP_HZ)

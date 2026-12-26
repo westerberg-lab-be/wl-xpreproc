@@ -401,6 +401,8 @@ class ProbeClock(dj.Computed):
     end_difference_s = null : double        # how far after the NI file's end the map puts the probe file's
     drift_ppm = null       : double         # the probe's mean rate against the NI card's, positive where it is fast
     residual_us_max = null : double         # the farthest a pair lies from the map
+    sample_rate_hz = null  : double         # the AP file's, by its header; null where that does not say it
+    n_samples = null       : bigint unsigned  # and its samples of each channel; null where the file is missing or cut
     knots_probe_s          : <blob>         # the map: seconds of the probe's file,
     knots_ni_s             : <blob>         # and of the NI card's, a straight line from each knot to the next
     """
@@ -422,6 +424,7 @@ class ProbeClock(dj.Computed):
             "n_unpaired_probe": fit.n_unpaired_probe, "n_unpaired_ni": fit.n_unpaired_ni,
             "unpaired_share": fit.unpaired_share, "longest_gap_s": fit.longest_gap_s, "end_difference_s": fit.end_difference_s,
             "drift_ppm": fit.drift_ppm, "residual_us_max": fit.residual_us_max,
+            "sample_rate_hz": fit.sample_rate_hz, "n_samples": fit.n_samples,
             "knots_probe_s": fit.clock.probe_s, "knots_ni_s": fit.clock.ni_s,
         })
 
@@ -432,15 +435,19 @@ def probe_clock(key: dict) -> ClockMap:
     return ClockMap(knots_probe_s, knots_ni_s)
 
 
-def probe_session_s(key: dict, sample: np.ndarray, rate_hz: float) -> np.ndarray:
-    """The session time of each `sample` of one probe's file, at the file's own header rate `rate_hz` (the AP's or the
-    LF's: both bands are of one clock).
+def probe_session_s(key: dict, sample: np.ndarray) -> np.ndarray:
+    """The session time of each `sample` of one probe's AP file, at the rate its `ProbeClock` row holds, which is the
+    one its map was made at. Raises ValueError where the file's header gave no rate.
 
     Two maps in turn: the probe's to the NI card's clock, then the segment's from there to session time
     (`core.Segment.offset_s` and `timebase.SystemTimebase`'s rate)."""
     from wl_xsavefile.schema import timebase
     from wl_xsavefile.timebase.segments import rate_fit_from_row
 
+    rate_hz = (ProbeClock & _clock_key(key)).fetch1("sample_rate_hz")
+    if rate_hz is None:
+        raise ValueError(f"{key['stream']} of {key['segment_id']}: its header gives no sample rate, so its samples "
+                         "have no time")
     of_the_segment = {name: key[name] for name in core.Segment.primary_key}
     offset_s = (core.Segment & of_the_segment).fetch1("offset_s")
     of_the_system = {name: key[name] for name in timebase.SystemTimebase.primary_key}

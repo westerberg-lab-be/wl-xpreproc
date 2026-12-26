@@ -35,6 +35,21 @@ def _minute(**wave) -> dict:
             "sync_wave": SyncWaveSpec(probe_drift_ppm=(FAST_PPM,), **wave)}
 
 
+def _on_the_nis_clock(tmp_path_factory):
+    """`_minute` with no sync box, so that the NI card keeps the session's time."""
+    from tests.schema.test_eye_populate import _land
+    from wl_xsavefile.synth.recipe import NI_CLOCK_RECIPE, SessionRecipe
+    from wl_xsavefile.synth.session import generate_session
+
+    session = new_animal().session()
+    recipe = SessionRecipe.model_validate({
+        **NI_CLOCK_RECIPE.model_dump(), **_minute(), "probe_serial": new_serial(), "subject": session.subject,
+        "session_id": session.session_id})
+    root = tmp_path_factory.mktemp(session.subject)
+    generate_session(root, recipe)
+    return recipe, _land(root, recipe, session.session_datetime, acquisition_systems=("spikeglx",))
+
+
 def _no_line(directory: Path) -> None:
     """The NI file as a card of an earlier board records it: P0.7 is not among its lines."""
     for meta in directory.glob("*.nidq.meta"):
@@ -91,6 +106,7 @@ def landed(dj_conn, prefix, tmp_path_factory):
     sessions = {
         "minute": _landed(tmp_path_factory, **_minute()),
         "stopped": _landed(tmp_path_factory, **_minute(lost_s=(("ni", 20.2, 1000.0),))),
+        "ni_clock": _on_the_nis_clock(tmp_path_factory),
         "dead_probe": two(dead=("imec0",)),
         "dead_ni": _landed(tmp_path_factory, sync_wave=SyncWaveSpec(dead=("ni",))),
         "no_line": _landed(tmp_path_factory, _no_line),
@@ -117,22 +133,27 @@ def _folder(key) -> Path:
     return Path((ingest.Ingestion & key).fetch1("session_dir")) / "spikeglx"
 
 
-def _last_spike(landed) -> tuple[dict, float, int, float]:
-    """The clock's row, the last planted spike's session time, the AP sample of its trough, and the AP rate."""
+def _last_spike(recipe, key, segment: int = 0) -> tuple[dict, float, int]:
+    """The clock's row of one segment, the last planted spike's session time, and the sample of its trough in that
+    segment's AP file."""
     from wl_xsavefile.synth.recipe import CI_RECIPE
     from wl_xsavefile.synth.spikeglx import SPIKEGLX_PRE_ROLL_S
     from wl_xsavefile.synth.timeline import build_timeline
 
-    recipe, key = landed["minute"]
-    (row,) = _rows(key)
-    rate_hz = CI_RECIPE.ap_sample_rate_hz
+    # By name and not by row: the database sorts the run's second file before its first.
+    row = next(row for row in _rows(key) if ("_g1_" in row["segment_id"]) == bool(segment))
+    probes_hz = CI_RECIPE.ap_sample_rate_hz * (1 + FAST_PPM * 1e-6)
     spike_s = [time_s for time_s, _unit in build_timeline(recipe).spikes if time_s < 59.9][-1]
     assert spike_s > 59.0
-    data = np.fromfile(_ap(_folder(key), "imec0", "bin"), dtype=np.int16).reshape(-1, CI_RECIPE.n_ap_channels + 1)
-    near = round((spike_s + SPIKEGLX_PRE_ROLL_S) * rate_hz * (1 + FAST_PPM * 1e-6))
+    nidq = _folder(key) / row["segment_id"]
+    (ap,) = [path for path in nidq.parent.glob("*imec0.ap.bin")
+             if path.name[:-len("_imec0.ap.bin")] == nidq.name.removesuffix(".nidq.bin")]
+    data = np.fromfile(ap, dtype=np.int16).reshape(-1, CI_RECIPE.n_ap_channels + 1)
+    restart = recipe.spikeglx_restart
+    before = round((restart.at_s + restart.gap_s + SPIKEGLX_PRE_ROLL_S) * probes_hz) if segment else 0
+    near = round((spike_s + SPIKEGLX_PRE_ROLL_S) * probes_hz) - before
     window = data[near - 90:near + 90, :-1]
-    trough = near - 90 + int(np.argmin(window[:, np.argmin(window.min(axis=0))]))
-    return row, spike_s, trough, rate_hz
+    return row, spike_s, near - 90 + int(np.argmin(window[:, np.argmin(window.min(axis=0))]))
 
 
 def test_a_probe_with_the_wave_is_placed_by_it(landed):
@@ -152,18 +173,63 @@ def test_a_planted_spike_is_at_its_own_session_time(landed):
     """After a minute at 400 ppm, 24 ms of the probe's own drift, and the session's drift on top."""
     from wl_xsavefile.schema import ephys
 
-    row, spike_s, trough, rate_hz = _last_spike(landed)
-    (found,) = ephys.probe_session_s(row, np.array([trough]), rate_hz)
+    row, spike_s, trough = _last_spike(*landed["minute"])
+    (found,) = ephys.probe_session_s(row, np.array([trough]))
     assert found == pytest.approx(spike_s, abs=0.1e-3)
+
+
+def test_a_spike_in_the_second_file_of_a_restarted_run_is_at_its_own_session_time(landed):
+    """That file's samples count from its own start, half a minute into the session, on a map of its own."""
+    from wl_xsavefile.schema import ephys
+
+    row, spike_s, trough = _last_spike(*landed["restart"], segment=1)
+    assert trough < 30 * row["sample_rate_hz"]
+    (found,) = ephys.probe_session_s(row, np.array([trough]))
+    assert found == pytest.approx(spike_s, abs=0.1e-3)
+
+
+def test_a_spike_in_a_session_on_the_ni_cards_clock_is_at_the_cards_own_time(landed):
+    """No sync box: session time is the NI file's own seconds, from its first sample."""
+    from wl_xsavefile.schema import ephys, timebase
+    from wl_xsavefile.synth.spikeglx import SPIKEGLX_PRE_ROLL_S
+
+    recipe, key = landed["ni_clock"]
+    assert (timebase.SessionClock & key).fetch1("source") == "nidq"
+    row, spike_s, trough = _last_spike(recipe, key)
+    (found,) = ephys.probe_session_s(row, np.array([trough]))
+    assert found == pytest.approx(spike_s * (1 + 18e-6) + SPIKEGLX_PRE_ROLL_S, abs=0.1e-3)
+
+
+def test_a_row_says_how_many_samples_at_what_rate_its_file_has(landed):
+    from wl_xsavefile.synth.recipe import CI_RECIPE
+
+    rate_hz, n_channels = CI_RECIPE.ap_sample_rate_hz, CI_RECIPE.n_ap_channels + 1
+    for name in ("minute", "no_wave", "dead_ni", "dead_probe"):
+        key = landed[name][1]
+        for row in _rows(key):
+            assert row["sample_rate_hz"] == rate_hz
+            assert row["n_samples"] == _ap(_folder(key), row["stream"], "bin").stat().st_size // (2 * n_channels)
+
+
+@pytest.mark.parametrize(("name", "rate_hz"), [
+    ("bad_meta", None), ("no_rate", None), ("no_bin", 30_000.0), ("cut_bin", 30_000.0)])
+def test_a_row_of_a_damaged_file_leaves_out_what_the_file_does_not_say(landed, name, rate_hz):
+    from wl_xsavefile.schema import ephys
+
+    first, _second = _rows(landed[name][1])
+    assert (first["sample_rate_hz"], first["n_samples"]) == (rate_hz, None)
+    if rate_hz is None:
+        with pytest.raises(ValueError, match="rate"):
+            ephys.probe_session_s(first, np.array([0]))
 
 
 def test_by_the_headers_alone_the_same_spike_is_far_off(landed, monkeypatch):
     from wl_xsavefile.schema import ephys
     from wl_xsavefile.timebase.sync_wave import from_headers
 
-    row, spike_s, trough, rate_hz = _last_spike(landed)
+    row, spike_s, trough = _last_spike(*landed["minute"])
     monkeypatch.setattr(ephys, "probe_clock", lambda key: from_headers(60.0))
-    (found,) = ephys.probe_session_s(row, np.array([trough]), rate_hz)
+    (found,) = ephys.probe_session_s(row, np.array([trough]))
     assert 20e-3 < found - spike_s < 30e-3
 
 
