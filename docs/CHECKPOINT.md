@@ -1,21 +1,23 @@
 # Where this build actually is
 
-**Last updated 2026-12-25**, describing `main` at `b2d9da30`: the merge of `feat/tape-restore`, after `c178b144`, the merge
-of `feat/token-sample-and-software`.
-- **NWB layout 7** (`handoffs/2026-12-25-samples-and-layout-7.md`): the program that ran each run, and the rig's own reaction
-  time, each only where wl-xcon's record says it. The frozen file `v7/tokens` is wl-xcon's token sample, landed and built.
-- **Getting data back from tape, part 2 of the storage design** (`handoffs/2026-12-25-tape-restore.md`; how to use it:
-  `ops/tapes.md`): anyone in the lab asks, whoever loads cartridges is told which one, and what is read back is checked
-  before it takes its place. **It deletes nothing on the NAS.**
-- CI is green on `0d72e1e3`, whose files `b2d9da30` has unchanged (`gh run view 51868574169`: 5620 passed, 43 skipped,
-  1 xfailed). The tests that need the reference recordings passed on the same commit (806 passed, 1 xfailed).
+**Last updated 2026-12-26**, describing `main` at `c954ff8e`: the merge of `feat/nas-leaving`, after `8415bab1`, the merge
+of `fix/ni-lines`.
+- **The recording card's digital lines as the breakout board has them** (`timebase/ni_lines.py`): event bits P0.8 to P0.23,
+  strobe P0.24, barcode P0.25. Before this, the reader looked for them on other lines. A line that was not recorded is
+  named. A real recording still has to confirm it (`hardware-checks.md`, rows 42 and 43).
+- **Leaving the NAS, part 3 of the storage design** (`handoffs/2026-12-25-leaving-the-nas.md`; how to use it:
+  `ops/tapes.md`): raw data that is safe on two tapes is listed a week ahead, anyone can hold it, and then it leaves.
+  **All deleting stays off until the owner switches it on.**
+- The full suite passed on `4e52ebb0`, whose files `c954ff8e` has unchanged: 5652 passed, 84 skipped, 1 xfailed, on a Linux
+  workstation, and the tests that need the reference recordings, 806 passed, 1 xfailed. CI runs on this push.
 - Next, in order:
-  1. **The raw-data storage and tape** (design approved 2026-12-25, eight parts): part 3, leaving the NAS, is on
-     `feat/nas-leaving`. All deleting stays off until the owner switches it on.
-  2. The NI card's digital lines as the breakout board has them, on `fix/ni-lines`. The reader on `main` looks for the
-     barcode and the codes on other lines.
-  3. **The half of Phase 2b that needs no GPU: recording readers, filtering, LFP and multiunit activity.** A design
-     is on `docs/neural-signals` for the owner to approve; packaging the stages in containers waits for the server.
+  1. **The raw-data storage and tape** (design approved 2026-12-25, eight parts): parts 1 to 3 are on
+     `main`. Part 4, wl.works' pages, waits for the owner's answers there; parts 5 to 8 wait for others' formats or the
+     drive.
+  2. **The half of Phase 2b that needs no GPU: recording readers, filtering, LFP and multiunit activity.** The owner
+     approved the design on 2026-12-25; its first piece, each probe's own clock, is on `feat/probe-clocks`. Spike sorting
+     follows. Packaging the stages in containers waits for the server.
+  3. The package's old import names go, on `chore/remove-aliases`.
   4. The kiosk end-to-end test, on wl-xcon's sample, which comes when its `kiosk-pump-v4` is on its `main`.
 - Not placed in that order yet:
   - A nidq file that arrives after its session landed (below, under `edc8b584`).
@@ -29,6 +31,16 @@ of `feat/token-sample-and-software`.
 
 **The entries below name this package as it was when each was written**: wl-xpreproc (`wl_xpreproc`, `wlxpp`) until
 2026-12-24, and wl-preproc (`wl_preproc`, `wlpp`) until 2026-12-06.
+
+**Before that, `b2d9da30`**: the merge of `feat/tape-restore`, after `c178b144`, the merge
+of `feat/token-sample-and-software`.
+- **NWB layout 7** (`handoffs/2026-12-25-samples-and-layout-7.md`): the program that ran each run, and the rig's own reaction
+  time, each only where wl-xcon's record says it. The frozen file `v7/tokens` is wl-xcon's token sample, landed and built.
+- **Getting data back from tape, part 2 of the storage design** (`handoffs/2026-12-25-tape-restore.md`; how to use it:
+  `ops/tapes.md`): anyone in the lab asks, whoever loads cartridges is told which one, and what is read back is checked
+  before it takes its place. **It deletes nothing on the NAS.**
+- CI is green on `0d72e1e3`, whose files `b2d9da30` has unchanged (`gh run view 51868574169`: 5620 passed, 43 skipped,
+  1 xfailed). The tests that need the reference recordings passed on the same commit (806 passed, 1 xfailed).
 
 **Before that, `8fd9ca30`**: the merge of `feat/tape-record`.
 - **The tape record, part 1 of the storage design** (`superpowers/specs/2026-12-25-storage-and-tape-design.md`;
