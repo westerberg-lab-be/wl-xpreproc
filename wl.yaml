@@ -494,7 +494,9 @@ learnings:
       turn comes, so queue it on a copy; and SpikeInterface's default margins
       leaving up to 1.7 uV between a stretch filtered alone and the same one
       in a longer read, so a filter applied in pieces is compared with the
-      whole; and the synthetic LF file written at the AP band's scale for
+      whole; and channels numbered as their electrodes, with the same bad
+      ones in every probe, so that no test told a label on the wrong probe
+      from a right one; and the synthetic LF file written at the AP band's scale for
       four months, so what a generator plants in a unit is read back in it
       through the header, by another reader.
 

@@ -37,23 +37,44 @@ along the probe. There only one thing follows from it: a dead channel among them
 
 The numbers are the recording's channels, not electrodes. What is left out is as in the default set, so give both the
 labels and any threshold in one call. The next daemon pass looks again. The first row stays. There is no `wlxsf`
-command for it, as there is none for any parameter set.
+command for it, as there is none for any parameter set. A `session_params.yaml` cannot do it either: one that names a
+`preprocessing_ap` or `preprocessing_lf` set quarantines its session (`params_invalid`), and says to use this call.
+
+**To have a probe looked at again once the software can handle it,** delete its row. Two problems are the software's
+and not the recording's, and stand until then: an Intan that stimulated ("the Intan stimulated in this recording"), and
+a part number that probeinterface does not know (its name is in the problem). With the version that can, and with
+the session's files on scratch:
+
+    (ephys.Preprocessing & {...} & "problem LIKE '%probeinterface%'").delete()
+
+DataJoint shows the rows and asks. The next pass looks at those probes again. A choice made for one stays.
+Where probeinterface lacks the part's sites too, the probe is placed nowhere and has no row here: `ephys.ProbeCensus`
+has the problem, and the reclaim condition names the probe.
 
 ## How it behaves
 
-- **Which row holds:** the choice made last for that band, by its time, or the default set. To go back, choose the
-  older set again, or `{}` for the default. A choice holds from the moment it is made: until the next pass its row is
-  not there, and the default's must not be used for it.
+- **Which row holds:** the choice made last for that band, by its time. Without one, the first row made by a default
+  set (`by_default`). To go back, choose the older set again, or delete the choice. A choice holds from the moment it
+  is made: until the next pass its row is not there, and the default's must not be used for it.
+- **A later change of the default parameters leaves every probe that was looked at as it is,** with its row and what was
+  made from it. Only a probe without a row by a default set gets the new one. To have the new defaults for an older
+  probe, choose `{}` for it.
 - **A `problem` and no channels:** sites that disagree with the database, a file that cannot be read, a segment
-  shorter than one stretch, no sites, no good channel left, a reference that is not built, a label for a channel the
-  probe lacks, an Intan that stimulated. The probe's other band and the other probes have rows of their own: a
+  shorter than one stretch, no sites, no good channel left, a label for a channel the probe lacks, an Intan that
+  stimulated. The probe's other band and the other probes have rows of their own: a
   Neuropixels 1.0 without its LF file has its AP band.
-- **Files that are gone, and every fault of the machine, raise and record nothing,** as for `ProbeClock`. The key then
-  stands in `error` until a person clears it.
+- A reference that is not built is refused when it is chosen (`NotBuilt`), and no row ever says so.
+- **Files that are gone, and every fault of the machine, raise and record nothing,** as for `ProbeClock`. The job then
+  stands in `error`. For these two tables a later pass tries it again once the error is an hour old, where its class
+  is OSError or one of Python's own kinds of it, or where DataJoint found that what it had read had changed. The same
+  error again is not repeated in the daemon's log. Every other error waits until a person deletes the job.
+- **The daily report lists every job that stands in `error`,** in every table the daemon fills, under "Jobs that
+  failed": the latest 20, and how many more there are.
 - The daily report names each `problem` that holds, for the week after the session landed. The listing for wl.works
   does not, and no NWB file waits for these rows.
 - **Freeing scratch waits for it**, by a condition of its own, `bad_channels_looked_for`. A force overrides it. A row
-  with a `problem` is done; a key in `error` is not. A probe that no insertion was placed for is not waited for.
+  with a `problem` is done; a key in `error` is not, and the condition counts it as failed, apart from those not yet
+  run. A probe that no insertion was placed for is not waited for: the condition passes, and names it.
 - The stage runs after the link stage of the same pass, since that places the probes. It does not wait for a clock
   found by the wave: labels do not depend on time.
 - **A link that changes takes the rows with it,** and the next pass looks at the probe it now names. Not where a

@@ -502,6 +502,17 @@ hold different numbers when it is cut up differently.
 - **Rule:** anything filtered in pieces has a test that compares pieces with the whole, on a signal with an offset, a slow
   field and noise of the probe's own bandwidth. White noise is harder than any recording, and a pure tone far easier.
 
+## Two numberings that agree in the test are never told apart
+
+The first tests of `ephys.Preprocessing` recorded electrodes 0 to 95 on channels 0 to 95, and planted the same bad
+channels in every probe. Labels on the wrong electrode, or from the wrong probe, passed all 26 of them. Five such faults
+put in on purpose were caught by none, and the author's own 31 had tried no exchange of one number for the other.
+
+- **Cost:** none; a review found it before the merge (2026-12-26). It would have been wrong electrodes in every file.
+- **Rule:** where code maps one numbering to another (channel, electrode, stream, insertion), the fixture makes them
+  differ in value and in order, and gives each probe its own planted data. A mutation check swaps each number for the
+  one it could be mistaken for.
+
 ## A synthetic file's header and its samples can disagree
 
 The synthetic LF file was scaled by the AP band's gain while its header named the LF one, so what was planted at 120 uV
