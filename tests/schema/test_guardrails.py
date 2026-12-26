@@ -808,10 +808,12 @@ def test_every_blob_attribute_round_trips_an_array(all_tables, dj_conn):
     # 2026-09-29, design spec `2026-09-29-nwb-publishing-design.md`). Removed
     # once round-tripped; the synthetic activation it hangs from stays, and
     # the NWB readiness gate keeps it out of the build stage.
+    # `ephys.ProbeClock` too: the daily report reads every one of the week.
+    from wl_xsavefile.schema import ephys as ephys_schema
     from wl_xsavefile.schema import nwb as nwb_schema
 
     for table, key in inserted:
-        if table is nwb_schema.ActiveSet or table is nwb_schema.NwbFile:
+        if table in (nwb_schema.ActiveSet, nwb_schema.NwbFile, ephys_schema.ProbeClock):
             (table & key).delete(prompt=False)
 
     exercised_set = set(exercised)

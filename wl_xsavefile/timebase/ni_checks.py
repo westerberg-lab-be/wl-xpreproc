@@ -52,8 +52,10 @@ WAVE_INTERRUPTED = "probe_wave_interrupted"
 CODES = (TERMINATION_WRONG, TERMINATION_ABSENT, RATE_WRONG, MISSING, CLOCK_UNCERTAIN, CLOCK_DOUBTFUL,
          WAVE_INTERRUPTED)
 
+#: What every `wave` row says of how well its map holds.
+_FIGURES = ("longest_gap_s", "end_difference_s", "residual_us_max", "unpaired_share")
 #: What `probe_clock_problems` reads of an `ephys.ProbeClock` row.
-CLOCK_COLUMNS = ("method", "reason", "longest_gap_s", "end_difference_s", "residual_us_max", "unpaired_share")
+CLOCK_COLUMNS = ("method", "reason", *_FIGURES)
 
 MISSING_WORDS = "the session has no nidq file: SpikeGLX's NI recording was never found"
 
@@ -83,6 +85,11 @@ def probe_clock_problems(row: Mapping) -> list[Problem]:
     if row["method"] != "wave":
         return [Problem(CLOCK_UNCERTAIN, "its clock was not measured against the NI card's, so its times may drift "
                                          f"from the session's, by 0.3 s or more in 8 hours: {row['reason']}")]
+    # `make` stores every figure of a `wave` row. One written another way may lack some, and must not stop the report
+    # or the listing of every other session.
+    if missing := [name for name in _FIGURES if row[name] is None]:
+        return [Problem(CLOCK_DOUBTFUL, "its clock is recorded as measured against the NI card's, and without "
+                                        f"{', '.join(missing)}, so whether that holds was not checked")]
     problems = []
     if doubts := _doubts(row):
         problems.append(Problem(CLOCK_DOUBTFUL, "its clock was measured against the NI card's, and the result does "
