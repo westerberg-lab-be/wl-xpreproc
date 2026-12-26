@@ -79,13 +79,6 @@ def extract_syncbox_words(path: Path) -> WordStream:
     return WordStream(words=words, fs_hz=_SYNCBOX_NOMINAL_FS_HZ)
 
 
-# Mirrors the emitter's allocation in `wl_xsavefile/synth/spikeglx.py`, which is
-# spec section 4.2's routing table made concrete. TWO digital words: 18 lines do
-# not fit in 16 bits, and NI saves a 32-line port as two words -- which is what
-# section 12's PXIe-6353 was chosen for.
-_NIDQ_STROBE_BIT = 1  # in digital word 0, beside the barcode at bit 0
-
-
 def extract_nidq_words(nidq_bin: Path) -> WordStream:
     """Words from the NI digital line, each `(sample, word)`.
 
@@ -102,17 +95,12 @@ def extract_nidq_words(nidq_bin: Path) -> WordStream:
     Under the NI's clock these times are the session's events, and at the far
     edge each would be T1 late.
     """
+    from wl_xsavefile.timebase import ni_lines
     from wl_xsavefile.timebase._nidq_meta import read_nidq_meta
 
     meta_path = nidq_bin.with_suffix(".meta")
     meta = read_nidq_meta(meta_path)
-    if meta.n_digital_words < 2:
-        raise ValueError(
-            f"{nidq_bin}: the sidecar declares {meta.n_digital_words} digital "
-            "word(s), so this recording carries the barcode but no code lines. "
-            "Spec section 4.2 routes 16 data lines plus strobe to the NI, which "
-            "needs two words"
-        )
+    strobe_column, strobe_bit = ni_lines.place(meta, ni_lines.STROBE_LINE, nidq_bin)
 
     from wl_xsavefile.timebase.channels import column_chunks, n_values, strobe_words
 
@@ -131,19 +119,17 @@ def extract_nidq_words(nidq_bin: Path) -> WordStream:
             "file is truncated mid-sample or the sidecar describes a different "
             "recording"
         )
-    # NI writes every analog channel before every digital word, so word 0 sits
-    # at n_analog_channels and word 1 immediately after it. `extract_spikeglx`
-    # takes word 0 for the barcode and already anticipates this second word.
-    # Each is read through a memory map in chunks, never the whole file
-    # (design spec `2026-11-14-scaling-long-sessions-design.md` section 4.1).
+    # Each digital word is read through a memory map in chunks, never the whole
+    # file (design spec `2026-11-14-scaling-long-sessions-design.md` section
+    # 4.1); the event lines lie across two of them (`timebase/ni_lines.py`).
     #
     # Falling edges: high at i, low at i+1. The word is read at i, the last
     # sample the strobe was still asserted, and timed at its pulse's first
     # (`timebase/channels.py::strobe_words`).
     words = strobe_words(
-        column_chunks(nidq_bin, meta.n_channels, meta.n_analog_channels, np.int16),
-        column_chunks(nidq_bin, meta.n_channels, meta.n_analog_channels + 1, np.int16),
-        _NIDQ_STROBE_BIT,
+        column_chunks(nidq_bin, meta.n_channels, strobe_column, np.int16),
+        ni_lines.event_word_chunks(nidq_bin, meta),
+        strobe_bit,
     )
     return WordStream(words=words, fs_hz=meta.sample_rate_hz)
 
@@ -151,25 +137,20 @@ def extract_nidq_words(nidq_bin: Path) -> WordStream:
 def extract_nidq_strobe_rises(nidq_bin: Path) -> StrobeWitness:
     """The NI's strobe rising edges, each a sample index, in chunks.
 
-    The strobe bit of digital word 0 (`_NIDQ_STROBE_BIT`), read at the `.meta`'s
+    The strobe's line (`timebase/ni_lines.py::STROBE_LINE`), read at the `.meta`'s
     rate and timed at its rising edge as `extract_nidq_words` times its words and
     as Intan's strobe is read (`extract_rhs_witness`): the two lines share their
     edges, and amendment 49 pairs them. Raises as `extract_nidq_words` does on a
-    sidecar with fewer than two digital words, and on a file that does not divide
+    recording without that line, and on a file that does not divide
     into the sidecar's channels.
     """
+    from wl_xsavefile.timebase import ni_lines
     from wl_xsavefile.timebase._nidq_meta import read_nidq_meta
     from wl_xsavefile.timebase.channels import column_chunks, n_values, strobe_rises
 
     meta_path = nidq_bin.with_suffix(".meta")
     meta = read_nidq_meta(meta_path)
-    if meta.n_digital_words < 2:
-        raise ValueError(
-            f"{nidq_bin}: the sidecar declares {meta.n_digital_words} digital "
-            "word(s), so this recording carries the barcode but no code lines. "
-            "Spec section 4.2 routes 16 data lines plus strobe to the NI, which "
-            "needs two words"
-        )
+    column, bit = ni_lines.place(meta, ni_lines.STROBE_LINE, nidq_bin)
     n_int16 = n_values(nidq_bin, np.int16)
     if n_int16 % meta.n_channels:
         raise ValueError(
@@ -179,8 +160,8 @@ def extract_nidq_strobe_rises(nidq_bin: Path) -> StrobeWitness:
             "recording"
         )
     rising = strobe_rises(
-        column_chunks(nidq_bin, meta.n_channels, meta.n_analog_channels, np.int16),
-        _NIDQ_STROBE_BIT,
+        column_chunks(nidq_bin, meta.n_channels, column, np.int16),
+        bit,
     )
     return StrobeWitness(edge_samples=rising, fs_hz=meta.sample_rate_hz)
 

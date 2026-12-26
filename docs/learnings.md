@@ -413,3 +413,18 @@ from the old `build/lib` that the package no longer has.
 - **Rule:** install from a copy made for the build and thrown away, by `git archive` of the commit that is recorded
   (`behaviour/code.py::uv_env`); `git clone` of a source that another user owns wants one more `safe.directory`. And
   rehearse a job once with the real tools before a host runs it.
+
+## A fixture and its reader agreed on wires that do not exist
+
+From August the synthetic NI recording put the barcode on bit 0, the strobe on bit 1 and the event codes in the second
+digital word, and the reader looked for them there. The breakout board, designed in the same weeks, puts the codes on
+P0.8 to P0.23, the strobe on P0.24 and the barcode on P0.25. Every test passed for four months, because the one who
+wrote the reader wrote the file it reads.
+
+- **Cost:** none yet, by luck: no real recording exists. The first one would have had no barcode and no codes. It came to
+  light on 2026-12-25 because the session that owns the board corrected a line number in a message.
+- **Rule:** a constant about another repository's hardware cites the file and commit that decides it (here wl-sync's
+  netlist), and is checked against that file when it is written. A fixture may not be its only source. The same check
+  found that the board no longer sends the Intan a strobe (`docs/hardware-checks.md`, row 43).
+- **And:** SpikeGLX packs a digital line at the bit of its own number, however few lines are recorded. Both we and
+  wl-sync had guessed that it packs from the first line recorded. Its source settles it in a minute.

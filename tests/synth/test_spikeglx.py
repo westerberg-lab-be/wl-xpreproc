@@ -61,18 +61,16 @@ def test_the_nidq_word_carries_decodable_barcodes(tmp_path):
     from wl_sync.barcode import decode_edges, edges_from_samples
 
     from wl_xsavefile.synth.spikeglx import (
-        NIDQ_BARCODE_XD_LINE,
         NIDQ_N_DIGITAL_WORDS,
         NIDQ_SAMPLE_RATE_HZ,
     )
+    from wl_xsavefile.timebase.ni_lines import BARCODE_LINE
 
     truth, bin_path, _ = emit(tmp_path)
     raw = np.fromfile(bin_path.parent / f"{CI_RECIPE.session_id}.nidq.bin", dtype=np.int16)
-    # Two digital words per sample since Phase 1c5 -- word 0 (barcode, bit 0,
-    # and strobe, bit 1), then word 1 (the 16 data lines) -- not the single
-    # barcode-only word this test was originally written against.
-    word = raw.reshape(-1, NIDQ_N_DIGITAL_WORDS)[:, 0]
-    trace = ((word >> NIDQ_BARCODE_XD_LINE) & 1).astype(np.int8)
+    # Two digital words per sample; the barcode's line, P0.25, is in the second.
+    word = raw.reshape(-1, NIDQ_N_DIGITAL_WORDS)[:, BARCODE_LINE // 16]
+    trace = ((word >> BARCODE_LINE % 16) & 1).astype(np.int8)
     decoded = decode_edges(edges_from_samples(trace, NIDQ_SAMPLE_RATE_HZ))
     assert [b.value for b in decoded] == [v for v, _ in truth.barcodes]
 
@@ -100,7 +98,7 @@ def test_spikeinterface_can_open_the_nidq_stream(tmp_path):
     particular are indexed unconditionally.
 
     Two channels, not one: since Phase 1c5 the NI stream carries two digital
-    words (word 0 -- barcode and strobe -- and word 1 -- the 16 data lines),
+    words (lines P0.0 to P0.15, then P0.16 to P0.31),
     and spikeinterface's reader counts one channel per declared digital word.
     """
     _, _, directory = emit(tmp_path)
@@ -241,11 +239,12 @@ def test_nidq_carries_the_code_words_not_only_the_barcode(tmp_path):
 
     raw = np.fromfile(out / f"{recipe.session_id}.nidq.bin", dtype=np.int16)
     samples = raw.reshape(-1, meta.n_channels)
-    control = samples[:, meta.n_analog_channels].astype(np.uint16)  # word 0
-    data = samples[:, meta.n_analog_channels + 1].astype(np.uint16)  # word 1
+    low, high = (samples[:, meta.n_analog_channels + k].astype(np.uint16).astype(np.uint32) for k in (0, 1))
+    port = low | high << 16  # bit k is line P0.k
+    data = (port >> 8) & 0xFFFF
 
     # The word is latched at the strobe's FAR edge -- section 4.2.1.
-    strobe = (control >> 1) & 1
+    strobe = (port >> 24) & 1
     falling = np.flatnonzero((strobe[:-1] == 1) & (strobe[1:] == 0))
     assert len(falling) == len(truth.code_words), (
         f"{len(falling)} strobe edges for {len(truth.code_words)} emitted words"
