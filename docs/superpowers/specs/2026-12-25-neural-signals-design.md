@@ -48,6 +48,28 @@ digital word k // 16, however many lines are recorded. Looking into it showed th
 strobe and the event codes on lines the board does not use. That is corrected on its own
 (`wl_xsavefile/timebase/ni_lines.py`), and the wave's line is added there once it is chosen.
 
+### 1.1 The Intan, which loses its strobe
+
+Revision B of the breakout board sends the Intan the barcode, the stimulation trigger and the two photodiode waveforms,
+and no event strobe (wl-sync 195654d). While the sync box runs, the barcode places the Intan as it does now. When it does
+not, we place the Intan by the strobes (amendment 49 of the backup-clock design), and that no longer works: our reader
+takes the stimulation trigger for the strobe, finds no match and leaves the Intan out of the session. It refuses rather
+than guesses, so nothing is mistimed.
+
+- **In its place, the photodiodes.** Both devices record the same two waveforms, about 0.15 us apart by the board's
+  design. The first one follows the task's own patch, whose changes are as irregular as the task, so their pattern says
+  which change is which, as the strobes' did. The second flips with every frame: too regular to find the place by, and
+  good for the rate once the first has found it.
+- **Waveform against waveform,** each crossing timed between its samples. Never against the digital edges on P0.30 and
+  P0.31: the waveforms come through the booth hub about 186 us after the light, the edges about 4.5 us after it
+  (calculated, not measured).
+- **It needs the board and the hub to have power.** With both off nothing but the recording's start time relates the
+  two, and the Intan is left out and named, as now. A session that stimulates also shares the trigger, which serves as
+  a check.
+- **The strobe count as a second witness goes.** Every session has the NI's own record of the codes, which is stronger.
+- **Built** before the first session with the Intan, on synthetic recordings with the task patch's real timing. Whether
+  the pattern is dense enough for the present matcher, which was built for bursts of strobes, is measured first.
+
 ## 2. Reading
 
 As in the earlier design's section 4: one recording per segment, in µV, with the sites that were recorded. Added:
