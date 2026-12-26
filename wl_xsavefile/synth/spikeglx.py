@@ -239,6 +239,24 @@ def _wave(recipe: SessionRecipe, stream: str, n_samples: int, fs: float, clock_r
     return high
 
 
+#: The bit of the SY word that marks a sample the hardware missed (`ephys/gaps.py`).
+_MISSED_BIT = 11
+
+
+def _fill(data: np.ndarray, recipe: SessionRecipe, index: int, fs: float) -> None:
+    """Fill what `imec<index>` missed (`probe_fills`) in one of its files, `data`, SY last, as SpikeGLX does: every
+    channel nought, and in SY the missed bit and the flags of the samples on both sides, the wave high only where it is
+    high on both (its `STATBRIDGE`). The LF file loses the samples that fall in the AP file's stretch."""
+    clock_rate, step = _probe_rate(recipe, index), round(recipe.ap_sample_rate_hz / fs)
+    for stream, start_s, stop_s in recipe.probe_fills:
+        if stream != f"imec{index}":
+            continue
+        first, last = (-(-round(at_s * clock_rate * recipe.ap_sample_rate_hz) // step) for at_s in (start_s, stop_s))
+        around = [int(data[k, -1]) for k in (first - 1, last) if 0 <= k < len(data)] or [0]
+        data[first:last, :-1] = 0
+        data[first:last, -1] = 1 << _MISSED_BIT | min(around)
+
+
 def write_spikeglx(
     dir_path: Path, recipe: SessionRecipe, truth: GroundTruth, drift_ppm: float = 0.0
 ) -> Path:
@@ -277,6 +295,7 @@ def write_spikeglx(
     # expects the column and reshaping breaks without it. It holds the shared
     # wave, or zero, and never the barcode, which spec section 4.5 puts on NI.
     data[:, -1] = _wave(recipe, "imec0", n_samples, fs, clock_rate) * (1 << PROBE_WAVE_BIT)
+    _fill(data, recipe, 0, fs)
 
     bin_path = dir_path / f"{recipe.session_id}_imec0.ap.bin"
     data.astype(np.int16).tofile(bin_path)
@@ -340,6 +359,7 @@ def _write_lf(dir_path: Path, recipe: SessionRecipe, truth: GroundTruth, drift_p
 
     data /= LF_UV_PER_BIT
     data[:, -1] = _wave(recipe, "imec0", n_samples, fs, clock_rate) * (1 << PROBE_WAVE_BIT)
+    _fill(data, recipe, 0, fs)
     bin_path = dir_path / f"{recipe.session_id}_imec0.lf.bin"
     data.astype(np.int16).tofile(bin_path)
     bin_path.with_suffix(".meta").write_text(
@@ -364,6 +384,7 @@ def _write_quiet_probe(dir_path: Path, recipe: SessionRecipe, probe: ProbeSpec, 
         data = np.zeros((n_samples, n_channels), dtype=np.float64)
         data[:, :-1] = rng.normal(0.0, NOISE_UV / uv_per_bit, (n_samples, n_channels - 1))
         data[:, -1] = _wave(recipe, f"imec{index}", n_samples, fs, clock_rate) * (1 << PROBE_WAVE_BIT)
+        _fill(data, recipe, index, fs)
         bin_path = dir_path / f"{recipe.session_id}_imec{index}.{band}.bin"
         data.astype(np.int16).tofile(bin_path)
         bin_path.with_suffix(".meta").write_text(

@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from wl_xsavefile.ephys.gaps import filled, shortest
 from wl_xsavefile.ephys.params import PreprocessingApParams, PreprocessingLfParams, built
 
 if TYPE_CHECKING:
@@ -31,6 +32,8 @@ if TYPE_CHECKING:
 #: Samples read on each side of a stretch to align it. More in the LF band, whose field is far higher than its noise;
 #: at 2500 Hz they are two seconds, and cheap.
 _SHIFT_MARGIN_AP, _SHIFT_MARGIN_LF = 3000, 5000
+#: How far a stretch that bad channels are looked for in stays from a gap, whose step the filters spread.
+_CLEAR_OF_A_GAP_S = 0.02
 #: Periods of the high-pass read on each side to filter it. SpikeInterface takes 5.
 _HIGHPASS_MARGIN_PERIODS = 10
 #: A channel that moves by less than this (uV) over a stretch is flat: no converter has a step as small.
@@ -43,6 +46,10 @@ _BAD = ("dead", "noise")
 
 class TooShort(ValueError):
     """A segment shorter than one stretch, too short to say which channels are bad."""
+
+
+class NothingRecorded(ValueError):
+    """A segment without one stretch free of missed samples."""
 
 
 class NoSites(ValueError):
@@ -75,6 +82,9 @@ def find_labels(recording: BaseRecording, params: PreprocessingApParams | Prepro
     most often: "dead", "noise" or "out", the first of them in a tie. A person's labels (`params.labels`) stand over
     what was found.
 
+    A stretch that meets samples the probe missed (`ephys/gaps.py`) moves to the nearest place without any in its share
+    of the segment, and is dropped where there is none.
+
     The AP band is judged after its high-pass. The LF band is judged as it is, since that is the signal kept: where the
     field turns over along the probe, sites above may be labelled "out" that are in the brain. In the LF chain nothing
     follows from that label but that a dead channel among them is not interpolated."""
@@ -90,7 +100,13 @@ def find_labels(recording: BaseRecording, params: PreprocessingApParams | Prepro
                        f"{params.stretch_s:g} s")
     count = min(params.n_stretches, n_samples // length)
     # Each in the middle of its share of the segment, so away from the ends, where filters have nothing to go on.
-    starts = [round((k + 0.5) * n_samples / count - length / 2) for k in range(count)]
+    middles = [round((k + 0.5) * n_samples / count - length / 2) for k in range(count)]
+    placed = [_clear_of_gaps(recording, middle, length, k * n_samples // count, (k + 1) * n_samples // count)
+              for k, middle in enumerate(middles)]
+    starts = [start for start in placed if start is not None]
+    if not starts:
+        raise NothingRecorded(f"the probe missed samples all through the segment, so there is no stretch of "
+                              f"{params.stretch_s:g} s to find bad channels in")
     order, back = order_channels_by_depth(recording, dimensions=("x", "y"))
     conditioned = _conditioned(recording, params)
     votes = []
@@ -109,6 +125,25 @@ def find_labels(recording: BaseRecording, params: PreprocessingApParams | Prepro
     if bad.any() and not bad.all():
         interpolated[bad] = _weights(recording, bad).any(axis=0)
     return Labels(recording.channel_ids.tolist(), label, interpolated.tolist())
+
+
+def _clear_of_gaps(recording: BaseRecording, start: int, length: int, first: int, last: int) -> int | None:
+    """The start nearest to `start` of a stretch in `[first, last)` that stays clear of every gap, or None."""
+    clear, n_samples = round(_CLEAR_OF_A_GAP_S * recording.get_sampling_frequency()), recording.get_num_samples()
+    fewest = shortest(recording.get_num_channels())
+    # Far enough to know a gap of which one sample is too near.
+    beside = clear + fewest
+
+    def gaps(begin: int, end: int) -> np.ndarray:
+        return filled(recording, fewest, max(begin - beside, 0), min(end + beside, n_samples))
+
+    if not len(gaps(start, start + length)):
+        return start
+    # The whole share is read only now. A gap just far enough away gives `start` itself.
+    met = gaps(first, last)
+    places = [at for at in (*(met[:, 0] - clear - length), *(met[:, 1] + clear)) if first <= at <= last - length]
+    free = [int(at) for at in places if np.all((met[:, 1] + clear <= at) | (met[:, 0] - clear >= at + length))]
+    return min(free, key=lambda at: abs(at - start), default=None)
 
 
 def _judged(traces: np.ndarray, rate_hz: float, params: PreprocessingApParams | PreprocessingLfParams) -> np.ndarray:

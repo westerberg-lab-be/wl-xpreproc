@@ -12,7 +12,7 @@ from scipy.signal import butter, resample, sosfilt
 from spikeinterface.core import NumpyRecording
 
 from tests.ephys.recorded_run import AP_BIT_UV, write_run
-from wl_xsavefile.ephys.chain import Labels, NoSites, NothingLeft, TooShort, filtered, find_labels
+from wl_xsavefile.ephys.chain import Labels, NoSites, NothingLeft, NothingRecorded, TooShort, filtered, find_labels
 from wl_xsavefile.ephys.params import NotBuilt, PreprocessingApParams, PreprocessingLfParams
 from wl_xsavefile.ephys.reader import open_probe
 
@@ -166,7 +166,9 @@ def test_stretches_are_spread_evenly_and_never_overlap(monkeypatch, seconds, str
 
     class Watched(NumpyRecording):
         def get_traces(self, start_frame=None, end_frame=None, **said):
-            read.append((start_frame, end_frame))
+            # Gaps are looked for on a few channels.
+            if said.get("channel_ids") is None:
+                read.append((start_frame, end_frame))
             return super().get_traces(start_frame=start_frame, end_frame=end_frame, **said)
 
     monkeypatch.setattr("wl_xsavefile.ephys.chain._conditioned", lambda recording, params: recording)
@@ -182,6 +184,70 @@ def test_stretches_are_spread_evenly_and_never_overlap(monkeypatch, seconds, str
     assert abs(starts[0] - (len(uv) - ends[-1])) <= 1
 
 
+@BANDS
+def test_a_recording_with_40_gaps_keeps_its_labels(rate_hz, params):
+    """Filled with zeros where channels stand 1 mV off nought, one of them in each stretch the labels are taken from.
+    A gap is a step of that size on every channel."""
+    uv = np.rint(_planted(rate_hz, 20) + np.resize([1000.0, -1000.0, 700.0], N))
+    without = find_labels(_recording(uv, rate_hz), params)
+    for at_s in np.linspace(0.25, 19.5, 40):
+        uv[round(at_s * rate_hz):round((at_s + 0.02) * rate_hz)] = 0
+    for at_s in 2 * np.arange(10) + 1.0:
+        uv[round((at_s - 0.01) * rate_hz):round((at_s + 0.01) * rate_hz)] = 0
+    assert find_labels(_recording(uv, rate_hz), params.model_copy(update={"stretch_s": 0.3})) == without
+    assert _by_label(without) == {"dead": DEAD, "noise": NOISY, "out": TOP}
+
+
+def _stretches(monkeypatch, uv, params=AP) -> list[tuple[int, int]]:
+    """What `find_labels` judged, in samples."""
+    from wl_xsavefile.ephys import chain
+
+    judged = []
+
+    class Watched:
+        def __init__(self, recording):
+            self.recording = recording
+
+        def get_traces(self, start_frame, end_frame):
+            judged.append((start_frame, end_frame))
+            return self.recording.get_traces(start_frame=start_frame, end_frame=end_frame)
+
+    conditioned = chain._conditioned
+    with monkeypatch.context() as patched:
+        patched.setattr(chain, "_conditioned", lambda *args: Watched(conditioned(*args)))
+        find_labels(_recording(uv, AP_HZ), params)
+    return judged
+
+
+def test_a_stretch_that_meets_a_gap_moves_to_the_nearest_place_without_one(monkeypatch):
+    """Clear of the gap by 20 ms, which its step reaches into the filters, and never into the next stretch's share. One
+    with no such place is dropped, and the others stay where they are."""
+    params = AP.model_copy(update={"n_stretches": 4, "stretch_s": 0.5})
+    uv = _brain(AP_HZ, 8, n=24)
+    plain = _stretches(monkeypatch, uv, params)
+    assert plain == [(22_500 + 60_000 * k, 37_500 + 60_000 * k) for k in range(4)]
+    # In the first share the nearer side is after the gap, in the second before it, and the third has no half second.
+    uv[23_000:23_100] = uv[97_000:97_300] = 0
+    for at in range(120_000, 180_000, 12_000):
+        uv[at:at + 10] = 0
+    guard = 600
+    assert _stretches(monkeypatch, uv, params) == [
+        (23_100 + guard, 38_100 + guard), (82_000 - guard, 97_000 - guard), plain[3]]
+    # Near enough to reach into it, though not in it.
+    uv = _brain(AP_HZ, 8, n=24)
+    uv[37_500 + guard - 1:37_500 + guard + 50] = 0
+    uv[82_500 - guard - 50:82_500 - guard] = 0
+    assert _stretches(monkeypatch, uv, params) == [(22_499, 37_499), *plain[1:]]
+
+
+def test_a_recording_with_no_stretch_free_of_gaps_is_named():
+    uv = _brain(AP_HZ, 3)
+    uv[::AP_HZ // 2] = 0
+    for nothing in (uv, np.zeros((2 * AP_HZ, N))):
+        with pytest.raises(NothingRecorded, match="1 s"):
+            find_labels(_recording(nothing, AP_HZ), AP)
+
+
 def test_a_segment_too_short_to_judge_is_named():
     with pytest.raises(TooShort, match=r"0\.9.* s"):
         find_labels(_recording(_brain(AP_HZ, 0.9), AP_HZ), AP)
@@ -195,9 +261,9 @@ def test_a_recording_without_sites_is_named():
 
 
 def test_a_flat_probe_is_dead_and_nothing_can_be_made_of_it():
-    """Compared with a probe that is all nought, no channel is unlike it: each would be labelled good."""
-    recording = _recording(np.zeros((2 * AP_HZ, N)), AP_HZ)
-    labels = find_labels(recording, AP)
+    """Compared with a probe whose channels all stand still, no channel is unlike it: each would be labelled good."""
+    recording = _recording(np.full((2 * AP_HZ, N), 7.0), AP_HZ)
+    labels = find_labels(recording, AP.model_copy(update={"n_stretches": 2, "stretch_s": 0.5}))
     assert set(labels.label) == {"dead"}
     with pytest.raises(NothingLeft):
         filtered(recording, AP, labels)

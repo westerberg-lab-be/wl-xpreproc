@@ -491,6 +491,11 @@ class SessionRecipe(BaseModel):
     # None by default: no wave, every probe on the NI card's clock, and every
     # existing profile byte-identical.
     sync_wave: SyncWaveSpec | None = None
+    # `(stream, from, to)`: stretches that probe missed, which SpikeGLX fills
+    # with zeros in both its files (`ephys/gaps.py`). Seconds of the NI file,
+    # before any restart cuts it. Empty by default, so every existing profile
+    # is byte-identical.
+    probe_fills: tuple[tuple[str, float, float], ...] = ()
     # The sync box restarting mid-session; None by default, so every existing
     # profile is byte-identical.
     syncbox_restart: SyncBoxRestartSpec | None = None
@@ -795,6 +800,12 @@ class SessionRecipe(BaseModel):
             if named - streams:
                 raise ValueError(f"sync_wave names {sorted(named - streams)}, and the run's streams are "
                                  f"{sorted(streams)}")
+        probes = {f"imec{index}" for index in range(len(self.probes()))} if "spikeglx" in self.systems else set()
+        for stream, start_s, stop_s in self.probe_fills:
+            if stream not in probes:
+                raise ValueError(f"probe_fills names {stream}, and the run's probes are {sorted(probes)}")
+            if not 0 <= start_s < stop_s:
+                raise ValueError(f"probe_fills has a stretch of {stream} from {start_s} to {stop_s} s")
         for block in self.unclosed_blocks:
             if not 1 <= block <= len(self.blocks):
                 raise ValueError(f"unclosed_blocks names block {block}, and the session has {len(self.blocks)}")
