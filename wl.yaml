@@ -177,7 +177,8 @@ status:
     the frozen results to wl.works (POST /jobs with domain behaviour, GET
     /behaviour/results; docs/handoffs/2026-12-07-behaviour-job.md).
     What is on which tape is recorded, written twice and read back, on a
-    folder until the drive is bought (8fd9ca30; docs/ops/tapes.md).
+    folder until the drive is bought, and comes back on request (8fd9ca30,
+    b2d9da30; docs/ops/tapes.md).
     Fine-tuning U'n'Eye waits for hand-labelled lab data.
     Done: the behaviour job. Before it,
     automatic reclamation (d0cb211). Before it,
@@ -402,8 +403,9 @@ status:
   # Was `7c171fe0` until the eye maps' merge `59cdf7fe` on 2026-12-25.
   # Was `59cdf7fe` until the merge of wl-xgameover's name `88af14a9` on 2026-12-25.
   # Was `88af14a9` until the tape record's merge `8fd9ca30` on 2026-12-25.
+  # Was `8fd9ca30` until layout 7's and restoring's merges `b2d9da30` on 2026-12-25.
   # Quoted: an all-digit SHA is otherwise read by YAML as an integer.
-  describes: "8fd9ca30"
+  describes: "b2d9da30"
 
 learnings:
   - at: docs/learnings.md
