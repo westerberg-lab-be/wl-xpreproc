@@ -91,9 +91,9 @@ def test_an_index_this_software_does_not_know_is_refused(pair, shelf, prefix, mo
     pair()
     with pytest.raises(Disagrees, match="no whole index"):
         rebuild(shelf, prefix=prefix)
-    monkeypatch.setattr(cartridge, "INDEX_SCHEMA", "wlxsf-tape-index/2")
+    monkeypatch.setattr(cartridge, "INDEX_SCHEMA", "wlxsf-tape-index/99")
     cartridge.write_index(shelf.mount(), {"label": "WL0001A"})
-    with pytest.raises(Disagrees, match="index/2"):
+    with pytest.raises(Disagrees, match="index/99"):
         rebuild(shelf, prefix=prefix)
 
 
@@ -186,3 +186,23 @@ def test_a_bad_file_on_the_partner_is_named_and_no_longer_a_copy(pair, nas, shel
         swap(label)
         run.write_loaded(shelf, nas.root, {}, prefix=prefix)
     assert _safe(bad, prefix)
+
+
+def test_a_rebuild_has_removals_and_releases_and_switches_leaving_off(two_pairs, tape, shelf, swap, prefix):
+    from wl_xsavefile.tape import leaving
+
+    made, _ = two_pairs
+    owner = f"{made[0]['subject']} @ {made[0]['session_datetime']:%Y-%m-%d %H:%M:%S}"
+    of = {"kind": "archive", "owner": owner, "version": made[0]["digest"]}
+    leaving.release(owner, made[0]["digest"], "age", request_id="r-1", prefix=prefix)
+    tape.NasRemoval.insert1({**of, "happened_at": run.now_utc(), "n_bytes": 5, "released": "age"})
+    before = [table.to_dicts() for table in (tape.NasRelease, tape.NasRemoval)]
+    swap("WL0002B")
+    assert run.write_index(shelf, "WL0002B", prefix) is None
+    leaving.switch("archive", True, prefix=prefix)
+    _forget(tape)
+    for table in (tape.NasRelease, tape.NasRemoval):
+        table().delete_quick()
+    assert rebuild(shelf, prefix=prefix).releases == [f"`age` of {owner}"]
+    assert [table.to_dicts() for table in (tape.NasRelease, tape.NasRemoval)] == before
+    assert leaving.on_since("archive", prefix=prefix) is None

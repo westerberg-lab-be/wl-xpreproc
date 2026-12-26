@@ -6,6 +6,8 @@ when it was written, and the files of its own sets
 other one its lists of files. What is added never contradicts what is there:
 a disagreement refuses the whole cartridge.
 
+**It switches leaving the NAS off** (`tape/leaving.py`).
+
 **Holds are only told, never entered**: the index leaves out who held and
 why, and a hold is a person's (design spec
 `2026-12-25-storage-and-tape-design.md`, section 10).
@@ -32,6 +34,7 @@ class Rebuilt:
     without_files: list[int] = field(default_factory=list)
     load_for_files: list[str] = field(default_factory=list)
     holds: list[list[str]] = field(default_factory=list)
+    releases: list[str] = field(default_factory=list)  # in force on the cartridge
     written_at: str = ""
 
 
@@ -56,9 +59,13 @@ def _rows(tape, index: dict) -> list[tuple[type, tuple[str, ...], list[dict]]]:
             checks += [_moments({**key, **check}, "checked_at") for check in copy["checks"]]
         sets.append(row)
     copy_key = ("set_id", "label", "attempt")
+    version = ("kind", "owner", "version")
+    releases, removals = ([_moments(row, "happened_at") for row in index[name]] for name in ("releases", "removals"))
     return [(tape.Cartridge, ("label",), cartridges), (tape.CartridgeChange, ("label", "changed_at"), changes),
             (tape.TapeSet, ("set_id",), sets), (tape.TapeSet.File, ("set_id", "file_no"), files),
-            (tape.TapeCopy, copy_key, copies), (tape.TapeCheck, (*copy_key, "checked_at"), checks)]
+            (tape.TapeCopy, copy_key, copies), (tape.TapeCheck, (*copy_key, "checked_at"), checks),
+            (tape.NasRelease, (*version, "line", "happened_at"), releases),
+            (tape.NasRemoval, (*version, "happened_at"), removals)]
 
 
 def rebuild(drive: Drive, *, prefix: str = DEFAULT_PREFIX) -> Rebuilt:
@@ -66,6 +73,7 @@ def rebuild(drive: Drive, *, prefix: str = DEFAULT_PREFIX) -> Rebuilt:
     import datajoint as dj
 
     from wl_xsavefile.schema import tape
+    from wl_xsavefile.tape import leaving
 
     tape.activate(prefix=prefix)
     label = read_label(drive.mount())
@@ -76,6 +84,10 @@ def rebuild(drive: Drive, *, prefix: str = DEFAULT_PREFIX) -> Rebuilt:
         raise Disagrees(f"its index is of {index['label']}, as {index['schema']}; this software reads {INDEX_SCHEMA} "
                         f"of {label.label}")
     found = Rebuilt(label=label.label, holds=index["holds"], written_at=index["written_at"])
+    lines = {}
+    for row in sorted(index["releases"], key=lambda row: row["happened_at"]):
+        lines[(row["owner"], row["line"])] = row["released"]
+    found.releases = [f"`{line}` of {owner}" for (owner, line), released in sorted(lines.items()) if released]
     # One transaction: a refusal halfway takes everything back.
     with dj.conn().transaction:
         known = {(row["kind"], row["owner"], row["version"]): row["set_id"] for row in tape.TapeSet.to_dicts()}
@@ -107,6 +119,11 @@ def rebuild(drive: Drive, *, prefix: str = DEFAULT_PREFIX) -> Rebuilt:
                                     "record than on the cartridge")
             table.insert(new)
             found.added += len(new)
+        # Holds and marks newer than the cartridge are not known any more, so
+        # nothing leaves the NAS until a person has looked.
+        for kind in leaving.KINDS:
+            if leaving.on_since(kind, prefix=prefix) is not None:
+                leaving.switch(kind, False, reason="rebuilt", prefix=prefix)
     with_files = set(tape.TapeSet.File.to_arrays("set_id").tolist())
     found.without_files = [int(n) for n in sorted(tape.TapeSet.to_arrays("set_id")) if n not in with_files]
     if found.without_files:

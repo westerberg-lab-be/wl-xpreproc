@@ -143,7 +143,7 @@ def new_pair(drive: Drive, kind: str, *, prefix: str = DEFAULT_PREFIX) -> tuple[
 
 def _index(label: str, prefix: str) -> dict:
     """What a cartridge's index says: all sets and copies, with the files of
-    its own, and every hold. Who held and in what words stays out: nobody
+    its own, every hold, and what a person released and what left the NAS. Who held and in what words stays out: nobody
     can take it off a cartridge again."""
     import collections
 
@@ -173,7 +173,9 @@ def _index(label: str, prefix: str) -> dict:
             elsewhere.append(one)
     holds = [[row["subject"], text(row["session_datetime"]), text(row["held_at"]), row["verdict"]]
              for row in archive.ReclamationHold.to_dicts(order_by=["subject", "session_datetime", "held_at"])]
-    return {"label": label, "sets": own, "elsewhere": elsewhere, "holds": holds,
+    decided = {name: [{**row, "happened_at": text(row["happened_at"])} for row in table.to_dicts(order_by="KEY")]
+               for name, table in (("releases", tape.NasRelease), ("removals", tape.NasRemoval))}
+    return {"label": label, "sets": own, "elsewhere": elsewhere, "holds": holds, **decided,
             "cartridges": [{**row, "made_at": text(row["made_at"]), "ours": bool(row["ours"]),
                             "changes": changes[row["label"]]} for row in tape.Cartridge.to_dicts(order_by="label")]}
 

@@ -211,6 +211,7 @@ both copies checked.
   scratch and the NAS; a release for one is not a release for the other.
 - **What stays on the NAS for good:** the NWB files, eye measurements and outlines, body points and movement, and the
   very small video: about 20 TB a year, NWB files not counted. **[my call]**
+- **A kiosk folder's leftovers stay on the NAS too [my call]** (part 3): they are tiny, and belong to no one session.
 - **At most five sessions a pass**, the oldest first, as scratch is freed today.
 - **Nothing is deleted to make room.** If the NAS fills, landing pauses with a warning, as scratch does today.
 - **When something stays too long** (a mark missing for a week after it was due), the daily report and wl.works name the
@@ -252,6 +253,7 @@ New tables, all here. No name of a person in any of them: a request carries wl.w
 | `TapeCopy` | what set of which session or kiosk folder, its digest, on which cartridge, size, written, last checked, result |
 | `TapeFile` | each file of a copy with its checksum |
 | `NasRemoval` | what left the NAS, when, why |
+| `NasSwitch`, `NasListing`, `NasRefusal` | whether anything leaves by itself; what was put on the week's list, and taken off it; a removal that was refused |
 | `RestoreRequest` | id, session, set, state, code, until when |
 | `VideoLevel` | the setting as read, where from, a later raise, and the suggestion's outcome |
 | `NasRelease` | which line a person released, for which set |

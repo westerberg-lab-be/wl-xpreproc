@@ -1048,6 +1048,25 @@ def _auto_reclaim_stage(nas_root: Path | None, *, enabled: bool, prefix: str) ->
     return None, []
 
 
+def _leave_nas_stage(nas_root: Path | None, nwb_shares: list, *, prefix: str) -> tuple[int | None, list[str]]:
+    """What leaves the NAS (`tape/leaving.py::leave`; design spec
+    `2026-12-25-storage-and-tape-design.md` section 7): it keeps the list of
+    what leaves within the week, and removes something only while a person
+    has it switched on (`wlxsf nas switch`). Returns how many sessions left
+    (None without the NAS) and its error lines; a failure is an error line,
+    never an exception out of the pass."""
+    if nas_root is None:
+        return None, []
+    from wl_xsavefile.tape.leaving import leave
+
+    try:
+        done = leave(nas_root, {share.name: Path(share.mount) for share in nwb_shares if share is not None},
+                     prefix=prefix)
+    except Exception as error:  # noqa: BLE001 -- a failing stage must not stop the others
+        return 0, [f"leaving the NAS: {type(error).__name__}: {error}"]
+    return len(done.removed), [f"leaving the NAS: {problem}" for problem in done.problems]
+
+
 def run_once(
     prefix: str = DEFAULT_PREFIX,
     nas_root: Path | None = None,
@@ -1309,6 +1328,9 @@ def run_once(
 
     auto_reclaimed, reclaim_errors = _auto_reclaim_stage(nas_root, enabled=auto_reclaim, prefix=prefix)
     errors.extend(reclaim_errors)
+    # After scratch, because a session leaves the NAS only once that is free.
+    nas_left, leaving_errors = _leave_nas_stage(nas_root, [nwb_slow, nwb_fast], prefix=prefix)
+    errors.extend(leaving_errors)
 
     # Behaviour (design spec `2026-12-07-behaviour-job-design.md` section
     # 5.1): after placement, so a job reads the file where it is now, and
@@ -1348,6 +1370,8 @@ def run_once(
         "nwb_corrected": nwb_corrected,
         # Sessions freed by `--auto-reclaim` this pass; None when it is off.
         "auto_reclaimed": auto_reclaimed,
+        # Sessions whose raw data left the NAS this pass; None without a NAS.
+        "nas_left": nas_left,
         # Behaviour results written this pass, and auto jobs queued; None
         # without the behaviour root, and queued None without --auto-analyse.
         "behaviour": behaviour_written,

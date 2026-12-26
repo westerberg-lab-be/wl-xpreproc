@@ -1,9 +1,9 @@
 # Tapes: writing, and getting data back
 
-**State, 2026-12-25:** the record, writing, checking and restoring are built and tested on folders that stand in for a
-drive. The real drive, requests from wl.works, and freeing the NAS are later parts
-([design](../superpowers/specs/2026-12-25-storage-and-tape-design.md), section 14). **Nothing here deletes anything from
-the NAS.**
+**State, 2026-12-25:** the record, writing, checking, restoring and leaving the NAS are built and tested on folders that
+stand in for a drive. The real drive and requests from wl.works are later parts
+([design](../superpowers/specs/2026-12-25-storage-and-tape-design.md), section 14). **Nothing is deleted from the NAS
+until a person switches that on**, and it cannot be switched on before real cartridges are in the record.
 
 Every session goes on two cartridges, `WL0001A` and `WL0001B`, that hold the same. A session counts as **on tape** only
 when both copies were read back whole.
@@ -33,8 +33,36 @@ command typed wrong; 3 another cartridge is wanted, named in the line `next:`.
 the NAS is written over: what is in the way is moved aside, as `….aside-…`, and named. It is damaged or an older version,
 but compare it with what came back before you delete it by hand. Whatever is newer than the tape stays where it is. A session that was freed from scratch comes back in two steps: `tape restore` to the NAS, then `wlxsf rehydrate`.
 
-**For agents:** do not run `tape ask` or `tape restore` unless a lab member asked for it. Prepare the command, and let
-them decide. Who asked is not in this record: until wl.works sends the requests, it is known only as "by command".
+## Leaving the NAS
+
+A session's raw archive leaves the NAS by itself when it is a month old, two checked tapes hold exactly that version,
+its scratch copy is freed, its timing is resolved, its NWB file is published and on tape, nobody holds it or asked for
+it, and it was on the list for a week. NWB files stay, and so do a kiosk folder's leftovers. The daemon looks on every
+pass, and removes at most five sessions.
+
+| You want to | Command |
+|---|---|
+| See what leaves this week, and what is stuck and why | `wlxsf nas status --nas-root … --nwb-share …`, or the daily report |
+| Keep a session | `wlxsf hold`, as for scratch |
+| Switch it on, or off | `wlxsf nas switch on --confirm on`, `wlxsf nas switch off`. On, everything first waits a week |
+| Let one go although its timing is tier D, it will never have an NWB file, or it is younger than a month | `wlxsf nas release SUBJECT START --line timing`, or `nwb`, or `age`; `--take-back` undoes it |
+
+One whose removal was refused (its files are not what is on tape, or something lies in the way) is tried again a day
+later, and is in the daily report until it is settled. The report also names what is off the NAS with fewer than two
+good tapes: copy that one first.
+
+**After an ordinary database backup was restored**, run `wlxsf nas switch off` before anything else: the backup knows
+no hold, release or lost tape since it was made.
+
+A `force` for scratch is no release here. What was restored stays two weeks, and then leaves again. After
+`wlxsf tape rebuild` it is off. A line `its deletion was cut short` names a folder to remove by hand: that session is on
+tape, and the record says so.
+
+**Before it is switched on the first time**, send one session all the way on the real drive, and read a cartridge on
+another machine without this software (the design's section 13).
+
+**For agents:** never run `nas switch on` or `nas release`; only a lab member decides that. Do not run `tape ask` or
+`tape restore` unless a lab member asked for it. Prepare the command, and let them decide. Who asked is not in this record: until wl.works sends the requests, it is known only as "by command".
 
 **What you may see**
 

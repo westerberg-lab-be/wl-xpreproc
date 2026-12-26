@@ -25,7 +25,7 @@ _LABEL_PART = "wlxsf-cartridge.part"
 INDEX_DIR = "index"
 SETS_DIR = "sets"
 LABEL_SCHEMA = "wlxsf-cartridge/1"
-INDEX_SCHEMA = "wlxsf-tape-index/1"
+INDEX_SCHEMA = "wlxsf-tape-index/2"
 SIDES = "ABCDEF"  # A and B at first; C on for a replacement of either
 
 
