@@ -170,9 +170,9 @@ status:
     The daemon frees a session's scratch copy once it is safe, opt-in
     (d0cb211; docs/handoffs/2026-12-06-auto-reclaim.md). Renamed from
     wl-preproc to wl-xpreproc on 2026-12-06, and to wl-xsavefile on
-    2026-12-24 (import wl_xsavefile, command wlxsf, prefix wlxsf_; the
-    imports wl_preproc and wl_xpreproc stay as aliases until wl-orchestrator
-    says they go; docs/handoffs/2026-12-24-rename-xsavefile.md).
+    2026-12-24 (import wl_xsavefile, command wlxsf, prefix wlxsf_;
+    docs/handoffs/2026-12-24-rename-xsavefile.md). The older imports,
+    wl_preproc and wl_xpreproc, are gone since no project uses them.
     The behaviour job runs wl-xgameover's wlxgo on canonical NWB files and serves
     the frozen results to wl.works (POST /jobs with domain behaviour, GET
     /behaviour/results; docs/handoffs/2026-12-07-behaviour-job.md).

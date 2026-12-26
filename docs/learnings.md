@@ -342,6 +342,9 @@ the real modules never look up.
   suite could not have shown it.
 - **Rule:** before landing a rename, have every repository that uses the package run its tests on the branch. Search
   them for the name as text (paths, `sys.modules`, `monkeypatch`), not only for imports.
+- **Before removing an alias, search for the bare name, not for imports.** `pytest.importorskip("wl_xpreproc.events.rigtrials")`
+  was left in wl-xcon's tests after two searches for import lines, by two sessions, had found nothing. Without the alias it
+  would have skipped, silently (2026-12-25). Use `git grep -w`; `git grep -E` has no `\b` and finds nothing.
 
 ## A name is also in the sentences
 
