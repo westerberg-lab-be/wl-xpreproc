@@ -1,13 +1,15 @@
 # Neural signals without a graphics card: reading recordings, LFP and MUA
 
-**Status:** draft for the owner's approval. Nothing is built.
+**Status:** approved by the owner on 2026-12-25: "Approve but 1 kHz for the mua. And I assume we will do spike sorting as
+a next step." The median is taken off before the MUA (section 4), also the owner's choice. Spike sorting is the next
+piece after this one; it needs the server with a graphics card.
 
 The owner ruled on 2026-12-23 that this half of Phase 2b comes before the containers and before the server: reading
 recordings, filtering, LFP and MUA. Spike sorting, quality measures and stimulation artifacts stay where they were.
 
 **What stands and is not repeated here:** `2026-08-26-phase-2b2-reader-and-chain-design.md`, sections 4, 5 and 8 (the
 reader, the order of the steps, where parameters and bad channels are recorded), and the parent design's section 8.1.1
-(500 Hz for everything continuous). This document adds what was missing, and corrects one mistake.
+(500 Hz for everything continuous; the MUA is now 1 kHz). This document adds what was missing, and corrects one mistake.
 
 ## 1. The mistake: a probe has a clock of its own
 
@@ -93,17 +95,19 @@ Bad channels are found once per probe and segment, on ten stretches of a second 
 |---|---|---|
 | From | the LF band (Neuropixels 1.0); else the wide band | the wide band after section 3 |
 | Reference | none | the median, before rectifying |
-| Steps | low-pass 200 Hz, keep one sample in n | band 500 to 5000 Hz, rectify, low-pass 200 Hz, keep one in n |
-| Kept at | 500 Hz | 500 Hz |
+| Steps | low-pass 200 Hz, keep one sample in n | band 500 to 5000 Hz, rectify, low-pass 400 Hz, keep one in n |
+| Kept at | 500 Hz | 1 kHz |
 
+- **The MUA's low-pass is 400 Hz**, the same part of its rate as the LFP's 200 Hz is of 500. At 200 Hz the higher rate
+  would hold nothing more. *My call.*
 - **Filters run forward and backward**, so they add no delay. Each stretch is read with a margin, so that a block's
   edge is no filter's edge. At the start and end of a segment there is no margin: that half second is marked.
 - **The MUA has the median taken off** because chewing, licking and the reward pump reach all sites of a head-fixed
   animal alike. Spikes of different neurons do not line up at 30 kHz, so little of the wanted signal is in the median.
-  It is a parameter, and the file states it. *My call.*
+  It is a parameter, and the file states it. The owner's choice, 2026-12-25.
 - **Samples stay the probe's own, and each has its time.** Taking one in n leaves a rate that is 500 Hz only to some
   parts per million. The file gives each sample its session time (section 1). Nothing is interpolated in time. That
-  is 4 KB a second a probe, one column for both signals.
+  is 12 KB a second a probe, a column for each signal.
 - **Whole numbers with a scale.** 16-bit, scaled per probe so that nothing clips and a step is far below the noise.
 - **MUA's source is still to be cited**: Supèr & Roelfsema (2005) is the parent design's suggestion. It is read before
   the numbers in the table are written into code.
@@ -119,8 +123,9 @@ Bad channels are found once per probe and segment, on ten stretches of a second 
 - **Intan** goes the same way, with one difference: a session with stimulation gets neither signal until artifacts are
   removed (piece 2b-4). It says so, and is not silently spoilt.
 
-**Size:** 384 sites, two signals, 500 Hz, 16-bit: 2.8 GB an hour a probe before compression. For the first year's two
-rigs, 20 hours each a week and four probes, about 440 GB a week and 22 TB a year. This stays online for good, and
+**Size:** 384 sites, 16-bit, LFP at 500 Hz and MUA at 1 kHz: 4.1 GB an hour a probe before compression. For the first year's
+two rigs, 20 hours each a week and four probes, about 660 GB a week and 33 TB in 50 weeks. The owner was shown 22 TB,
+for 500 Hz. This stays online for good, and
 section 11 of the storage design does not count it. How far it compresses is measured in the first task.
 
 **Time:** an hour of four probes is about 360 GB to read. The first task also measures how long that takes on this
@@ -148,5 +153,5 @@ Real recordings then confirm it: the bad channels, the median for MUA, and the w
 
 ## 8. Decided before, so not asked again
 
-500 Hz for both signals; no reference for LFP; bad channels interpolated and outside channels kept; nothing filtered is
+500 Hz for the LFP; no reference for LFP; bad channels interpolated and outside channels kept; nothing filtered is
 kept but these two signals. A project that needs 1 kHz makes its own from the archive with another parameter set.
