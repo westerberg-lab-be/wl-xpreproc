@@ -405,8 +405,9 @@ status:
   # Was `88af14a9` until the tape record's merge `8fd9ca30` on 2026-12-25.
   # Was `8fd9ca30` until layout 7's and restoring's merges `b2d9da30` on 2026-12-25.
   # Was `b2d9da30` until the NI lines' and storage part 3's merges `c954ff8e` on 2026-12-26.
+  # Was `c954ff8e` until the old names' removal and the probe clocks `4cc61cce` on 2026-12-26.
   # Quoted: an all-digit SHA is otherwise read by YAML as an integer.
-  describes: "c954ff8e"
+  describes: "4cc61cce"
 
 learnings:
   - at: docs/learnings.md
