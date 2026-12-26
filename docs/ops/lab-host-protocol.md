@@ -1187,6 +1187,11 @@ Authorization: Bearer <token>
     `nidq_missing`. The fifth is `probe_files_unread`, once, with `segment_id` null: the session's SpikeGLX folder
     holds probe files that no probe was read from (a lost `.ap.meta`, say), so its `probes` may be short of one. Such
     a session is never `not_needed`; the message names up to three of the files.
+    Two more, **with the probe clocks (2026-12-25)**, one for each probe of each SpikeGLX file, blocking nothing, with
+    the file in `segment_id` and the probe's stream (`imec0`) in the message: `probe_clock_uncertain` (the probe's clock
+    was not measured against the NI card's, so its times may be off by 0.3 s or more after 8 hours; the message says
+    why) and `probe_wave_interrupted` (it was measured, and the wave it is measured by was away for more than 60 s).
+    A demo, and a session this package generated, get neither.
     **The three new fields, by flag** (since 2026-11-28), so a person can be asked to say which gap of which edge
     without anyone reading the message: an edge flag (an edge that touches more than one gap, names a gap its time
     does not touch, names a run that is not measured, or falls inside a run) carries the position's `serial` and

@@ -456,3 +456,22 @@ wrote the reader wrote the file it reads.
   found that the board no longer sends the Intan a strobe (`docs/hardware-checks.md`, row 43).
 - **And:** SpikeGLX packs a digital line at the bit of its own number, however few lines are recorded. Both we and
   wl-sync had guessed that it packs from the first line recorded. Its source settles it in a minute.
+
+## A wave paired a whole period off looks perfect
+
+A probe and the NI card share a 1 Hz wave, and its edges are paired by time. When the wave first came 83 minutes into a
+recording, on clocks 200 ppm apart, the two were already a second out, so every edge was paired with its neighbour: every
+edge had a partner, the residual was below a sample, the rate was right, and the probe was a second off throughout.
+
+- **Cost:** none; asked about in review before the merge (2026-12-25), and then shown by a test.
+- **Rule:** a fit to something periodic needs one fact from outside the period, here that both files start together
+  (`timebase/sync_wave.py::build`). A small residual says nothing about which period it is.
+
+## A test run that waits for its turn tests what is there when it starts
+
+`labrun` can hold a run back for an hour, and it then reads the folder as it is at that moment: with the next task half
+written, or with a line that a mutation check has changed for a minute.
+
+- **Cost:** one queued run, stopped and started again (2026-12-25).
+- **Rule:** queue the run on a copy (`git clone` of the worktree, the uncommitted files laid over it), and run mutations
+  on another copy.

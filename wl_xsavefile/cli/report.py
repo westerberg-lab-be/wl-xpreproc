@@ -1563,19 +1563,22 @@ def _eye_holds(prefix: str = DEFAULT_PREFIX) -> list[str]:
 _NI_WINDOW_DAYS = 7
 
 
-def _ni_lines(since: datetime.datetime) -> tuple[list[str], list[str]]:
-    """Each session landed since `since` that has no nidq file; and each NI file recorded with the card set another
-    way (design spec `2026-12-23-ni-checks-design.md` section 3)."""
+def _ni_lines(since: datetime.datetime, prefix: str = DEFAULT_PREFIX) -> tuple[list[str], list[str], list[str]]:
+    """Each session landed since `since` that has no nidq file; each NI file recorded with the card set another way
+    (design spec `2026-12-23-ni-checks-design.md` section 3); and each probe whose clock the shared wave did not place
+    on the NI card's, or was away from for over a minute (`2026-12-25-neural-signals-design.md` section 1)."""
     from wl_xsavefile.listing.ni import gather_ni
-    from wl_xsavefile.schema import ingest
-    from wl_xsavefile.timebase.ni_checks import header_problems
+    from wl_xsavefile.schema import ephys, ingest
+    from wl_xsavefile.timebase.ni_checks import header_problems, probe_clock_problem
 
+    # Nothing else in the report reads this one.
+    ephys.activate(prefix=prefix)
     rows = (ingest.Ingestion & f"ingested_at > '{since:%Y-%m-%d %H:%M:%S}'").proj("session_dir").to_dicts(
         order_by=("subject", "session_datetime"))
     if not rows:
-        return [], []
+        return [], [], []
     facts = gather_ni([{name: row[name] for name in ("subject", "session_datetime")} for row in rows])
-    missing, settings = [], []
+    missing, settings, clocks = [], [], []
     for row in rows:
         found = facts[(row["subject"], row["session_datetime"])]
         who = f"- `{Path(row['session_dir']).name}` — `{row['subject']}` @ {row['session_datetime']:%Y-%m-%d %H:%M} — "
@@ -1583,7 +1586,9 @@ def _ni_lines(since: datetime.datetime) -> tuple[list[str], list[str]]:
             missing.append(f"{who}a file that arrives now is not picked up yet: keep it with the session")
         settings += [f"{who}{header['file_path']}: {problem.words}" for header in found.headers
                      for problem in header_problems(header["sample_rate_hz"], header["ai_termination"])]
-    return missing, settings
+        clocks += [f"{who}{clock['stream']} of {clock['segment_id']}: {problem.words}" for clock in found.probe_clocks
+                   if (problem := probe_clock_problem(clock["method"], clock["reason"], clock["longest_gap_s"]))]
+    return missing, settings, clocks
 
 
 def _eye_waived(since: datetime.datetime) -> list[str]:
@@ -2099,11 +2104,14 @@ def build_report(
     lines += ["", f"## Eye recordings waived (24 h) — {len(given)}", "", *(given or ["- none"])]
 
     # Design spec `2026-12-23-ni-checks-design.md` section 3.
-    missing_ni, ni_settings = _ni_lines(landing.to_naive_utc(at - datetime.timedelta(days=_NI_WINDOW_DAYS)))
+    missing_ni, ni_settings, probe_clocks = _ni_lines(
+        landing.to_naive_utc(at - datetime.timedelta(days=_NI_WINDOW_DAYS)), prefix)
     lines += ["", f"## Sessions with no nidq file ({_NI_WINDOW_DAYS} days) — {len(missing_ni)}", "",
               *(missing_ni or ["- none"])]
     lines += ["", f"## NI card settings to check ({_NI_WINDOW_DAYS} days) — {len(ni_settings)}", "",
               *(ni_settings or ["- none"])]
+    lines += ["", f"## Probe clocks to check ({_NI_WINDOW_DAYS} days) — {len(probe_clocks)}", "",
+              *(probe_clocks or ["- none"])]
 
     restarts = _syncbox_restarts(prefix)
     lines += ["", f"## Sync box restarts — {len(restarts)}", ""]

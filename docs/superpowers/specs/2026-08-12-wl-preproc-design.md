@@ -374,6 +374,8 @@ This also yields a free integrity check: a segment whose local barcodes disagree
 
 **SpikeGLX handles imec↔NI sync internally** using its own mechanism. The barcode aligns SpikeGLX-as-a-whole to session time via one NI digital line. Fewer moving parts; the imec SMA stays free.
 
+> **Corrected 2026-12-25** (`2026-12-25-neural-signals-design.md` section 1). The paragraph above is wrong, and is kept as it was written. SpikeGLX starts the files of a run together and does no more: every headstage and the NI card then keep a clock of their own, about 10 ppm apart, which is 0.29 s after 8 hours. What relates them is a 1 Hz square wave that both record: the probes from their base station (the SY word, bit 6), and the NI card on P0.7, by a wire from the base station's SMA, which is therefore **not** free. So the barcode aligns the *NI file* to session time, and each probe reaches it through its own map to the NI file, `ephys.ProbeClock`, made for each segment. A probe without the wave is placed by the headers' rates, and the listing and the daily report name it (`probe_clock_uncertain`).
+
 All data is written to NWB in session time, with fit parameters, residuals, and native stream timestamps retained so every transform is reversible and auditable.
 
 ### 4.6 Coverage model

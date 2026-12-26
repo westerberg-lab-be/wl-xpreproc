@@ -236,7 +236,9 @@
             "ni_termination_not_stated",
             "ni_rate_unexpected",
             "nidq_missing",
-            "probe_files_unread"
+            "probe_files_unread",
+            "probe_clock_uncertain",
+            "probe_wave_interrupted"
           ],
           "title": "Code",
           "type": "string"
