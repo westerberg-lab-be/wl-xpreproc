@@ -204,8 +204,12 @@ def test_registering_them_does_not_break_a_clean_daemon_pass(schemas, dj_conn, p
         skip_duplicates=True,
     )
 
+    # Its own errors, and any that names no session: the pass meets every
+    # session earlier files left in this database, and one of those that errs
+    # failed this test whenever its file ran first on the same worker
+    # (`test_guardrails.py`'s "blobprob" among them, found 2026-12-25).
+    from tests.schema.test_ni_clock import _errors_of
+
     report = daemon.run_once(prefix=prefix)
-    assert report["errors"] == [], (
-        "registering EyeCalibration/EyeQuality broke a clean daemon pass: "
-        f"{report['errors']}"
-    )
+    errors = _errors_of(report, {"subject": "eyeprobe"})
+    assert errors == [], f"registering EyeCalibration/EyeQuality broke a clean daemon pass: {errors}"

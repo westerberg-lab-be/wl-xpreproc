@@ -480,7 +480,10 @@ learnings:
       code that reads a whole table meeting every earlier test's rows, so its
       fixture empties the table first; and uv or pip installing
       a setuptools package from its folder leaving build/ there, which made
-      the behaviour job's clean-tree check refuse every job after the first.
+      the behaviour job's clean-tree check refuse every job after the first;
+      and a synthetic recording and its reader agreeing for four months on
+      digital lines the breakout board does not use, so a constant about
+      another repository's hardware cites the file that decides it.
 
 tools:
   - name: kiosk-lane-whole-lines

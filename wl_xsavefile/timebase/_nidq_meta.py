@@ -35,16 +35,15 @@ _SAMPLE_RATE_KEY = "niSampRate"
 _CENSUS_KEY = "snsMnMaXaDw"
 _CREATED_KEY = "fileCreateTime"
 _TERMINATION_KEY = "niAiTermination"
+_LINES_KEY = "niXDChans1"
 
 
 @dataclass(frozen=True, slots=True)
 class NidqMeta:
     """What a `.nidq.meta` says about the shape of its `.bin`.
 
-    `n_digital_words` is almost always 1 -- one int16 per sample carrying all
-    16 Port 0 lines -- but it is read rather than assumed, because a second
-    word is how a 32-line port is saved and that is exactly the card spec
-    section 12 orders.
+    `n_digital_words` is 2 where the lines recorded reach P0.16 or above, as
+    ours do: 16 lines to a word (`timebase/ni_lines.py`).
 
     `file_created` is SpikeGLX's `fileCreateTime`, "the local date and time
     on the recording machine" to the second, naive because SpikeGLX writes no
@@ -65,6 +64,9 @@ class NidqMeta:
     # Differential, PseudoDifferential or Default. None where not stated. Read
     # to be checked (`timebase/ni_checks.py`), never to extract anything.
     ai_termination: str | None = None
+    # The digital lines recorded, by number (`niXDChans1`); None where the
+    # sidecar does not say. `timebase/ni_lines.py` finds a signal by them.
+    digital_lines: tuple[int, ...] | None = None
 
     @property
     def n_channels(self) -> int:
@@ -90,6 +92,8 @@ def _parse(path: Path) -> dict[str, str]:
 
 def read_nidq_meta(path: Path) -> NidqMeta:
     """The rate and channel census out of a `.nidq.meta`."""
+    from wl_xsavefile.timebase.ni_lines import parse_lines
+
     fields = _parse(path)
 
     missing = [key for key in (_SAMPLE_RATE_KEY, _CENSUS_KEY) if key not in fields]
@@ -132,6 +136,7 @@ def read_nidq_meta(path: Path) -> NidqMeta:
         file_created=_file_created(fields.get(_CREATED_KEY)),
         n_xa_channels=xa,
         ai_termination=fields.get(_TERMINATION_KEY, "").strip() or None,
+        digital_lines=parse_lines(fields.get(_LINES_KEY)),
     )
 
 

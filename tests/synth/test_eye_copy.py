@@ -86,18 +86,21 @@ def _channel_at_frames(volts: np.ndarray, channel: int, n_frames: int, delay_s: 
 # The `.bin` digests were recomputed by the paradigms piece (2026-12-03), whose
 # only change to these bytes is the strobed task codes (RF_MAP 2 -> 200,
 # RESTING_DARK 1 -> 201): with the old codes set back, the old digests return.
+# All were recomputed on 2026-12-25, when each signal moved to the breakout
+# board's line (`timebase/ni_lines.py`): with the bits moved back, and the
+# sidecar's two lines about them, the six digests before it return.
 NIDQ_HASHES_AT_FC33EBE = {
     "ci": (
-        "41e7f15e051889965109dd7b9bd10a67e06fb4df2ef00919a2d8d788a87e08b3",
-        "fdd79c4982900da115fea2af05979aedd6d5ab2d4a4f986d6d4826b24194f8f6",
+        "a233cc291d0653548a51f1bf2a13e898695442a99443b6930670a863a8f54390",
+        "bb2867f7a11bdeef77f5ca45409765383b8ff66a29b50b32975d9e14f12db28f",
     ),
     "ni-clock": (
-        "c9dd3763f4c9220c6e32175296d0762bab1184fdfdd956955461821f8ece5d20",
-        "2503e86e9b3c794b73334267e3378181d0c85e14896e07d2a95bb3c1e35cac11",
+        "5318bf2b47e89786b32a361f2d5c6f9cdb9bb4023b98a5a2b6348145c519bf84",
+        "9f659d04db5c6d3230eb34ffed0d91dfcf42482a3ceebad78bfd08551bc5ee07",
     ),
     "eye": (
-        "3479e970f6ee3274e448db6e68ee62d52f666d9e7f9aef61e057287b72c3838d",
-        "a30a1981416189ca8ceace9d8e0c819bf5e6fb5ca9015b0e6db04aca90aa9bec",
+        "e8fdc71f23c5bba747fe38e88f1a1425108ebf919f35ba254d6a2aa2bbab09dd",
+        "1e35bc72f7d5a998f474a4dd307e65cb1c6a2c8cc28a10e5de4e1526757eb557",
     ),
 }
 

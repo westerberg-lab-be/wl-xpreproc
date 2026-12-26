@@ -197,12 +197,13 @@ def test_a_last_run_end_that_is_not_the_last_code_does_not_count():
     assert unreached_end(stream, *rig) == "run 2's trial 4 is not in its codes"
 
 
-def test_the_rules_are_lab_time_by_animal_id():
+def test_the_rules_are_lab_time_by_animal_id_on_the_boards_lines():
     """Ruling R16, and part 4a: rule 3 (lab time) can now choose a session
     that every refusal recorded under the older rules turned away, so each is
     decided again. Again on 2026-12-09: a rig record naming the animal's
     folder spelling is now this animal's (`contracts/animals.py`), so a
-    refusal recorded under the exact compare is decided again too."""
+    refusal recorded under the exact compare is decided again too. And on
+    2026-12-25: the NI's codes are read from other lines."""
     from wl_xsavefile.timebase import clock
 
-    assert clock.CHOICE_RULES == "lab-time+animal-id"
+    assert clock.CHOICE_RULES == "lab-time+animal-id+ni-lines"

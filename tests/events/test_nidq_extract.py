@@ -20,23 +20,21 @@ def test_nidq_latches_the_word_at_the_strobes_FAR_edge(tmp_path):
 
     fs = 25_000.0
     n = 1_000
-    control = np.zeros(n, dtype=np.uint16)   # word 0: barcode, strobe
-    data = np.zeros(n, dtype=np.uint16)      # word 1: the 16 data lines
+    port = np.zeros(n, dtype=np.uint32)  # bit k is line P0.k: data on P0.8 to P0.23, strobe on P0.24
 
     # One strobe from sample 100 to 120. Data is 0x00AA for the first half and
     # 0x00BB for the second; only the latter is latched.
-    control[100:120] |= 1 << 1
-    data[100:110] = 0x00AA
-    data[110:120] = 0x00BB
+    port[100:110] = 0x00AA << 8 | 1 << 24
+    port[110:120] = 0x00BB << 8 | 1 << 24
 
     interleaved = np.empty(n * 2, dtype=np.int16)
-    interleaved[0::2] = control.astype(np.int16)
-    interleaved[1::2] = data.astype(np.int16)
+    interleaved[0::2] = (port & 0xFFFF).astype(np.uint16).view(np.int16)
+    interleaved[1::2] = (port >> 16).astype(np.uint16).view(np.int16)
     path = tmp_path / "s_t0.nidq.bin"
     interleaved.tofile(path)
     (tmp_path / "s_t0.nidq.meta").write_text(
         f"niSampRate={fs}\nnSavedChans=2\nsnsMnMaXaDw=0,0,0,2\n"
-        "niXDChans1=0:1\n~snsChanMap=(0,0,0,2,0)(XD0;0:1)(XD1;0:15)\n"
+        "niXDChans1=8:31\n~snsChanMap=(0,0,0,2,0)(XD0;0)(XD1;1)\n"
     )
 
     stream = extract.extract_nidq_words(path)
