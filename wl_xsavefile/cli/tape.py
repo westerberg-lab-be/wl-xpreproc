@@ -170,6 +170,8 @@ def _rebuild(drive, prefix: str) -> int:
               f"{', '.join(found.load_for_files)}")
     for subject, session, held_at, verdict in found.holds:
         print(f"on the cartridge, to be entered again by a person: {verdict} on {subject} {session}, of {held_at}")
+    for release in found.releases:
+        print(f"let go by a person, and in force again: {release}. Take it back if that was done since")
     return OK
 
 

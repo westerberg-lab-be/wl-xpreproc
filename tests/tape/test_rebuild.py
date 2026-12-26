@@ -203,6 +203,6 @@ def test_a_rebuild_has_removals_and_releases_and_switches_leaving_off(two_pairs,
     _forget(tape)
     for table in (tape.NasRelease, tape.NasRemoval):
         table().delete_quick()
-    rebuild(shelf, prefix=prefix)
+    assert rebuild(shelf, prefix=prefix).releases == [f"`age` of {owner}"]
     assert [table.to_dicts() for table in (tape.NasRelease, tape.NasRemoval)] == before
     assert leaving.on_since("archive", prefix=prefix) is None

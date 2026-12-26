@@ -105,8 +105,10 @@ def run(args) -> int:
         print(f"not checked: {reason}")
         return NOT_CHECKED
     now = leaving.now_utc()
-    found, problems = leaving.standings(leaving.Facts.read(args.nas_root, shares, now, args.prefix))
+    facts = leaving.Facts.read(args.nas_root, shares, now, args.prefix)
+    found, problems = leaving.standings(facts)
     _print("leaves this week" if since else "would leave this week", leaving.soon(found, now))
+    _print("due, and not on the daemon's list yet", leaving.not_listed(found, facts))
     _print("stays though its time is over", leaving.stuck(found, now))
     _print("problems", problems)
     return FAILED if problems else OK

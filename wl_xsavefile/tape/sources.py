@@ -57,7 +57,8 @@ class Place:
 def place_of(kind: str, owner: str, nas_root: Path, nwb_shares: dict[str, Path], *,
              prefix: str = DEFAULT_PREFIX) -> Place | str:
     """Where this set belongs, or why that is not known."""
-    from wl_xsavefile.archive.stage import share_unreachable
+    from wl_xsavefile.archive.scratch import Refused
+    from wl_xsavefile.archive.stage import refuse_a_path_owned_elsewhere, share_unreachable
     from wl_xsavefile.nwb.publish import Share, key_of, placement_history
     from wl_xsavefile.schema import archive
     from wl_xsavefile.schema import nwb as nwb_schema
@@ -87,7 +88,15 @@ def place_of(kind: str, owner: str, nas_root: Path, nwb_shares: dict[str, Path],
         rows = (archive.KioskLeftoverArtifact & {"kiosk_session": owner}).to_dicts()
     if not rows:
         return "no archive is recorded for it now. If it is being archived again, the next run finds it"
-    return Place(nas_root / rows[0]["archive_path"], share_unreachable(nas_root), version=rows[0]["manifest_digest"])
+    root, mine = nas_root / rows[0]["archive_path"], rows[0]
+    problem = share_unreachable(nas_root)
+    try:
+        # What another record owns there may be its only copy.
+        refuse_a_path_owned_elsewhere(root, nas_root, key=mine if kind == "archive" else None,
+                                      kiosk_dir=mine.get("kiosk_dir"), prefix=prefix)
+    except Refused as error:
+        problem = problem or str(error)
+    return Place(root, problem, version=mine["manifest_digest"])
 
 
 def archive_owner(row: dict) -> str:

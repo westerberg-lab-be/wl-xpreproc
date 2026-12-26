@@ -34,6 +34,7 @@ class Rebuilt:
     without_files: list[int] = field(default_factory=list)
     load_for_files: list[str] = field(default_factory=list)
     holds: list[list[str]] = field(default_factory=list)
+    releases: list[str] = field(default_factory=list)  # in force on the cartridge
     written_at: str = ""
 
 
@@ -83,6 +84,10 @@ def rebuild(drive: Drive, *, prefix: str = DEFAULT_PREFIX) -> Rebuilt:
         raise Disagrees(f"its index is of {index['label']}, as {index['schema']}; this software reads {INDEX_SCHEMA} "
                         f"of {label.label}")
     found = Rebuilt(label=label.label, holds=index["holds"], written_at=index["written_at"])
+    lines = {}
+    for row in sorted(index["releases"], key=lambda row: row["happened_at"]):
+        lines[(row["owner"], row["line"])] = row["released"]
+    found.releases = [f"`{line}` of {owner}" for (owner, line), released in sorted(lines.items()) if released]
     # One transaction: a refusal halfway takes everything back.
     with dj.conn().transaction:
         known = {(row["kind"], row["owner"], row["version"]): row["set_id"] for row in tape.TapeSet.to_dicts()}

@@ -21,7 +21,7 @@ def tape(dj_conn, prefix):
     yield tape
     for table in (tape.TapeCheck, tape.TapeCopy, tape.TapeSet.File, tape.TapeSet, tape.CartridgeChange, tape.Cartridge,
                   tape.NwbContent, tape.RestoreEvent, tape.RestoreRequest, tape.NasSwitch, tape.NasListing,
-                  tape.NasRelease, tape.NasRemoval):
+                  tape.NasRelease, tape.NasRemoval, tape.NasRefusal):
         table().delete_quick()
 
 

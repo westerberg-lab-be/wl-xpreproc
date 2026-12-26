@@ -265,11 +265,14 @@ def test_at_most_so_many_a_pass_the_oldest_first_and_one_refused_holds_up_none(r
     leave()
     (nas.root / rows[0]["archive_path"] / "inner" / "added.bin").write_bytes(b"new")
     later = NOW + 7 * DAY
+    # What is tried counts, since each is read whole; one refused is left
+    # alone for a day, so the next pass gets to the others.
     done = leave(later, limit=1)
-    assert [_there(nas, row) for row in rows] == [True, False, True]
+    assert [_there(nas, row) for row in rows] == [True, True, True]
     assert len(done.problems) == 1 and "nlv44" in done.problems[0] and "has changed since" in done.problems[0]
-    leave(later, limit=1)
-    assert [_there(nas, row) for row in rows] == [True, False, False]
+    for there in ([True, False, True], [True, False, False], [True, False, False]):
+        assert leave(later, limit=1).problems == [] and [_there(nas, row) for row in rows] == there
+    assert "has changed since" in leave(later + DAY).problems[0]
     assert len(archive.ArchiveArtifact & rows[1]) == 1  # the record of it stays
 
 
@@ -415,3 +418,147 @@ def test_the_report_names_what_leaves_what_is_stuck_and_what_left(ready, leave, 
     # A tape lost since: its rig's copy may be the one that is needed.
     run.mark("WL0001A", "lost", "missing", prefix=prefix)
     assert leaving.on_tape_only(prefix=prefix) == []
+
+
+def test_a_refused_removal_is_in_the_report_until_it_is_settled(ready, leave, nas, tmp_path, prefix):
+    (row,) = ready("nlv60")
+    added = nas.root / row["archive_path"] / "inner" / "added.bin"
+
+    def report(now):
+        return "\n".join(leaving.report_lines(now, nas.root, {"hdd": tmp_path / "hdd"}, prefix=prefix))
+
+    assert "not on the list yet" in report(NOW)
+    leave()
+    assert "leaves: nlv60" in report(NOW) and "not on the list yet" not in report(NOW)
+    added.write_bytes(b"new")
+    leave(NOW + 7 * DAY)
+    for days in (7, 30):
+        text = report(NOW + days * DAY)
+        assert "leaves: nlv60" not in text and "tried on 2027-06-22 and refused" in text and "has changed since" in text
+    added.unlink()
+    assert len(leave(NOW + 8 * DAY).removed) == 1 and "nlv60" not in report(NOW + 8 * DAY)
+
+
+def test_one_good_tape_left_of_what_is_off_the_nas_is_in_the_report(ready, leave, nas, tmp_path, prefix):
+    ready("nlv61")
+    leave()
+    leave(NOW + 7 * DAY)
+    assert "fewer than two" not in "\n".join(leaving.report_lines(NOW, None, {}, prefix=prefix))
+    run.mark("WL0001A", "lost", "missing", prefix=prefix)
+    assert any("fewer than two good tapes:** nlv61" in line for line in leaving.report_lines(NOW, None, {}, prefix=prefix))
+
+
+def test_a_share_that_goes_away_during_the_look_unlists_nothing(ready, leave, nas, tape, tmp_path, monkeypatch):
+    ready("nlv62")
+    leave()
+    before, real = tape.NasListing.to_dicts(), leaving.standings
+
+    def gone(facts):
+        nas.root.rename(tmp_path / "away")
+        nas.root.mkdir()
+        return real(facts)
+
+    monkeypatch.setattr(leaving, "standings", gone)
+    done = leave(NOW + 8 * DAY)
+    assert done.unlisted == done.removed == [] and "nothing was listed" in done.problems[-1]
+    assert tape.NasListing.to_dicts() == before
+
+
+def test_what_cannot_be_looked_at_keeps_its_place_on_the_list(ready, leave, nas, monkeypatch):
+    (row,) = ready("nlv63")
+    leave()
+
+    def unreadable(*_):
+        raise PermissionError(13, "Permission denied")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(leaving, "_on_nas", unreadable)
+        done = leave(NOW + 8 * DAY)
+        assert done.unlisted == done.removed == []
+    assert len(leave(NOW + 8 * DAY).removed) == 1 and not _there(nas, row)
+
+
+def test_a_cut_between_the_move_and_the_record_names_the_folder(ready, stands, nas):
+    from wl_xsavefile.archive.scratch import RECLAIMING, staging_dir
+
+    (row,) = ready("nlv64")
+    root = nas.root / row["archive_path"]
+    left = staging_dir(root, RECLAIMING)
+    left.mkdir()
+    root.rename(left / root.name)
+    (line,) = [line for line in stands(row).blocks if line.name == "on_nas"]
+    assert str(left) in line.detail
+
+
+def test_a_session_being_put_back_on_scratch_keeps_its_archive(ready, stands, tmp_path, monkeypatch, prefix):
+    import dataclasses
+
+    from wl_xsavefile.archive.scratch import REHYDRATING, staging_dir
+
+    (row,) = ready("nlv65")
+    assert _names(stands(row)) == ["listed"]
+    folder = tmp_path / "scratch" / "one"
+    staging_dir(folder, REHYDRATING).mkdir(parents=True)
+    real = leaving.Facts.read.__func__
+    monkeypatch.setattr(leaving.Facts, "read", classmethod(lambda cls, *args: dataclasses.replace(
+        real(cls, *args), session_dirs={(row["subject"], row["session_datetime"]): str(folder)})))
+    assert _names(stands(row)) == ["scratch_freed", "listed"]
+
+
+def test_an_archive_that_is_a_link_or_was_made_again_is_not_removed(ready, leave, nas, tmp_path, monkeypatch):
+    from wl_xsavefile.schema import archive
+
+    linked, again = ready("nlv66", "nlv67")
+    leave()
+    root = nas.root / linked["archive_path"]
+    root.rename(tmp_path / "elsewhere")
+    root.symlink_to(tmp_path / "elsewhere")
+    real = leaving._remove
+
+    def made_again(row, *args):
+        if row["subject"] == "nlv67":
+            archive.ArchiveArtifact.update1({**{name: row[name] for name in archive.ArchiveArtifact.primary_key},
+                                             "compressed_bytes": row["compressed_bytes"] + 1})
+        return real(row, *args)
+
+    monkeypatch.setattr(leaving, "_remove", made_again)
+    problems = leave(NOW + 7 * DAY).problems
+    assert len(problems) == 2 and "no folder of its own" in problems[0] and "archived again" in problems[1]
+    assert (tmp_path / "elsewhere" / "a.bin").exists() and _there(nas, again)
+
+
+def test_the_record_says_what_a_person_had_let_go(ready, leave, tape, prefix):
+    (row,) = ready("nlv68")
+    _tier_d(row, tape, prefix)
+    of = _of(row)
+    leaving.release(of["owner"], of["version"], "timing", prefix=prefix)
+    leave()
+    assert len(leave(NOW + 7 * DAY).removed) == 1
+    assert tape.NasRemoval().fetch1("released") == "timing"
+
+
+def test_the_place_of_one_that_left_is_taken_by_no_other(ready, leave, nas, shelf, tmp_path, prefix):  # noqa: F811
+    from wl_xsavefile.archive.scratch import Refused
+    from wl_xsavefile.archive.stage import refuse_a_path_owned_elsewhere
+    from wl_xsavefile.schema import archive
+    from wl_xsavefile.tape.restore import ask, restore_loaded
+
+    (row,) = ready("nlv69")
+    leave()
+    leave(NOW + 7 * DAY)
+    root = nas.root / row["archive_path"]
+    other = {"subject": "nlv69", "session_datetime": row["session_datetime"] + DAY}
+    refuse_a_path_owned_elsewhere(root, nas.root, key=row, prefix=prefix)
+    with pytest.raises(Refused, match="nlv69"):
+        refuse_a_path_owned_elsewhere(root, nas.root, key=other, prefix=prefix)
+    # Should another be there all the same, a restore leaves it alone.
+    from wl_xsavefile.schema import pipeline
+
+    pipeline.session.Session.insert1(other, skip_duplicates=True)
+    archive.ArchiveArtifact.insert1({**row, **other, "manifest_digest": "f" * 64})
+    root.mkdir()
+    (root / "theirs.bin").write_bytes(b"theirs")
+    ask(tuple(_of(row).values()), prefix=prefix)
+    failed = restore_loaded(shelf, nas.root, {"hdd": tmp_path / "hdd"}, prefix=prefix).failed
+    assert len(failed) == 1 and "is recorded by ArchiveArtifact" in failed[0]
+    assert [path.name for path in root.parent.iterdir()] == ["1.zarr"] and (root / "theirs.bin").exists()

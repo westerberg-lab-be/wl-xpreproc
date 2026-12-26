@@ -253,7 +253,7 @@ New tables, all here. No name of a person in any of them: a request carries wl.w
 | `TapeCopy` | what set of which session or kiosk folder, its digest, on which cartridge, size, written, last checked, result |
 | `TapeFile` | each file of a copy with its checksum |
 | `NasRemoval` | what left the NAS, when, why |
-| `NasSwitch`, `NasListing` | whether anything leaves by itself; what was put on the week's list, and taken off it |
+| `NasSwitch`, `NasListing`, `NasRefusal` | whether anything leaves by itself; what was put on the week's list, and taken off it; a removal that was refused |
 | `RestoreRequest` | id, session, set, state, code, until when |
 | `VideoLevel` | the setting as read, where from, a later raise, and the suggestion's outcome |
 | `NasRelease` | which line a person released, for which set |

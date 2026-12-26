@@ -47,6 +47,13 @@ pass, and removes at most five sessions.
 | Switch it on, or off | `wlxsf nas switch on --confirm on`, `wlxsf nas switch off`. On, everything first waits a week |
 | Let one go although its timing is tier D, it will never have an NWB file, or it is younger than a month | `wlxsf nas release SUBJECT START --line timing`, or `nwb`, or `age`; `--take-back` undoes it |
 
+One whose removal was refused (its files are not what is on tape, or something lies in the way) is tried again a day
+later, and is in the daily report until it is settled. The report also names what is off the NAS with fewer than two
+good tapes: copy that one first.
+
+**After an ordinary database backup was restored**, run `wlxsf nas switch off` before anything else: the backup knows
+no hold, release or lost tape since it was made.
+
 A `force` for scratch is no release here. What was restored stays two weeks, and then leaves again. After
 `wlxsf tape rebuild` it is off. A line `its deletion was cut short` names a folder to remove by hand: that session is on
 tape, and the record says so.

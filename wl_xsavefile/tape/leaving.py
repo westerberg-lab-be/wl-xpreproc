@@ -26,6 +26,8 @@ TIMED = ("age", "kept", "listed")
 MONTH = datetime.timedelta(days=30)
 WEEK = datetime.timedelta(days=7)
 PER_PASS = 5
+#: How long one that was refused is left alone.
+RETRY = datetime.timedelta(days=1)
 
 
 def _after(rows: list[dict], name: str) -> datetime.datetime:
@@ -80,6 +82,7 @@ class Leaving:
     version: str
     lines: tuple[Line, ...]
     released: frozenset[str]
+    refused: tuple[datetime.datetime, str] | None = None  # the last removal tried since it was listed
 
     @property
     def blocks(self) -> list[Line]:
@@ -115,6 +118,8 @@ class Facts:
     removed_at: dict[tuple[str, str], datetime.datetime] = field(default_factory=dict)
     listed_at: dict[tuple[str, str], datetime.datetime] = field(default_factory=dict)
     released: dict[tuple[str, str], set[str]] = field(default_factory=dict)
+    refused: dict[tuple[str, str], tuple[datetime.datetime, str]] = field(default_factory=dict)
+    session_dirs: dict[tuple, str] = field(default_factory=dict)
     on_since: datetime.datetime | None = None
 
     @classmethod
@@ -133,6 +138,8 @@ class Facts:
                         for row in ingest.KioskCopy.to_dicts()},
             kiosk_freed=set(archive.KioskReclamation.to_arrays("kiosk_dir").tolist()),
             wanted={one.key for one in open_requests(record, prefix=prefix)},
+            session_dirs={(row["subject"], row["session_datetime"]): row["session_dir"]
+                          for row in ingest.Ingestion.to_dicts()},
             on_since=on_since("archive", prefix=prefix))
         restored = (tape.RestoreRequest * tape.RestoreEvent & {"kind": "archive", "what": "restored"}).to_dicts()
         for row in sorted(restored, key=lambda row: row["happened_at"]):
@@ -146,6 +153,10 @@ class Facts:
             facts.listed_at.pop(of, None)
             if row["listed"]:
                 facts.listed_at[of] = row["happened_at"]
+        for row in tape.NasRefusal.to_dicts(order_by="happened_at"):
+            of = (row["owner"], row["version"])
+            if of in facts.listed_at and row["happened_at"] >= facts.listed_at[of]:
+                facts.refused[of] = (row["happened_at"], row["reason"])
         for row in tape.NasRelease.to_dicts(order_by="happened_at"):
             lines = facts.released.setdefault((row["owner"], row["version"]), set())
             (lines.add if row["released"] else lines.discard)(row["line"])
@@ -158,10 +169,29 @@ class Facts:
 
 
 def _on_nas(row: dict, facts: Facts) -> Line:
+    from wl_xsavefile.archive.scratch import RECLAIMING, staging_dir
     from wl_xsavefile.archive.stage import SENTINEL_NAME
 
-    there = (facts.nas_root / row["archive_path"] / SENTINEL_NAME).is_file()
-    return Line("on_nas", there, "" if there else "its finished archive is not on the NAS")
+    root = facts.nas_root / row["archive_path"]
+    if (root / SENTINEL_NAME).is_file():
+        return Line("on_nas", True)
+    # The power can go between the move and the record of it.
+    left = staging_dir(root, RECLAIMING)
+    return Line("on_nas", False, "its finished archive is not on the NAS" + (
+        f"; a removal that was cut short left it as {left}" if os.path.lexists(left) else ""))
+
+
+def _scratch_freed(who: tuple, facts: Facts) -> Line:
+    from wl_xsavefile.archive.scratch import REHYDRATING, staging_dir
+
+    detail, kiosk_dir, folder = "", facts.kiosk_dirs.get(who), facts.session_dirs.get(who)
+    if who not in facts.freed:
+        detail = "its copy on scratch is not freed yet"
+    elif kiosk_dir is not None and kiosk_dir not in facts.kiosk_freed:
+        detail = "its kiosk folder on scratch is not freed yet"
+    elif folder and os.path.lexists(left := staging_dir(Path(folder), REHYDRATING)):
+        detail = f"it is being put back on scratch, or that was cut short: {left}"
+    return Line("scratch_freed", not detail, detail)
 
 
 def _nwb(session: dict, published: tuple[bool, str], facts: Facts) -> Line:
@@ -207,10 +237,7 @@ def assess(row: dict, facts: Facts) -> Leaving:
     look("on_nas", lambda: _on_nas(row, facts))
     on_tape = facts.record.on_real_tape("archive", owner, version)
     lines.append(Line("on_tape", on_tape, "" if on_tape else "not on two checked tapes in a good state"))
-    kiosk_dir = facts.kiosk_dirs.get(who)
-    freed = who in facts.freed and (kiosk_dir is None or kiosk_dir in facts.kiosk_freed)
-    lines.append(Line("scratch_freed", freed, "" if freed else "its copy on scratch is not freed yet"
-                      if who not in facts.freed else "its kiosk folder on scratch is not freed yet"))
+    look("scratch_freed", lambda: _scratch_freed(who, facts))
     # These four are asked as they are for scratch; the count of files is for
     # a condition that is not among them.
     held = {one.name: one for one in reclaim_conditions(session, 1, prefix=facts.prefix).conditions}
@@ -227,7 +254,8 @@ def assess(row: dict, facts: Facts) -> Leaving:
     # Off counts as listed today: so the list can be read before switching on.
     since = max(facts.listed_at.get(of, now), facts.on_since or now)
     lines.append(_timed("listed", since + WEEK, now, "listed for a week on"))
-    return Leaving(session, owner, version, tuple(lines), frozenset(facts.released.get(of, ())))
+    return Leaving(session, owner, version, tuple(lines), frozenset(facts.released.get(of, ())),
+                   facts.refused.get(of))
 
 
 @dataclass
@@ -263,14 +291,14 @@ def standings(facts: Facts) -> tuple[list[tuple[dict, Leaving]], list[str]]:
     for row in archive.ArchiveArtifact.to_dicts(order_by=["session_datetime", "subject"]):
         owner, version = archive_owner(row), row["manifest_digest"]
         try:
+            if facts.has_left(owner, version) and not _on_nas(row, facts).met:
+                left = staging_dir(facts.nas_root / row["archive_path"], RECLAIMING)
+                if os.path.lexists(left):
+                    problems.append(f"{owner}: it left, but its deletion was cut short: remove {left} by hand")
+                continue
             found = assess(row, facts)
         except Exception as error:  # noqa: BLE001 -- one session never stops the others
             problems.append(f"{owner}: could not be judged, so it stays: {type(error).__name__}: {error}")
-            continue
-        if facts.has_left(owner, version) and "on_nas" in {line.name for line in found.blocks}:
-            left = staging_dir(facts.nas_root / row["archive_path"], RECLAIMING)
-            if os.path.lexists(left):
-                problems.append(f"{owner}: it left, but its deletion was cut short: remove {left} by hand")
             continue
         out.append((row, found))
     return out, problems
@@ -278,20 +306,50 @@ def standings(facts: Facts) -> tuple[list[tuple[dict, Leaving]], list[str]]:
 
 def soon(found: list[tuple[dict, Leaving]], now: datetime.datetime) -> list[str]:
     """What leaves within the week, a line each, with its day."""
-    return [f"{one.owner}: on {max(one.leaves_on, now):%Y-%m-%d}" for _, one in found if one.is_due(now)]
+    return [f"{one.owner}: on {max(one.leaves_on, now):%Y-%m-%d}" for _, one in found
+            if one.is_due(now) and one.refused is None]
 
 
 def stuck(found: list[tuple[dict, Leaving]], now: datetime.datetime) -> list[str]:
     """What should have left a week ago or more and stays, with what keeps it."""
-    return [f"{one.owner}: " + "; ".join(f"{line.name}: {line.detail}" for line in one.blocks
-                                         if line.name not in TIMED)
-            for row, one in found if not one.is_due(now) and one.leaves_on is None
-            and now >= row["session_datetime"] + MONTH + WEEK]
+    out = []
+    for row, one in found:
+        reasons = [f"{line.name}: {line.detail}" for line in one.blocks if line.name not in TIMED]
+        if reasons and now < row["session_datetime"] + MONTH + WEEK:
+            continue
+        if one.refused is not None:
+            reasons.append(f"tried on {one.refused[0]:%Y-%m-%d} and refused: {one.refused[1]}")
+        if reasons:
+            out.append(f"{one.owner}: {'; '.join(reasons)}")
+    return out
+
+
+def not_listed(found: list[tuple[dict, Leaving]], facts: Facts) -> list[str]:
+    """What is due while it is on, and the daemon has not put on its list."""
+    return [] if facts.on_since is None else [
+        one.owner for _, one in found if one.is_due(facts.now) and (one.owner, one.version) not in facts.listed_at]
+
+
+def _left(prefix: str) -> list[tuple[dict, bool]]:
+    """The `ArchiveArtifact` row of all that left the NAS, and whether it is
+    on two good tapes now. Nothing on the NAS is looked at."""
+    from wl_xsavefile.schema import archive
+    from wl_xsavefile.tape.sources import archive_owner
+
+    if not _tables(prefix).NasRemoval():
+        return []
+    archive.activate(prefix=prefix)
+    facts = Facts.read(Path(), {}, now_utc(), prefix)
+    return [(row, facts.record.on_real_tape("archive", *of))
+            for row in archive.ArchiveArtifact.to_dicts(order_by=["subject", "session_datetime"])
+            for of in [(archive_owner(row), row["manifest_digest"])] if facts.has_left(*of)]
 
 
 def report_lines(at: datetime.datetime, nas_root: Path | None, nwb_shares: dict[str, Path], *,
                  prefix: str = DEFAULT_PREFIX) -> list[str]:
     """The daily report's section (`at` naive UTC)."""
+    from wl_xsavefile.tape.sources import archive_owner
+
     tape, heading = _tables(prefix), "## Leaving the NAS"
     if not Record.read(prefix).cartridges:
         return [f"{heading} — off", "", "- nothing is on tape yet"]
@@ -299,13 +357,18 @@ def report_lines(at: datetime.datetime, nas_root: Path | None, nwb_shares: dict[
     lines = [f"{heading} — " + (f"on since {since:%Y-%m-%d}" if since else "off"), ""]
     left = (tape.NasRemoval & f"happened_at > '{at - datetime.timedelta(days=1)}'").to_dicts(order_by="happened_at")
     lines += [f"- left in the last 24 h: {row['owner']}, {row['n_bytes'] / 1e9:.1f} GB" for row in left]
+    lines += [f"- **off the NAS, and on fewer than two good tapes:** {archive_owner(row)}. Copy its tape now: see "
+              "`wlxsf tape status`" for row, good in _left(prefix) if not good]
     # Without the share of the NWB files most sessions would seem stuck.
     reason = ("no `--nas-root` or `--nwb-share` given to `wlxsf report`" if nas_root is None or not nwb_shares
               else unreachable(nas_root, nwb_shares))
     if reason:
         return [*lines, f"- what leaves this week, and what is stuck: not checked: {reason}"]
-    found, problems = standings(Facts.read(nas_root, nwb_shares, at, prefix))
+    facts = Facts.read(nas_root, nwb_shares, at, prefix)
+    found, problems = standings(facts)
     lines += [f"- {'leaves' if since else 'would leave'}: {line}" for line in soon(found, at)]
+    lines += [f"- due, and not on the list yet, so its week has not begun: {owner}. Does the daemon run, with these "
+              "shares?" for owner in not_listed(found, facts)]
     lines += [f"- stays though its time is over: {line}" for line in stuck(found, at)]
     lines += [f"- problem: {line}" for line in problems]
     return lines if len(lines) > 2 else [*lines, "- nothing this week"]
@@ -314,17 +377,7 @@ def report_lines(at: datetime.datetime, nas_root: Path | None, nwb_shares: dict[
 def on_tape_only(*, prefix: str = DEFAULT_PREFIX) -> list[dict]:
     """The `ArchiveArtifact` rows of what left the NAS and is on two good
     tapes: as safe as an archive that is still there."""
-    from wl_xsavefile.schema import archive
-    from wl_xsavefile.tape.sources import archive_owner
-
-    tape = _tables(prefix)
-    if not tape.NasRemoval():
-        return []
-    archive.activate(prefix=prefix)
-    facts = Facts.read(Path(), {}, now_utc(), prefix)
-    return [row for row in archive.ArchiveArtifact.to_dicts(order_by=["subject", "session_datetime"])
-            for of in [(archive_owner(row), row["manifest_digest"])]
-            if facts.has_left(*of) and facts.record.on_real_tape("archive", *of)]
+    return [row for row, good in _left(prefix) if good]
 
 
 def _list(found: Leaving, listed: bool, now: datetime.datetime, prefix: str) -> None:
@@ -380,9 +433,10 @@ def _remove(row: dict, nas_root: Path, nwb_shares: dict[str, Path], now: datetim
 
     def record() -> None:
         # Reading it can take an hour: everything once more, directly before.
-        found, facts = judged()
+        # The database last, since listing the files can take long too.
         if _files(root) != seen:
             raise _Stays("its files changed while they were read")
+        found, facts = judged()
         before = facts.restored_at.get((found.owner, found.version))
         moment = _after([{"at": before}] if before else [], "at")
         # Off the list too: when it is restored and due again, a new week begins.
@@ -399,7 +453,8 @@ def _remove(row: dict, nas_root: Path, nwb_shares: dict[str, Path], now: datetim
 def leave(nas_root: Path, nwb_shares: dict[str, Path], *, now: datetime.datetime | None = None,
           limit: int = PER_PASS, prefix: str = DEFAULT_PREFIX) -> Pass:
     """One pass: put on the list what leaves within the week, take off it what
-    does not any more, and remove what was on it for a week, at most `limit`."""
+    does not any more, and remove what was on it for a week, trying at most
+    `limit`: each is read whole first. One refused is left alone for a day."""
     from wl_xsavefile.archive.scratch import Refused
 
     done, now = Pass(), now or now_utc()
@@ -410,6 +465,10 @@ def leave(nas_root: Path, nwb_shares: dict[str, Path], *, now: datetime.datetime
         return done
     facts = Facts.read(nas_root, nwb_shares, now, prefix)
     found, done.problems = standings(facts)
+    # A share that went away meanwhile makes everything look as if it were gone.
+    if reason := unreachable(nas_root, nwb_shares):
+        done.problems.append(f"{reason}; nothing was listed or removed")
+        return done
     ready = []
     for row, one in found:
         listed = (one.owner, one.version) in facts.listed_at
@@ -417,21 +476,21 @@ def leave(nas_root: Path, nwb_shares: dict[str, Path], *, now: datetime.datetime
             if not listed:
                 _list(one, True, now, prefix)
                 done.listed.append(one.owner)
-            elif not one.blocks:
+            elif not one.blocks and (one.refused is None or one.refused[0] + RETRY <= now):
                 ready.append((row, one))
         elif listed and (one.leaves_on is not None
                          or any(line.known and line.name not in TIMED for line in one.blocks)):
             _list(one, False, now, prefix)
             done.unlisted.append(f"{one.owner}: {', '.join(line.name for line in one.blocks)}")
-    for row, one in ready:
-        if len(done.removed) >= limit:
-            break
+    for row, one in ready[:limit]:
         try:
             freed = _remove(row, nas_root, nwb_shares, now, prefix)
-        except (_Stays, Refused) as error:
-            done.problems.append(f"{one.owner}: stays: {error}")
         except Exception as error:  # noqa: BLE001 -- one session never stops the others
-            done.problems.append(f"{one.owner}: {type(error).__name__}: {error}")
+            reason = str(error) if isinstance(error, (_Stays, Refused)) else f"{type(error).__name__}: {error}"
+            done.problems.append(f"{one.owner}: stays: {reason}")
+            _tables(prefix).NasRefusal.insert1(
+                {"kind": "archive", "owner": one.owner, "version": one.version, "happened_at": now,
+                 "reason": reason[:1000]}, skip_duplicates=True)
         else:
             done.removed.append(f"{one.owner}: {freed / 1e9:.1f} GB")
     return done

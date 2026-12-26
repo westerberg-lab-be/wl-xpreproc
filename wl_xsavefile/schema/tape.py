@@ -209,6 +209,22 @@ class NasListing(dj.Manual):
 
 
 @schema
+class NasRefusal(dj.Manual):
+    definition = f"""
+    # When a set was due, and the removal itself refused it: its files are not
+    # what is on tape, or something lies in the way. It is tried again a day
+    # later, and the daily report names it. A new listing makes it history.
+    # Key: (kind, owner, version, happened_at).
+    kind : {_LEAVES}
+    owner : varchar(255)
+    version : varchar(64)
+    happened_at : datetime(6)
+    ---
+    reason : varchar(1000)
+    """
+
+
+@schema
 class NasRelease(dj.Manual):
     definition = f"""
     # A person let this version go although one condition is not met. The

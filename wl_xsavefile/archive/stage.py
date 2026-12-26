@@ -180,8 +180,7 @@ def archive_session(
 
 def refuse_a_path_owned_elsewhere(published: Path, share_root: Path, *, key: dict | None = None,
                                   kiosk_dir: str | None = None, prefix: str = DEFAULT_PREFIX) -> None:
-    """Raise `Refused`, changing nothing, when something is at `published`
-    and a record other than the writer's own owns that path: an
+    """Raise `Refused`, changing nothing, when a record other than the writer's own owns that path: an
     `ArchiveArtifact` row of another session than `key`, or a
     `KioskLeftoverArtifact` row of another kiosk folder than `kiosk_dir`.
     Both writers delete what is at their path before publishing
@@ -189,13 +188,11 @@ def refuse_a_path_owned_elsewhere(published: Path, share_root: Path, *, key: dic
     `<subject>/<sid>.zarr` shares the share's namespace with a kiosk's
     leftovers at `_kiosk/<sid>.zarr`; deleting another record's artifact
     would leave its row saying verified over bytes that are gone (the kiosk
-    intake's re-review, N2). Only a path where something already is is
-    checked: nothing else is deleted."""
+    intake's re-review, N2). Also where nothing is: what left the NAS
+    (`tape/leaving.py`) still belongs there, and comes back to it from tape."""
     from wl_xsavefile.archive.scratch import Refused
     from wl_xsavefile.schema import archive as archive_schema
 
-    if not published.exists():
-        return
     archive_schema.activate(prefix=prefix)
     relative = str(published.relative_to(share_root))
     sessions = [row for row in (archive_schema.ArchiveArtifact & {"archive_path": relative}).to_dicts()
