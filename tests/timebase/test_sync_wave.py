@@ -600,3 +600,14 @@ def test_the_level_a_file_starts_with_is_no_edge():
     found = edges_of(((0, 1), (350_000, 0), (850_000, 1), (1_350_000, 0)))
     assert (found.rising_s.tolist(), found.falling_s.tolist()) == ([0.85], [0.35, 1.35])
     assert len(edges_of(())) == len(edges_of(((0, 1),))) == 0
+
+
+@pytest.mark.parametrize("missing", ["longest_gap_s", "end_difference_s", "residual_us_max", "unpaired_share"])
+def test_a_wave_row_without_a_figure_is_doubtful_and_stops_no_report(missing):
+    # One such row must not take the daily report or the whole listing with it.
+    good = {"method": "wave", "reason": "", "longest_gap_s": 1.0, "end_difference_s": 0.001, "residual_us_max": 30.0,
+            "unpaired_share": 0.0}
+    assert probe_clock_problems(good) == []
+    (problem,) = probe_clock_problems({**good, missing: None})
+    assert problem.code == "probe_clock_doubtful"
+    assert missing in problem.words
