@@ -43,6 +43,7 @@ from wl_xsavefile.synth.timeline import (
 )
 from wl_xsavefile.synth.truth import GroundTruth
 from wl_xsavefile.synth.waveforms import correlated_noise, render_traces
+from wl_xsavefile.timebase.ni_lines import BARCODE_LINE, EVENT_LINES, STROBE_LINE
 
 AP_GAIN = 500.0
 NOISE_UV = 8.0
@@ -90,26 +91,16 @@ SPIKEGLX_PRE_ROLL_S = 0.7
 # a hardcoded rate is otherwise indistinguishable from a rate that was read.
 NIDQ_SAMPLE_RATE_HZ = 30_000.0
 
-# Which Port 0 line carries the barcode. Zero-based, and this project's wiring
-# convention rather than anything SpikeGLX records: the digital word's lines are
-# named XD0.. and carry no semantics. `wl_xsavefile/timebase/extract.py` states
-# the consuming half of the same convention.
-NIDQ_BARCODE_XD_LINE = 0
-
-# Spec section 4.2's routing table gives the NI 16 data lines plus strobe, and
-# section 12 picks the PXIe-6353 for the 32 hardware-timed Port 0 lines that
-# requires. One digital word cannot carry all of it:
+# The digital lines the emitted `.nidq.bin` holds: P0.8 to P0.31, every line the
+# breakout board drives (`timebase/ni_lines.py`, whose lines and packing this
+# file is written by). SpikeGLX saves them as TWO digital words, line k at bit
+# k % 16 of word k // 16: event bits 0-7 in word 0's high byte, event bits 8-15
+# in word 1's low byte, the strobe and the barcode at word 1's bits 8 and 9.
 #
-#   word 0, bit 0        barcode          (section 4.5 -- the timebase's own line)
-#   word 0, bit 1        code strobe      (T1 = 500 us, section 4.2.1)
-#   word 1, bits 0..15   the 16 data lines, latched at the strobe's FAR edge
-#
-# Eighteen lines -- barcode, strobe, 16 data -- do not fit in one 16-bit word,
-# which is why NI (and `_nidq_meta.py`'s own docstring) saves a 32-line port as
-# TWO digital words rather than one. The latch is the far edge of T1, so the
-# data is sampled where the strobe falls, not where it rises: section 4.2.1,
-# "T1 is the strobe pulse width, and the latching edge is its far end."
-NIDQ_CODE_STROBE_XD_LINE = 1
+# The latch is the far edge of T1, so the data is sampled where the strobe
+# falls, not where it rises: section 4.2.1, "T1 is the strobe pulse width, and
+# the latching edge is its far end."
+NIDQ_DIGITAL_LINES = "8:31"
 NIDQ_N_DIGITAL_WORDS = 2
 
 # `niAiRangeMax` of the meta: an int16 analog sample is `value * range / 32768` volts.
@@ -387,12 +378,9 @@ def _nidq_meta_text(recipe: SessionRecipe, n_samples: int, bin_name: str) -> str
     `snsMnMaXaDw` is the NI channel-type census — multiplexed neural,
     multiplexed aux, non-muxed analog, digital words — and the reader slices
     gains by it, so `0,0,0,2` says this file is two digital word channels and
-    nothing else: word 0 (barcode, bit 0, and strobe, bit 1) and word 1 (the 16
-    data lines, bits 0-15). `snsMnMaXaDw`'s fourth field is the one
-    `read_nidq_meta` actually parses; `niXDChans1` and `~snsChanMap` are
-    descriptive, but without them the reader reports zero digital channels and
-    the barcode line is invisible to anything that asks the reader rather than
-    the bytes.
+    nothing else (`NIDQ_DIGITAL_LINES`). `niXDChans1` lists the lines recorded, by which `timebase/ni_lines.py`
+    finds each signal. Without it and `~snsChanMap`, SpikeInterface's reader
+    reports zero digital channels.
     """
     n_xa = recipe.eye_copy.n_channels if recipe.eye_copy is not None else 0
     n_saved = n_xa + NIDQ_N_DIGITAL_WORDS
@@ -422,8 +410,8 @@ def _nidq_meta_text(recipe: SessionRecipe, n_samples: int, bin_name: str) -> str
             "firstSample=0",
             f"fileCreateTime={_nidq_file_create_time(recipe)}",
             *analog_fields,
-            "niXDChans1=0:1",
-            f"~snsChanMap=(0,0,{n_xa},{NIDQ_N_DIGITAL_WORDS},0){analog_map}(XD0;0:1)(XD1;0:15)",
+            f"niXDChans1={NIDQ_DIGITAL_LINES}",
+            f"~snsChanMap=(0,0,{n_xa},{NIDQ_N_DIGITAL_WORDS},0){analog_map}(XD0;{n_xa})(XD1;{n_xa + 1})",
         ]
     ) + "\n"
 
@@ -525,9 +513,8 @@ def write_nidq(
 
     One int16 per word per sample, interleaved word 0 then word 1 — which is
     how NI hardware-timed digital input arrives, and why isolating any one
-    line downstream is a mask rather than a stride. Word 0 carries the barcode
-    (bit 0) and the strobe (bit 1); word 1 carries the 16 data lines at bits
-    0-15, because 18 lines do not fit in one 16-bit word.
+    line downstream is a mask rather than a stride. Each signal is on the
+    line the breakout board gives it (`timebase/ni_lines.py`).
 
     The same `SPIKEGLX_PRE_ROLL_S` origin as the imec stream, because SpikeGLX
     starts them together — and a different origin from the sync box's, so a
@@ -553,8 +540,7 @@ def write_nidq(
         int((session_span_s + SPIKEGLX_PRE_ROLL_S) * NIDQ_SAMPLE_RATE_HZ) + SAMPLE_COUNT_ROUNDING_SLACK,
         max((sample + strobe_width for sample, _ in strobes), default=0) + 1,
     )
-    control = np.zeros(n_samples, dtype=np.uint16)  # word 0: barcode + strobe
-    data = np.zeros(n_samples, dtype=np.uint16)  # word 1: the 16 data lines
+    port = np.zeros(n_samples, dtype=np.uint32)  # bit k is line P0.k
 
     for value, start_s in truth.barcodes:
         cursor = int(
@@ -562,10 +548,10 @@ def write_nidq(
         )
         for level, duration_us in encode(value):
             width = int(round(duration_us * 1e-6 * NIDQ_SAMPLE_RATE_HZ))
-            # OR the line in rather than assigning the word: the strobe is the
-            # same array, so an assignment here would clear it.
+            # OR the line in rather than assigning the sample: every line is in
+            # the same array.
             if level and cursor + width <= n_samples:
-                control[cursor : cursor + width] |= 1 << NIDQ_BARCODE_XD_LINE
+                port[cursor : cursor + width] |= np.uint32(1 << BARCODE_LINE)
             cursor += width
 
     # Strobe must be strictly narrower than the word spacing, or consecutive
@@ -575,8 +561,7 @@ def write_nidq(
     for sample, word in strobes:
         if sample + strobe_width > n_samples:
             continue
-        control[sample : sample + strobe_width] |= 1 << NIDQ_CODE_STROBE_XD_LINE
-        data[sample : sample + strobe_width] = word & 0xFFFF
+        port[sample : sample + strobe_width] |= np.uint32((1 << STROBE_LINE) | (word & 0xFFFF) << EVENT_LINES[0])
 
     bin_path = dir_path / f"{recipe.session_id}.nidq.bin"
     # NI writes every analog channel first, then digital word 0, then word 1;
@@ -592,7 +577,7 @@ def write_nidq(
     # the difference here is intent rather than output: `.view` says "these
     # bits", which is what the format specifies, while `.astype` says "these
     # values" and would go silently wrong the day the two stop coinciding.
-    digital = np.column_stack((control, data)).view(np.int16)
+    digital = np.column_stack((port & 0xFFFF, port >> 16)).astype(np.uint16).view(np.int16)
     if recipe.eye_copy is None:
         interleaved = digital
     else:

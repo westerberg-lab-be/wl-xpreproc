@@ -96,6 +96,10 @@ RUN_COLUMNS: dict[str, tuple[str, str]] = {
                                                "JSON text, null where unread ('' if not recorded)."),
     "part_versions": ("part_versions", "The version of every part its task loaded, as JSON text ('' if not "
                                        "recorded)."),
+    "software": ("software", "The rig program that ran it, as JSON text: its name, version, commit, and whether the "
+                             "files it ran were exactly that commit's (clean). Where commit is null, or clean is not "
+                             "true, the exact program is not known; the commit beside a clean of false is the one "
+                             "the changed files started from ('' if not recorded)."),
     # Not the rig's: wl.works' request's, written for every run (`MARK_FIELDS`).
     "marked_bad": ("marked_bad", "Whether wl.works' record marks the run bad for behaviour, as the request "
                                  "stated it."),
@@ -146,7 +150,7 @@ def _flag(value: bool | None) -> int:
 def _run_value(field: str, rig: RigRun | None):
     value = None if rig is None else getattr(rig, field)
     if field in ("plan_form", "draws", "generated", "left", "color_sets", "specials", "config_settings",
-                 "config_changed_at_start", "config_changed_at_end", "paradigm_versions", "part_versions"):
+                 "config_changed_at_start", "config_changed_at_end", "paradigm_versions", "part_versions", "software"):
         return _text(value)
     if field == "paradigm_also_in":
         return _text(None if value is None else list(value))

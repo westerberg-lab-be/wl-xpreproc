@@ -25,7 +25,8 @@ def _flip_a_payload_word(session_dir, word_index: int) -> None:
     (`timebase/channels.py::strobe_words`), has its lowest bit flipped."""
     import numpy as np
 
-    from wl_xsavefile.events.extract import _NIDQ_STROBE_BIT, extract_nidq_words
+    from wl_xsavefile.events.extract import extract_nidq_words
+    from wl_xsavefile.timebase import ni_lines
     from wl_xsavefile.timebase._nidq_meta import read_nidq_meta
     from wl_xsavefile.timebase.clock import nidq_files
 
@@ -33,11 +34,13 @@ def _flip_a_payload_word(session_dir, word_index: int) -> None:
     meta = read_nidq_meta(path.with_suffix(".meta"))
     rise, _word = extract_nidq_words(path).words[word_index]
     samples = np.memmap(path, dtype=np.int16, mode="r+").reshape(-1, meta.n_channels)
-    strobe = (samples[:, meta.n_analog_channels] >> _NIDQ_STROBE_BIT) & 1
+    column, bit = ni_lines.place(meta, ni_lines.STROBE_LINE, path)
+    strobe = (samples[:, column] >> bit) & 1
     last = rise
     while strobe[last + 1] == 1:
         last += 1
-    samples[last, meta.n_analog_channels + 1] ^= 1
+    column, bit = ni_lines.place(meta, ni_lines.EVENT_LINES[0], path)
+    samples[last, column] ^= 1 << bit
     samples.flush()
 
 

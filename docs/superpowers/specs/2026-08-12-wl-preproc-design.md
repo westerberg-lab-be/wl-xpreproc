@@ -236,6 +236,11 @@ Trials can be as short as 3 s, so a single-trial segment always clears the one-b
 | NI (PXIe-6353) | 16 data + strobe | 32 waveform DI available |
 | Intan RHS | strobe only | 16 DI ceiling cannot fit 16 + strobe + barcode |
 
+> **Correction (2026-12-25), from the board as designed (wl-sync 195654d).** On the NI the data lines are P0.8 to P0.23,
+> the strobe P0.24 and the barcode P0.25 (`wl_xsavefile/timebase/ni_lines.py`). Revision B of the board no longer sends
+> the Intan the strobe: its digital inputs are the barcode and the stimulation trigger. What that costs is open
+> (`docs/hardware-checks.md`, row 43).
+
 **The rule that makes strobe-only safe:** *every session type must have at least one device recording full code content.* Intan may be strobe-only because the Pi is always present. This does **not** generalize back to the Pi, which is the sole recorder on training days.
 
 **Standalone Intan sessions** (a satellite rig with no PXIe chassis) remain recoverable: Pi 16-bit codes at 5 µs + Intan strobe timing at 30 kHz as an independent check + task file for parameters.

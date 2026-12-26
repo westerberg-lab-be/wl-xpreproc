@@ -74,6 +74,10 @@ came from a class name. With that pin, every real session's online map would hav
 - **Cost:** a Critical in the final review of `fix/calibration-valid-frames` (2026-12-08), caught before merge.
 - **Rule:** before pinning a name, path or code another repository writes, read the line in its code that writes
   it, and the test that holds it, and cite both in the constant's comment.
+- **What a value means, too, not only its name.** Two column texts for layout 7 were written from wl-xcon's notes and were
+  wrong: its notes said what a count leaves out in the pop-out, and the text said it of every task, the first animal task
+  among them, where a miss does count. Both samples passed, since neither holds the case. Read the function that computes
+  the value before publishing a sentence about it (the branch's review, 2026-12-25, before the merge).
 
 ## A scaling ratio timed with the collector on can cross its bound
 
@@ -373,8 +377,57 @@ gave the same rows.
   `tests/schema/test_nwb_frozen_rebuild.py`); compare the rest. To find where two platforms part, build the case in a
   Linux container (`docker run --platform linux/amd64`, the Docker socket mounted for the suite's MySQL, 2 minutes) and
   compare the two files value by value.
+- **An allowance in one test must move with the case.** The next layout made that file "an earlier file", which another
+  test compares, without the allowance: a second red run of 3 hours, the same day. On every new layout, run
+  `tests/schema/test_nwb_frozen_rebuild.py` in the Linux container before the push.
 - **A watcher that waits on two runs in a loop ends with the last command's exit code.** This one ended 0 with a failed
   run in it. Read each run's conclusion.
+
+## MySQL calls `Notes.txt` and `notes.txt` the same
+
+The default collation compares text without case or accents, also in a primary key. Two files of one folder whose names
+differ only so cannot both be rows.
+
+- **Cost:** none yet; the independent review of the tape record found it (2026-12-25).
+- **Rule:** never key a table on a path or a name somebody else chose. Number the rows (`TapeSet.File.file_no`).
+
+## A record of "good" needs to know since when
+
+The tape record took a cartridge's checks as good again as soon as somebody marked it found, without reading it. The test
+for "a lost cartridge" even asserted that.
+
+- **Cost:** none; found by the review before the merge (2026-12-25). It would have allowed the only copy to be deleted.
+- **Rule:** when something can leave and come back, only what was checked after its return counts.
+
+## What was true before a long copy is not true after it
+
+Restoring from tape looked at the place on the NAS, copied for what can be hours, and then moved the copy in. An archive
+made again meanwhile, or an annotation, was moved aside as "damaged" for the older copy, and the request said `restored`.
+
+- **Cost:** none; the independent review found it before the merge (2026-12-25).
+- **Rule:** look again directly before the step that replaces something, at the files and at the database. "A different
+  file is there" doesn't say which one is newer: ask the record.
+
+## HDF5 on a damaged file fails in any way, or never returns
+
+Of 300 NWB files with 512 bytes zeroed somewhere, h5py read 236, raised `RuntimeError` for 57 and `OSError` for 2, and
+didn't come back from 5. Code that caught only `OSError` crashed on just the file it was there to replace.
+
+- **Cost:** none; found by the same review.
+- **Rule:** read a file that may be damaged in a process of its own, with a time limit
+  (`nwb/checksums.py::checksums_of_a_doubtful_file`). Out of time is not the same as damaged.
+
+## Code that reads a whole table meets every earlier test's rows
+
+The suite has one database for the whole run. The tape code asks for every published file, archive and hold there is, so
+its tests passed alone and failed after the modules that publish files: about 50 files nobody had asked for were waiting
+for a cartridge. The same run found the new `tape` database missing from `systems_enum.DATABASES`, which only
+`tests/schema/test_systems_enum.py` checks.
+
+- **Cost:** one full CI run, 3.5 hours (2026-12-25).
+- **Rule:** when code reads a table without naming a session, its fixture empties that table first (`tests/tape/conftest.py`),
+  and its tests are run once behind a module that fills it (`tests/schema/test_nwb_correct.py`) before the push. A new
+  schema module also needs `tests/schema/test_systems_enum.py` run.
 
 ## Installing a package from its folder leaves `build/` in it
 
@@ -388,3 +441,18 @@ from the old `build/lib` that the package no longer has.
 - **Rule:** install from a copy made for the build and thrown away, by `git archive` of the commit that is recorded
   (`behaviour/code.py::uv_env`); `git clone` of a source that another user owns wants one more `safe.directory`. And
   rehearse a job once with the real tools before a host runs it.
+
+## A fixture and its reader agreed on wires that do not exist
+
+From August the synthetic NI recording put the barcode on bit 0, the strobe on bit 1 and the event codes in the second
+digital word, and the reader looked for them there. The breakout board, designed in the same weeks, puts the codes on
+P0.8 to P0.23, the strobe on P0.24 and the barcode on P0.25. Every test passed for four months, because the one who
+wrote the reader wrote the file it reads.
+
+- **Cost:** none yet, by luck: no real recording exists. The first one would have had no barcode and no codes. It came to
+  light on 2026-12-25 because the session that owns the board corrected a line number in a message.
+- **Rule:** a constant about another repository's hardware cites the file and commit that decides it (here wl-sync's
+  netlist), and is checked against that file when it is written. A fixture may not be its only source. The same check
+  found that the board no longer sends the Intan a strobe (`docs/hardware-checks.md`, row 43).
+- **And:** SpikeGLX packs a digital line at the bit of its own number, however few lines are recorded. Both we and
+  wl-sync had guessed that it packs from the first line recorded. Its source settles it in a minute.

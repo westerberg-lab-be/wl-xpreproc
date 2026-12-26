@@ -159,17 +159,20 @@ def _flip_a_box_word(session_dir, word_index: int) -> None:
 
 
 def _clear_the_ni_barcode_line(session_dir) -> None:
-    """Bit 0 of the NI's digital word 0, its barcode line, cleared on every
+    """The NI's barcode line (`timebase/ni_lines.py`) cleared on every
     sample, as a dead cable leaves it; its strobe and data lines untouched."""
     import numpy as np
 
+    from wl_xsavefile.timebase import ni_lines
     from wl_xsavefile.timebase._nidq_meta import read_nidq_meta
     from wl_xsavefile.timebase.clock import nidq_files
 
     (path,) = nidq_files(session_dir)
     meta = read_nidq_meta(path.with_suffix(".meta"))
     samples = np.memmap(path, dtype=np.int16, mode="r+").reshape(-1, meta.n_channels)
-    samples[:, meta.n_analog_channels] &= ~np.int16(1)
+    column, bit = ni_lines.place(meta, ni_lines.BARCODE_LINE, path)
+    assert (samples[:, column] >> bit & 1).any(), "the line this clears was already dead"
+    samples[:, column] &= ~np.int16(1 << bit)
     samples.flush()
 
 
@@ -179,6 +182,7 @@ def _clear_the_ni_barcode_line_over(session_dir, from_s: float, to_s: float) -> 
     import numpy as np
 
     from wl_xsavefile.synth.spikeglx import NIDQ_SAMPLE_RATE_HZ, SPIKEGLX_PRE_ROLL_S
+    from wl_xsavefile.timebase import ni_lines
     from wl_xsavefile.timebase._nidq_meta import read_nidq_meta
     from wl_xsavefile.timebase.clock import nidq_files
 
@@ -186,7 +190,9 @@ def _clear_the_ni_barcode_line_over(session_dir, from_s: float, to_s: float) -> 
     meta = read_nidq_meta(path.with_suffix(".meta"))
     samples = np.memmap(path, dtype=np.int16, mode="r+").reshape(-1, meta.n_channels)
     low, high = (round((at_s + SPIKEGLX_PRE_ROLL_S) * NIDQ_SAMPLE_RATE_HZ) for at_s in (from_s, to_s))
-    samples[low:high, meta.n_analog_channels] &= ~np.int16(1)
+    column, bit = ni_lines.place(meta, ni_lines.BARCODE_LINE, path)
+    assert (samples[low:high, column] >> bit & 1).any(), "the line this clears was already dead there"
+    samples[low:high, column] &= ~np.int16(1 << bit)
     samples.flush()
 
 

@@ -1,19 +1,22 @@
 # Where this build actually is
 
-**Last updated 2026-12-25**, describing `main` at `88af14a9`: the merge of `feat/xgameover-names`.
-- **The behavior job calls wl-xeval by its new name, wl-xgameover**, and its command `wlxgo`. A result's commit fields have
-  the new names too, which are final (`docs/pending-wl-works-amendments.md`). A job installs exactly the commit its result
-  names.
-- CI is green on `229167b5`, whose files `88af14a9` has unchanged (`gh run view 51827375555`: 5448 passed, 43 skipped,
-  1 xfailed). It changed nothing the reference recordings test: those passed on `597e6a08` (below).
+**Last updated 2026-12-25**, describing `main` at `b2d9da30`: the merge of `feat/tape-restore`, after `c178b144`, the merge
+of `feat/token-sample-and-software`.
+- **NWB layout 7** (`handoffs/2026-12-25-samples-and-layout-7.md`): the program that ran each run, and the rig's own reaction
+  time, each only where wl-xcon's record says it. The frozen file `v7/tokens` is wl-xcon's token sample, landed and built.
+- **Getting data back from tape, part 2 of the storage design** (`handoffs/2026-12-25-tape-restore.md`; how to use it:
+  `ops/tapes.md`): anyone in the lab asks, whoever loads cartridges is told which one, and what is read back is checked
+  before it takes its place. **It deletes nothing on the NAS.**
+- CI is green on `0d72e1e3`, whose files `b2d9da30` has unchanged (`gh run view 51868574169`: 5620 passed, 43 skipped,
+  1 xfailed). The tests that need the reference recordings passed on the same commit (806 passed, 1 xfailed).
 - Next, in order:
-  1. **The raw-data storage and tape** (design approved 2026-12-25, eight parts). The design and part 1, the tape record,
-     are on `feat/tape-record`; part 2, restoring, on `feat/tape-restore`. All deleting stays off until the owner
-     switches it on.
-  2. NWB layout 7, on a branch: the program that ran each run, and the rig's own reaction time.
+  1. **The raw-data storage and tape** (design approved 2026-12-25, eight parts): part 3, leaving the NAS, is on
+     `feat/nas-leaving`. All deleting stays off until the owner switches it on.
+  2. The NI card's digital lines as the breakout board has them, on `fix/ni-lines`. The reader on `main` looks for the
+     barcode and the codes on other lines.
   3. **The half of Phase 2b that needs no GPU: recording readers, filtering, LFP and multiunit activity.** A design
-     comes first; packaging the stages in containers waits for the server.
-  4. The kiosk end-to-end test, on wl-xcon's sample.
+     is on `docs/neural-signals` for the owner to approve; packaging the stages in containers waits for the server.
+  4. The kiosk end-to-end test, on wl-xcon's sample, which comes when its `kiosk-pump-v4` is on its `main`.
 - Not placed in that order yet:
   - A nidq file that arrives after its session landed (below, under `edc8b584`).
   - **Trim-and-export (24b, for DANDI):** Phase 3 of the 2026-08-12 design (its section 12.1), not built.
@@ -26,6 +29,22 @@
 
 **The entries below name this package as it was when each was written**: wl-xpreproc (`wl_xpreproc`, `wlxpp`) until
 2026-12-24, and wl-preproc (`wl_preproc`, `wlpp`) until 2026-12-06.
+
+**Before that, `8fd9ca30`**: the merge of `feat/tape-record`.
+- **The tape record, part 1 of the storage design** (`superpowers/specs/2026-12-25-storage-and-tape-design.md`;
+  `handoffs/2026-12-25-tape-record.md`; how to use it: `ops/tapes.md`): cartridges in pairs, each archive and published NWB
+  file written to both and read back, and a record that says what is safely on tape. It runs on a folder until a real
+  drive is there. **It deletes nothing on the NAS.**
+- CI is green on `2fc79b4f`, whose files `8fd9ca30` has unchanged (`gh run view 51845071696`: 5554 passed, 43 skipped,
+  1 xfailed). The tests that need the reference recordings passed on `329da309` (806 passed, 1 xfailed); nothing they
+  use has changed since.
+
+**Before that, `88af14a9`**: the merge of `feat/xgameover-names`.
+- **The behavior job calls wl-xeval by its new name, wl-xgameover**, and its command `wlxgo`. A result's commit fields have
+  the new names too, which are final (`docs/pending-wl-works-amendments.md`). A job installs exactly the commit its result
+  names.
+- CI is green on `229167b5`, whose files `88af14a9` has unchanged (`gh run view 51827375555`: 5448 passed, 43 skipped,
+  1 xfailed). It changed nothing the reference recordings test: those passed on `597e6a08` (below).
 
 **Before that, `59cdf7fe`**: the merge of `feat/eye-maps-layout-6`.
 - **Each time the eyes are calibrated in a session has its own map, NWB layout 6** (spec

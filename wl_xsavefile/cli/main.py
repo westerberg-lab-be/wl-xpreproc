@@ -348,6 +348,8 @@ def main(argv: list[str] | None = None) -> int:
         "claiming a check that did not run",
     )
 
+    from wl_xsavefile.cli import tape as tape_cli
+
     report_parser = subparsers.add_parser("report", help="write the daily status report")
     report_parser.add_argument("--root", required=True, help="directory holding session dirs")
     report_parser.add_argument("--out", default="/var/lib/wlxsf/reports")
@@ -359,6 +361,8 @@ def main(argv: list[str] | None = None) -> int:
     # (Task 10 whole-branch review, BLOCKING fix 2) -- "Sessions whose rig
     # may clear its copy" prints "not checked" rather than a fabricated zero.
     report_parser.add_argument("--nas-root", type=Path, default=None)
+    report_parser.add_argument("--nwb-share", type=tape_cli._share, action="append", default=[], metavar="NAME=PATH",
+                               help="as `wlxsf nas` takes it: for what leaves the NAS this week")
 
     # No section citation in the help string itself, deliberately (Task 10
     # whole-branch review, round 3): "parent spec section 8/9" was wrong --
@@ -508,6 +512,11 @@ def main(argv: list[str] | None = None) -> int:
     # for anything and fails closed (Task 10 whole-branch review, BLOCKING
     # fix 2).
     tape_p.add_argument("--nas-root", type=Path, default=None)
+
+    from wl_xsavefile.cli import nas as nas_cli
+
+    tape_cli.add_parser(subparsers, absolute_path)
+    nas_cli.add_parser(subparsers, absolute_path)
 
     try:
         args = parser.parse_args(argv)
@@ -980,6 +989,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{count} session{'' if count == 1 else 's'} given the sync box's clock (amendment 48's back-fill)")
         return 0
 
+    if args.group == "tape":
+        return tape_cli.run(args)
+
+    if args.group == "nas":
+        return nas_cli.run(args)
+
     if args.group == "tape-manifest":
         from wl_xsavefile.archive.tape import staging_manifest
 
@@ -1109,6 +1124,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"freed sessions skipped: {report['freed_skipped']}")
         if report.get("auto_reclaimed") is not None:
             print(f"freed automatically: {report['auto_reclaimed']}")
+        if report.get("nas_left") is not None:
+            print(f"left the NAS: {report['nas_left']}")
         # `None`, not `0`: `run_once` returns `None` specifically when
         # archival was never configured, so this is never collapsed into the
         # same line a genuinely-ran-and-found-nothing pass would print --
@@ -1261,7 +1278,7 @@ def main(argv: list[str] | None = None) -> int:
         from wl_xsavefile.cli.report import write_report
 
         path = write_report(
-            Path(args.out), Path(args.root), prefix=args.prefix, nas_root=args.nas_root
+            Path(args.out), Path(args.root), prefix=args.prefix, nas_root=args.nas_root, nwb_shares=dict(args.nwb_share)
         )
         print(path.read_text(), end="")
         return 0

@@ -59,27 +59,28 @@ def extract_rhs(session_dir: Path):
 
 def extract_spikeglx(nidq_bin: Path):
     from wl_xsavefile.timebase._nidq_meta import read_nidq_meta
-    from wl_xsavefile.timebase.extract import NIDQ_BARCODE_XD_LINE, BitStream
+    from wl_xsavefile.timebase.extract import BitStream
 
     meta = read_nidq_meta(nidq_bin.with_suffix(".meta"))
     interleaved = np.fromfile(nidq_bin, dtype=np.int16)
     samples = interleaved.reshape(-1, meta.n_channels)
-    words = samples[:, meta.n_analog_channels].astype(np.uint16)
-    return BitStream(edges=edges_from_bit(words, NIDQ_BARCODE_XD_LINE, meta.sample_rate_hz),
+    words = samples[:, meta.n_analog_channels + 1].astype(np.uint16)  # P0.16 to P0.31, the barcode on P0.25
+    return BitStream(edges=edges_from_bit(words, 25 - 16, meta.sample_rate_hz),
                      fs_hz=meta.sample_rate_hz, n_samples=int(samples.shape[0]))
 
 
 # -- events/extract.py::extract_nidq_words, extract_rhs_witness, at 7358a93 ---------------------------------------
 def extract_nidq_words(nidq_bin: Path):
-    from wl_xsavefile.events.extract import _NIDQ_STROBE_BIT, WordStream
+    from wl_xsavefile.events.extract import WordStream
     from wl_xsavefile.timebase._nidq_meta import read_nidq_meta
 
     meta = read_nidq_meta(nidq_bin.with_suffix(".meta"))
     raw = np.fromfile(nidq_bin, dtype=np.int16)
     samples = raw.reshape(-1, meta.n_channels)
-    control = samples[:, meta.n_analog_channels].astype(np.uint16)
-    data = samples[:, meta.n_analog_channels + 1].astype(np.uint16)
-    strobe = (control >> _NIDQ_STROBE_BIT) & 1
+    low, high = (samples[:, meta.n_analog_channels + k].astype(np.uint16).astype(np.uint32) for k in (0, 1))
+    port = low | high << 16  # bit k is line P0.k
+    data = (port >> 8) & 0xFFFF
+    strobe = (port >> 24) & 1
     falling = np.flatnonzero((strobe[:-1] == 1) & (strobe[1:] == 0))
     words = tuple((int(index), int(data[index])) for index in falling)
     return WordStream(words=words, fs_hz=meta.sample_rate_hz)

@@ -29,7 +29,7 @@ from wl_xsavefile.nwb.layout import IDENTITY_PATHS, identity_path
 Table = dict[str, np.ndarray]
 
 # Each layout this reader has a branch for.
-_BRANCHES = (1, 2, 3, 4, 5, 6)
+_BRANCHES = (1, 2, 3, 4, 5, 6, 7)
 
 
 class ReadRefused(Exception):
@@ -177,6 +177,9 @@ def _branch(number: int):
     if number == 6:
         from wl_xsavefile.nwb.read_layouts import v6
         return v6
+    if number == 7:
+        from wl_xsavefile.nwb.read_layouts import v7
+        return v7
     raise LayoutUnknown(f"layout {number} has no branch")  # unreachable: `_layout` refused it
 
 

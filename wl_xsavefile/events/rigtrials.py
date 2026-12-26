@@ -377,6 +377,9 @@ OPTIONAL: dict[str, Kind] = {
     # start waited for the previous pour (null on a kiosk lane's line); and the
     # run clock at its end.
     "reward_sizes": TEXT, "task_amounts_changed": BOOLEAN, "pour_wait_s": NUMBER, "run_s": NUMBER,
+    # The rig's online estimate of the reaction time, by its own count of
+    # frames; no key on a line whose trial had none (wl-xcon's XC-953).
+    "rig_rt_s": NUMBER,
 }
 # The three that are no single value, each read by its own function.
 _NESTED = ("stimuli", "rewards", "tokens")
@@ -416,6 +419,7 @@ class RigTrial:
     task_amounts_changed: bool | None = None
     pour_wait_s: float | None = None
     run_s: float | None = None
+    rig_rt_s: float | None = None
     stimuli: tuple[Stimulus, ...] | None = None
     # In the order paid, () for a trial that paid none; None where not recorded.
     rewards: tuple[Reward, ...] | None = None

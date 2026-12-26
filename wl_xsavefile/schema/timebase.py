@@ -1202,6 +1202,8 @@ class TimingProvenance(dj.Computed):
         rejected segment, or another system that could not be fitted -- which
         is the case the gate was separated from `failed` to rescue.
         """
+        import logging
+
         from wl_xsavefile.contracts.events import DecodeError, decode_stream
         from wl_xsavefile.contracts.sidecar import read_sidecar
         from wl_xsavefile.events import agreement
@@ -1497,10 +1499,10 @@ class TimingProvenance(dj.Computed):
 
             # -- The NI's independent full-code record, where `spikeglx` is
             # present AND its own barcode fit succeeded (no rate to convert
-            # native time with otherwise). A recording whose sidecar declares
-            # fewer than two digital words -- barcode only, no code lines --
-            # is caught by `extract_nidq_words` itself and treated as absent,
-            # not a crash: the same "specified and unavailable, not silently
+            # native time with otherwise). A recording that has the barcode but
+            # not every code line is refused by `extract_nidq_words`, which
+            # names the line; it is logged and treated as absent, not a
+            # crash: the same "specified and unavailable, not silently
             # wrong" rule `timebase/extract.py::extract_bcam` already applies
             # to a sidecar missing its own optional fields.
             nidq_pairs: list[tuple[float, int]] | None = None
@@ -1522,7 +1524,8 @@ class TimingProvenance(dj.Computed):
                     for scan in segments.scan_system("spikeglx", session_dir / "spikeglx"):
                         try:
                             word_stream = extract_nidq_words(scan.path)
-                        except ValueError:
+                        except ValueError as error:
+                            logging.getLogger(__name__).warning("the NI's codes are no second record: %s", error)
                             continue
                         # A run sharing no barcode with the reference, every placed
                         # clock's (design spec `2026-12-01-syncbox-bridges-design.md`

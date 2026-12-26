@@ -1995,6 +1995,7 @@ def build_report(
     prefix: str = DEFAULT_PREFIX,
     now: datetime.datetime | None = None,
     nas_root: Path | None = None,
+    nwb_shares: dict[str, Path] | None = None,
 ) -> str:
     from wl_xsavefile.ingest import landing
     from wl_xsavefile.schema import ingest
@@ -2178,6 +2179,9 @@ def build_report(
     # Automatic reclamation's sections follow the blocked list and its note
     # (design spec `2026-12-06-auto-reclaim-design.md` goal 5).
     lines += [""] + _auto_reclaim_lines(at, prefix=prefix)
+    from wl_xsavefile.tape import leaving
+
+    lines += [""] + leaving.report_lines(landing.to_naive_utc(at), nas_root, nwb_shares or {}, prefix=prefix)
     lines += [""] + _behaviour_lines(at, prefix=prefix)
 
     # Design spec section 3.2: "somebody has to tell the rig it is safe" --
@@ -2188,10 +2192,13 @@ def build_report(
     # it." Named unconditionally, the same reason `Ingested`/`Quarantined`
     # above print "- none" rather than omit the heading when empty: a
     # missing section and an empty one must never render identically.
+    # One that left the NAS is on two checked tapes: a rig that was never told
+    # may still clear it.
+    left = [] if verified_archives is None else leaving.on_tape_only(prefix=prefix)
     lines += [
         "",
         "## Sessions whose rig may clear its copy"
-        + ("" if verified_archives is None else f" — {len(verified_archives)}"),
+        + ("" if verified_archives is None else f" — {len(verified_archives) + len(left)}"),
         "",
     ]
     if verified_archives is None:
@@ -2211,7 +2218,8 @@ def build_report(
             f"- `{row['subject']}` @ {row['session_datetime']:%Y-%m-%d %H:%M} — "
             f"verified at `{row['archive_host']}:{row['archive_share']}/{row['archive_path']}`"
             for row in verified_archives
-        ] or ["- none"]
+        ] + [f"- `{row['subject']}` @ {row['session_datetime']:%Y-%m-%d %H:%M} — on two checked tapes, and off the NAS"
+             for row in left] or ["- none"]
 
     lines += ["", "## Deferred (transient contention)", ""]
     lines += [_DEFERRED_NOTE]
@@ -2608,11 +2616,12 @@ def write_report(
     prefix: str = DEFAULT_PREFIX,
     now: datetime.datetime | None = None,
     nas_root: Path | None = None,
+    nwb_shares: dict[str, Path] | None = None,
 ) -> Path:
     """Write `out_dir/YYYY-MM-DD.md` and return its path."""
     at = now or datetime.datetime.now(datetime.UTC)
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / f"{at:%Y-%m-%d}.md"
-    path.write_text(build_report(root, prefix=prefix, now=at, nas_root=nas_root), encoding="utf-8")
+    path.write_text(build_report(root, prefix=prefix, now=at, nas_root=nas_root, nwb_shares=nwb_shares), encoding="utf-8")
     return path

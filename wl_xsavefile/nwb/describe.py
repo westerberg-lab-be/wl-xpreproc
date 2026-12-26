@@ -55,8 +55,10 @@ def demo_sentence(demo: dict) -> str:
     if gaze is None and noise is None and housings is None:
         return (head + "what stood in for the eye is not recorded, nor the noise added to each sample, nor whether "
                 "the light sensors' housings were stand-ins.")
+    # What wl-xcon calls each: `mouse` is a thing, `scripted` says how.
+    eye = "scripted gaze" if gaze == "scripted" else gaze
     clauses = [
-        f"a {gaze} stood in for the eye" if gaze is not None else "what stood in for the eye is not recorded",
+        f"a {eye} stood in for the eye" if gaze is not None else "what stood in for the eye is not recorded",
         f"{noise:g} deg of noise was added to each of its samples" if noise is not None
         else "the noise added to each of its samples is not recorded",
         "the light sensors' housings were stand-ins" if housings
