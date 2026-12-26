@@ -194,8 +194,11 @@ def wave_edges(ap_meta: Path) -> tuple[sync_wave.Edges, float]:
     if fields.get("snsApLfSy", "").rpartition(",")[2].strip() != "1":
         raise ValueError(f"{ap_meta.name}: snsApLfSy is {fields.get('snsApLfSy', 'missing')}, so the file has no SY "
                          "channel, which would hold the wave")
-    if not ap_bin.is_file():
-        raise FileNotFoundError(f"{ap_bin.name} is missing, and its .meta is there")
+    try:
+        ap_bin.stat()
+    except FileNotFoundError as exc:
+        # What the folder holds, and no fault of reading it, so not an OSError (`fit_probe_clock`).
+        raise ValueError(f"{ap_bin.name} is missing, and its .meta is there") from exc
     if n_values(ap_bin, np.int16) % n_channels:
         raise ValueError(f"{ap_bin.name}: {n_values(ap_bin, np.int16)} int16 samples do not divide into the "
                          f"{n_channels} channels its .meta declares, so it was cut short or is another recording's")
@@ -225,9 +228,12 @@ def fit_probe_clock(nidq_bin: Path, stream: str) -> ProbeClockFit:
     """The clock of the probe `stream` ("imec0") of the run whose NI file is `nidq_bin`.
 
     What the files hold never raises, as in `read_probe`: a landed file does not change, so a wave that can't be used
-    is the headers' map with the reason. FileNotFoundError where the run's folder, its NI file or the probe's `.meta`
-    is gone. The segment was placed from the one and the census read the other, so they were there: the session's
-    folder has been freed or moved, whole, and what is recorded now would stay when it is back."""
+    is the headers' map with the reason, a missing `.ap.bin` beside its `.meta` among them.
+
+    **Every OSError raises**, too many open files or a disk that did not answer as much as a file that is gone: it
+    passes, and a reason recorded for it would stay. FileNotFoundError where the run's folder, its NI file or the
+    probe's `.meta` is gone. The segment was placed from the one and the census read the other, so they were there: the
+    session's folder has been freed or moved, whole."""
     ap_meta = next((meta for meta in _metas(nidq_bin) if f"imec{_STREAM.search(meta.name).group(1)}" == stream), None)
     if ap_meta is None:
         raise FileNotFoundError(f"{nidq_bin.parent}: {stream}'s .ap.meta is gone, which the census has read")
@@ -239,7 +245,7 @@ def fit_probe_clock(nidq_bin: Path, stream: str) -> ProbeClockFit:
         probe, duration_s = wave_edges(ap_meta)
         paired = sync_wave.pair(probe, ni)
         clock, drift_ppm, residual_us_max = sync_wave.build(paired, duration_s)
-    except (OSError, ValueError) as exc:
+    except ValueError as exc:
         needed = (ap_meta, nidq_bin, nidq_bin.with_suffix(".meta"))
         gone = [path.name for path in needed if not path.is_file()]
         if gone:

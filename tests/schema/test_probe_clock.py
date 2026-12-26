@@ -259,6 +259,42 @@ def test_files_that_are_gone_are_waited_for_and_never_recorded(landed, tmp_path,
     assert (ephys.ProbeClock & clock_key).fetch1("method") == "wave"
 
 
+def test_a_fault_of_the_machine_that_passes_leaves_no_row(landed, prefix, monkeypatch):
+    """Too many files open: the key is in `error`, as any stage's is, and once a person clears it the wave is used."""
+    import errno
+    import os
+
+    from wl_xsavefile import daemon
+    from wl_xsavefile.schema import ephys
+    from wl_xsavefile.timebase import channels
+
+    (row,) = _rows(landed["minute"][1])
+    clock_key = {name: row[name] for name in ephys.ProbeClock.primary_key}
+    mine = ephys.ProbeClock.jobs & clock_key
+    (ephys.ProbeClock & clock_key).delete(prompt=False)
+    real = np.memmap
+
+    def failing(path, *args, **kwargs):
+        if str(path).endswith(".ap.bin"):
+            raise OSError(errno.EMFILE, os.strerror(errno.EMFILE), str(path))
+        return real(path, *args, **kwargs)
+
+    try:
+        with monkeypatch.context() as patched:
+            patched.setattr(channels.np, "memmap", failing)
+            report = daemon.run_once(prefix=prefix)
+        assert [error for error in report["errors"] if "Too many open files" in error]
+        assert not ephys.ProbeClock & clock_key
+        assert [str(status) for status in mine.to_arrays("status")] == ["error"]
+        daemon.run_once(prefix=prefix)
+        assert not ephys.ProbeClock & clock_key
+        (mine & "status = 'error'").delete()
+        daemon.run_once(prefix=prefix)
+    finally:
+        ephys.ProbeClock.populate(clock_key)
+    assert (ephys.ProbeClock & clock_key).fetch1("method") == "wave"
+
+
 def test_an_nwb_file_waits_for_every_probes_clock(landed):
     """And so does freeing scratch, which waits for the published file."""
     from wl_xsavefile.nwb.gather import readiness
