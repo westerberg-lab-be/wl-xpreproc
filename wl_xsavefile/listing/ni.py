@@ -7,7 +7,7 @@ import collections
 import datetime
 from typing import NamedTuple
 
-from wl_xsavefile.timebase.ni_checks import nidq_missing
+from wl_xsavefile.timebase.ni_checks import CLOCK_COLUMNS, nidq_missing
 
 
 class NiFacts(NamedTuple):
@@ -41,10 +41,10 @@ def gather_ni(keys) -> dict[tuple[str, datetime.datetime], NiFacts]:
         headers[(row["subject"], row["session_datetime"])].append(
             {name: row[name] for name in ("file_path", "sample_rate_hz", "ai_termination")})
     clocks = collections.defaultdict(list)
-    for row in (ephys.ProbeClock & keys).proj("method", "reason", "longest_gap_s").to_dicts(
+    for row in (ephys.ProbeClock & keys).proj(*CLOCK_COLUMNS).to_dicts(
             order_by=("segment_id", "stream")):
         clocks[(row["subject"], row["session_datetime"])].append(
-            {name: row[name] for name in ("segment_id", "stream", "method", "reason", "longest_gap_s")})
+            {name: row[name] for name in ("segment_id", "stream", *CLOCK_COLUMNS)})
     found = {}
     for session, synthetic in landed.items():
         exempt = synthetic or session in demos

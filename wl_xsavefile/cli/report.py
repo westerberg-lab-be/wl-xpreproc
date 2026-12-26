@@ -1566,10 +1566,10 @@ _NI_WINDOW_DAYS = 7
 def _ni_lines(since: datetime.datetime, prefix: str = DEFAULT_PREFIX) -> tuple[list[str], list[str], list[str]]:
     """Each session landed since `since` that has no nidq file; each NI file recorded with the card set another way
     (design spec `2026-12-23-ni-checks-design.md` section 3); and each probe whose clock the shared wave did not place
-    on the NI card's, or was away from for over a minute (`2026-12-25-neural-signals-design.md` section 1)."""
+    on the NI card's, or did doubtfully or not for over a minute (`2026-12-25-neural-signals-design.md` section 1)."""
     from wl_xsavefile.listing.ni import gather_ni
     from wl_xsavefile.schema import ephys, ingest
-    from wl_xsavefile.timebase.ni_checks import header_problems, probe_clock_problem
+    from wl_xsavefile.timebase.ni_checks import header_problems, probe_clock_problems
 
     # Nothing else in the report reads this one.
     ephys.activate(prefix=prefix)
@@ -1587,7 +1587,7 @@ def _ni_lines(since: datetime.datetime, prefix: str = DEFAULT_PREFIX) -> tuple[l
         settings += [f"{who}{header['file_path']}: {problem.words}" for header in found.headers
                      for problem in header_problems(header["sample_rate_hz"], header["ai_termination"])]
         clocks += [f"{who}{clock['stream']} of {clock['segment_id']}: {problem.words}" for clock in found.probe_clocks
-                   if (problem := probe_clock_problem(clock["method"], clock["reason"], clock["longest_gap_s"]))]
+                   for problem in probe_clock_problems(clock)]
     return missing, settings, clocks
 
 

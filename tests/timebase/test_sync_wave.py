@@ -11,6 +11,7 @@ import time
 import numpy as np
 import pytest
 
+from wl_xsavefile.timebase.ni_checks import Problem, probe_clock_problems
 from wl_xsavefile.timebase.sync_wave import (
     KNOT_S,
     ClockMap,
@@ -19,6 +20,7 @@ from wl_xsavefile.timebase.sync_wave import (
     Paired,
     build,
     edges_of,
+    end_difference_s,
     from_headers,
     longest_gap_s,
     pair,
@@ -49,6 +51,33 @@ def _without(edges: Edges, start_s: float, stop_s: float) -> Edges:
         return times[(times < start_s) | (times >= stop_s)]
 
     return Edges(outside(edges.rising_s), outside(edges.falling_s))
+
+
+def _lost(by_s: float, at_s: float, ppm: float = 0.0):
+    """A probe that loses `by_s` of samples at `at_s`, or gains them if negative: every later time is that much less."""
+    return lambda ni_s: _fast(ppm)(ni_s) - np.where(ni_s > at_s, by_s, 0.0)
+
+
+def _lossy(duration_s: float, by_s: float, at_s: float, ppm: float = 0.0) -> tuple[Edges, Edges]:
+    """`_wave` of such a probe: the edges in the stretch it lost are not in its file."""
+    _, ni = _wave(duration_s)
+    seen = _without(ni, at_s, at_s + by_s)
+    probe = _lost(by_s, at_s, ppm)
+    return Edges(_sampled(probe(seen.rising_s)), _sampled(probe(seen.falling_s))), ni
+
+
+def _problems(probe: Edges, ni: Edges, probe_duration_s: float, ni_duration_s: float) -> list[Problem]:
+    """What a person is told of the map from these edges."""
+    paired = pair(probe, ni)
+    found, _, residual_us = build(paired, probe_duration_s)
+    return probe_clock_problems({
+        "method": "wave", "reason": "", "residual_us_max": residual_us,
+        "longest_gap_s": longest_gap_s(paired, found, probe_duration_s, ni_duration_s),
+        "end_difference_s": end_difference_s(found, probe_duration_s, ni_duration_s)})
+
+
+def _codes(*args) -> list[str]:
+    return [problem.code for problem in _problems(*args)]
 
 
 def _n(edges: Edges) -> int:
@@ -188,6 +217,9 @@ def test_a_probe_that_loses_samples_is_paired_on_both_sides_of_the_loss():
     paired = pair(probe, ni)
     assert (paired.n_unpaired_probe, paired.n_unpaired_ni) == (0, 0)
     _assert_right(paired, probe_time)
+    # The pairs are right, and the map between the two on either side of the step is up to 20 ms off.
+    (problem,) = _problems(probe, ni, 599.96, 600.0)
+    assert problem.code == "probe_clock_doubtful" and "ms" in problem.words
 
 
 def test_a_wave_that_starts_late_is_paired_and_the_wait_counted():
@@ -332,8 +364,10 @@ def test_the_residual_is_the_worst_edges():
     def probe_time(ni_s):
         return ni_s - np.where(ni_s > 300.0, 2e-3, 0.0)
 
-    _, _, residual_us = build(pair(*_wave(600.0, probe_time)), 600.0)
+    edges = _wave(600.0, probe_time)
+    _, _, residual_us = build(pair(*edges), 600.0)
     assert 500.0 < residual_us <= 2100.0
+    assert _codes(*edges, 599.998, 600.0) == ["probe_clock_doubtful"]
 
 
 @pytest.mark.parametrize("duration_s", [0.0, 30.0, HOURS_8])
@@ -387,6 +421,50 @@ def test_the_start_is_held_to_a_quarter_of_the_waves_own_period():
     assert build(shifted, 601.0, period_s=10.0)[0].to_ni(1.0) == pytest.approx(0.0, abs=1e-6)
     with pytest.raises(NoWave, match="files' start"):
         build(shifted, 601.0)
+
+
+# --- Held against the files' ends as well -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("by_s", [0.8, 0.95, 1.0, 1.003, 2.0, -0.8, -1.0, -2.0])
+def test_a_loss_near_a_whole_period_is_told_by_the_files_ends(by_s):
+    """Every later edge is paired with a neighbour a whole period off. With 1.0 s nothing else shows it: the pairs
+    agree with one another to a sample, on both sides of the loss."""
+    probe, ni = _lossy(HOURS_8, by_s, 4000.1, ppm=10.0)
+    truth = _lost(by_s, 4000.1, ppm=10.0)
+    end_s = float(truth(HOURS_8))
+    found, _, _ = build(pair(probe, ni), end_s)
+    periods = np.sign(by_s) * round(abs(by_s))
+    assert end_difference_s(found, end_s, HOURS_8) == pytest.approx(-periods, abs=1e-3)
+    (problem,) = _problems(probe, ni, end_s, HOURS_8)
+    assert problem.code == "probe_clock_doubtful" and f"{abs(periods):.3f} s" in problem.words
+
+
+@pytest.mark.parametrize("by_s", [0.001, 0.01, 0.1, -0.001, -0.01, -0.1])
+def test_a_smaller_loss_is_told_by_the_edges_beside_it(by_s):
+    probe, ni = _lossy(HOURS_8, by_s, 4000.1, ppm=10.0)
+    end_s = float(_lost(by_s, 4000.1, ppm=10.0)(HOURS_8))
+    found, _, _ = build(pair(probe, ni), end_s)
+    assert abs(end_difference_s(found, end_s, HOURS_8)) < 1e-3
+    assert _codes(probe, ni, end_s, HOURS_8) == ["probe_clock_doubtful"]
+
+
+@pytest.mark.parametrize("ppm", [50.0, 100.0, 200.0])
+@pytest.mark.parametrize("first_s", [5.0, 6.0])
+def test_a_few_seconds_of_wave_before_a_long_gap_are_told_by_the_files_ends(ppm, first_s):
+    """The rate from so few edges is too poor to carry the pairing over the gap, and it goes on a period or more off."""
+    probe, ni = _wave(HOURS_8, _fast(ppm))
+    probe, ni = (_without(edges, first_s * scale, 20_000.0 * scale)
+                 for edges, scale in ((probe, 1 + ppm * 1e-6), (ni, 1.0)))
+    end_s = HOURS_8 * (1 + ppm * 1e-6)
+    found, _, _ = build(pair(probe, ni), end_s)
+    assert _worst_s(found, _fast(ppm), HOURS_8) > 0.9
+    assert _codes(probe, ni, end_s, HOURS_8) == ["probe_clock_doubtful", "probe_wave_interrupted"]
+
+
+@pytest.mark.parametrize("ppm", [-200.0, 10.0, 200.0])
+def test_a_clean_recording_has_nothing_to_tell(ppm):
+    assert _codes(*_wave(HOURS_8, _fast(ppm)), HOURS_8 * (1 + ppm * 1e-6), HOURS_8) == []
 
 
 # --- The longest stretch without a pair -------------------------------------------------------------------------------

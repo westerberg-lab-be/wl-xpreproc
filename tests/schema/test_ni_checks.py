@@ -100,26 +100,31 @@ def _ni_flags(key) -> list[str]:
 
 @pytest.fixture(scope="module")
 def sessions(daemon_module, prefix, tmp_path_factory):
-    """Each by name, after one daemon pass. Every NI file is the generator's, at 30 kHz, and only two sessions have
-    the probes' wave. Deleted when the module ends:
+    """Each by name, after one daemon pass. Every NI file is the generator's, at 30 kHz, and only three sessions
+    have the probes' wave. Deleted when the module ends:
     their rows change after the pass, so the next module's pass would list them again among its own."""
     import datetime
 
     from wl_xsavefile.schema import core, ingest, pipeline
-    from wl_xsavefile.synth.recipe import BlockSpec, MontageSpec, SyncWaveSpec, SyntheticTask
+    from wl_xsavefile.synth.recipe import CI_RECIPE, BlockSpec, MontageSpec, SyncWaveSpec, SyntheticTask
 
     ephys, behaviour = ("syncbox", "spikeglx"), ("syncbox",)
-    wave = {"differential": SyncWaveSpec(), "interrupted": SyncWaveSpec(lost_s=(("imec0", 10.0, 75.0),))}
+    wave = {"differential": SyncWaveSpec(), "interrupted": SyncWaveSpec(lost_s=(("imec0", 10.0, 75.0),)),
+            "short_probe": SyncWaveSpec()}
     minutes = {"blocks": (BlockSpec(task_type=SyntheticTask.RF_MAP, n_trials=30, trial_duration_s=3.0),),
                "montages": (MontageSpec(start_s=0.0, end_s=90.0),)}
     keys = {name: _landed(tmp_path_factory, systems, **({"sync_wave": wave[name]} if name in wave else {}),
                           **(minutes if name == "interrupted" else {})) for name, systems in {
-        "nrse": ephys, "differential": ephys, "interrupted": ephys, "only_probes": ephys, "synthetic": ephys,
+        "nrse": ephys, "differential": ephys, "interrupted": ephys, "only_probes": ephys,
+        "short_probe": ephys, "synthetic": ephys,
         "demo": ephys, "behaviour": behaviour, "synthetic_behaviour": behaviour, "demo_behaviour": behaviour,
         "kiosk": behaviour, "untimed": behaviour}.items()}
     _state(keys["nrse"], niAiTermination="NRSE")
     _state(keys["differential"], niAiTermination="Differential")
     _remove(keys["only_probes"], "*.nidq.*")
+    # Two seconds of a probe's file are lost from its end.
+    (ap,) = (_folder(keys["short_probe"]) / "spikeglx").glob("*.ap.bin")
+    ap.write_bytes(ap.read_bytes()[:-2 * 30_000 * 2 * (CI_RECIPE.n_ap_channels + 1)])
     for name, key in keys.items():
         if not name.startswith("synthetic"):
             _real(key)
@@ -138,6 +143,7 @@ def sessions(daemon_module, prefix, tmp_path_factory):
     ("nrse", ["ni_rate_unexpected", "probe_clock_uncertain"]),
     ("interrupted", ["ni_termination_not_stated", "ni_rate_unexpected", "probe_wave_interrupted"]),
     ("differential", ["ni_termination_not_nrse", "ni_rate_unexpected"]),
+    ("short_probe", ["ni_termination_not_stated", "ni_rate_unexpected", "probe_clock_doubtful"]),
     ("only_probes", ["nidq_missing"]), ("behaviour", ["nidq_missing"]),
     ("synthetic", []), ("demo", []), ("synthetic_behaviour", []), ("demo_behaviour", []), ("kiosk", [])])
 def test_what_each_session_is_flagged_for(sessions, name, codes):
@@ -172,7 +178,8 @@ def test_the_daily_report_names_them_for_a_week(sessions, prefix, tmp_path):
     from wl_xsavefile.schema import ingest
 
     now = datetime.datetime(2024, 6, 1, 12, tzinfo=datetime.UTC)
-    names = ("nrse", "synthetic", "interrupted", "differential", "behaviour", "synthetic_behaviour", "kiosk")
+    names = ("nrse", "synthetic", "interrupted", "short_probe", "differential", "behaviour",
+             "synthetic_behaviour", "kiosk")
     for name in names:
         ingest.Ingestion.update1({**sessions[name], "ingested_at": datetime.datetime(2024, 5, 28)})
 
@@ -186,13 +193,15 @@ def test_the_daily_report_names_them_for_a_week(sessions, prefix, tmp_path):
     assert "is not picked up yet: keep it with the session" in missing and "wlxsf" not in missing
     settings = section("NI card settings to check", now)
     assert [name for name in names if sessions[name]["subject"] in settings] == [
-        "nrse", "interrupted", "differential"]
+        "nrse", "interrupted", "short_probe", "differential"]
     assert "Differential" in settings
     clocks = section("Probe clocks to check", now)
-    assert [name for name in names if sessions[name]["subject"] in clocks] == ["nrse", "interrupted"]
-    (header,), (gap,) = ([line for line in clocks.splitlines() if sessions[name]["subject"] in line]
-                         for name in ("nrse", "interrupted"))
+    assert [name for name in names if sessions[name]["subject"] in clocks] == [
+        "nrse", "interrupted", "short_probe"]
+    (header,), (gap,), (short,) = ([line for line in clocks.splitlines() if sessions[name]["subject"] in line]
+                                 for name in ("nrse", "interrupted", "short_probe"))
     assert "imec0" in header and "line P0.7 was not recorded" in header
     assert "imec0" in gap and "away for 66 s" in gap
+    assert "imec0" in short and "may be wrong by that much" in short
     later = section("Sessions with no nidq file", now + datetime.timedelta(days=7))
     assert sessions["behaviour"]["subject"] not in later

@@ -71,7 +71,8 @@ def test_probe_files_no_probe_was_read_from_are_flagged_once():
     assert files[0] in flag["message"] and files[4] not in flag["message"] and "2 more" in flag["message"]
 
 
-_CLOCK = {"segment_id": "100.nidq.bin", "stream": "imec0", "method": "wave", "reason": "", "longest_gap_s": 0.5}
+_CLOCK = {"segment_id": "100.nidq.bin", "stream": "imec0", "method": "wave", "reason": "", "longest_gap_s": 0.5,
+          "end_difference_s": 1e-5, "residual_us_max": 31.0}
 
 
 def _clock_flags(*rows) -> list[dict]:
@@ -85,7 +86,7 @@ def test_a_probe_placed_by_the_wave_is_not_flagged():
 
 
 def test_each_probe_placed_without_the_wave_is_flagged_for_itself():
-    placed = {"method": "header", "longest_gap_s": None}
+    placed = {"method": "header", "longest_gap_s": None, "end_difference_s": None, "residual_us_max": None}
     flags = _clock_flags({**placed, "stream": "imec1", "reason": "the probe has no wave"}, {},
                          {**placed, "segment_id": "200.nidq.bin", "reason": "line P0.7 was not recorded"})
     assert [(flag["code"], flag["segment_id"]) for flag in flags] == [
@@ -106,3 +107,29 @@ def test_a_minute_is_the_limit():
 
     assert WAVE_GAP_S == 60.0
     assert [flag["code"] for flag in _clock_flags({"longest_gap_s": 60.1})] == ["probe_wave_interrupted"]
+
+
+@pytest.mark.parametrize(("found", "says"), [
+    ({"end_difference_s": 1.0}, "1.000 s after"), ({"end_difference_s": -2.0}, "2.000 s before"),
+    ({"residual_us_max": 4887.0}, "4.9 ms"),
+])
+def test_a_map_that_does_not_hold_is_flagged_in_plain_words(found, says):
+    (flag,) = _clock_flags({"stream": "imec2", **found})
+    assert (flag["code"], flag["segment_id"]) == ("probe_clock_doubtful", "100.nidq.bin")
+    assert "imec2" in flag["message"] and says in flag["message"] and "may be wrong by" in flag["message"]
+
+
+def test_the_limits_of_a_doubtful_map():
+    from wl_xsavefile.timebase.ni_checks import END_DIFFERENCE_S, RESIDUAL_US
+
+    assert (END_DIFFERENCE_S, RESIDUAL_US) == (0.25, 250.0)
+    assert _clock_flags({"end_difference_s": 0.25, "residual_us_max": 250.0}, {"end_difference_s": -0.25}) == []
+    for past in ({"end_difference_s": 0.251}, {"end_difference_s": -0.251}, {"residual_us_max": 250.1}):
+        assert [flag["code"] for flag in _clock_flags(past)] == ["probe_clock_doubtful"]
+
+
+def test_one_map_can_be_doubtful_for_two_reasons_and_its_wave_interrupted():
+    """One flag of each code for a probe: the first names every reason."""
+    doubtful, away = _clock_flags({"end_difference_s": 1.0, "residual_us_max": 600.0, "longest_gap_s": 90.0})
+    assert (doubtful["code"], away["code"]) == ("probe_clock_doubtful", "probe_wave_interrupted")
+    assert "1.000 s after" in doubtful["message"] and "0.6 ms" in doubtful["message"]

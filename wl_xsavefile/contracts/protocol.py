@@ -754,6 +754,7 @@ ListedFlagCode = Literal[
     "nidq_missing",
     "probe_files_unread",
     "probe_clock_uncertain",
+    "probe_clock_doubtful",
     "probe_wave_interrupted",
 ]
 

@@ -54,20 +54,23 @@ before. **No field, default or enum of any schema changes.**
 
 ---
 
-# OPEN — two warnings about a probe's clock
+# OPEN — three warnings about a probe's clock
 
 **Added by the probe clocks (2026-12-25).** Opened with
 [`specs/2026-12-25-neural-signals-design.md`](superpowers/specs/2026-12-25-neural-signals-design.md) section 1. **Ships at
 that merge**, not before.
 
-- **Two flag codes, blocking nothing,** one for each probe of each SpikeGLX file, with the file in `segment_id` and the
+- **Three flag codes, blocking nothing,** each given for each probe of each SpikeGLX file, with the file in `segment_id` and the
   probe's stream (`imec0`) in the message:
   - `probe_clock_uncertain`: the probe and the NI card did not both record the 1 Hz wave that relates their clocks, or it
     could not be used. The probe's times may be off by 0.3 s or more after 8 hours. The message says why.
-  - `probe_wave_interrupted`: the wave was used, and was away for more than 60 s. The message says for how long.
+  - `probe_clock_doubtful`: the wave was used, and the result does not hold everywhere, as when one file lost samples
+    partway. The probe's times may be wrong, by up to whole seconds. The message says what was found and by how much.
+  - `probe_wave_interrupted`: the wave was used, and was away for more than 60 s. The message says for how long. A probe
+    can have this one and `probe_clock_doubtful` together.
 - **Every session recorded before the board has the wave's input (revision B) gets the first,** once for each probe and
-  file. Neither is given to a demo or to a session this package generated.
-- `session_listing.json` is re-exported (the two codes). No field is added.
+  file. None is given to a demo or to a session this package generated.
+- `session_listing.json` is re-exported (the three codes). No field is added.
 
 ---
 

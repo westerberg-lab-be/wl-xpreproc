@@ -386,6 +386,8 @@ class ProbeClock(dj.Computed):
     # the two files' common start and their headers' rates, which may be a
     # third of a second out after 8 hours. It is never chosen in silence: the
     # listing and the daily report name each one (probe_clock_uncertain).
+    # They name a `wave` whose map does not hold too (probe_clock_doubtful):
+    # the two files should end together by it, and every edge lie on it.
     -> ProbeCensus.Probe
     ---
     method                 : enum('wave','header')
@@ -394,6 +396,7 @@ class ProbeClock(dj.Computed):
     n_unpaired_probe       : int unsigned   # edges in the probe's file alone
     n_unpaired_ni          : int unsigned   # edges in the NI card's alone
     longest_gap_s = null   : double         # the longest stretch without a pair, up to the shorter file's end
+    end_difference_s = null : double        # how far after the NI file's end the map puts the probe file's
     drift_ppm = null       : double         # the probe's mean rate against the NI card's, positive where it is fast
     residual_us_max = null : double         # the farthest a pair lies from the map
     knots_probe_s          : <blob>         # the map: seconds of the probe's file,
@@ -415,7 +418,8 @@ class ProbeClock(dj.Computed):
         self.insert1({
             **key, "method": fit.method, "reason": fit.reason[:255], "n_pairs": fit.n_pairs,
             "n_unpaired_probe": fit.n_unpaired_probe, "n_unpaired_ni": fit.n_unpaired_ni,
-            "longest_gap_s": fit.longest_gap_s, "drift_ppm": fit.drift_ppm, "residual_us_max": fit.residual_us_max,
+            "longest_gap_s": fit.longest_gap_s, "end_difference_s": fit.end_difference_s,
+            "drift_ppm": fit.drift_ppm, "residual_us_max": fit.residual_us_max,
             "knots_probe_s": fit.clock.probe_s, "knots_ni_s": fit.clock.ni_s,
         })
 

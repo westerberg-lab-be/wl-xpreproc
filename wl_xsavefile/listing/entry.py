@@ -125,7 +125,7 @@ class SessionFacts:
     # and has none (`listing/ni.py`); empty and False for a demo and a synthetic session.
     nidq_headers: list[dict] = ()
     nidq_missing: bool = False
-    # Its `ephys.ProbeClock` rows as {segment_id, stream, method, reason, longest_gap_s}, from the same place.
+    # Its `ephys.ProbeClock` rows as {segment_id, stream, *ni_checks.CLOCK_COLUMNS}, from the same place.
     probe_clocks: list[dict] = ()
     # Its `ephys.ProbeCensus.Unmatched` paths, each once: probe files no probe was read from.
     unmatched_probe_files: list[str] = ()
@@ -326,7 +326,7 @@ def _eye_flags(facts: SessionFacts) -> list[dict]:
 def _ni_flags(facts: SessionFacts) -> list[dict]:
     """One flag per thing an NI file's header says that the lab's setting does not, naming the file; one
     `nidq_missing`; one `probe_files_unread` for every probe file no probe was read from; and one for each probe of a
-    file whose clock is not measured against the NI card's, or was not for over a minute. Warnings: none holds the
+    file whose clock is not measured against the NI card's, or was not for over a minute, or doubtfully. Warnings: none holds the
     session (design specs `2026-12-23-ni-checks-design.md` and `2026-12-25-neural-signals-design.md` section 1)."""
     flags = [_flag(problem.code, f"the NI file {header['file_path']}: {problem.words}", segment_id=header["file_path"])
              for header in sorted(facts.nidq_headers, key=lambda header: header["file_path"])
@@ -339,10 +339,8 @@ def _ni_flags(facts: SessionFacts) -> list[dict]:
         flags.append(_flag("probe_files_unread", "the recording holds probe files that no probe was read from, so a "
                                                  f"probe may be missing here: {', '.join(files[:3])}{more}"))
     for row in sorted(facts.probe_clocks, key=lambda row: (row["segment_id"], row["stream"])):
-        problem = ni_checks.probe_clock_problem(row["method"], row["reason"], row["longest_gap_s"])
-        if problem is not None:
-            flags.append(_flag(problem.code, f"the probe {row['stream']} of {row['segment_id']}: {problem.words}",
-                               segment_id=row["segment_id"]))
+        flags += [_flag(problem.code, f"the probe {row['stream']} of {row['segment_id']}: {problem.words}",
+                        segment_id=row["segment_id"]) for problem in ni_checks.probe_clock_problems(row)]
     return flags
 
 

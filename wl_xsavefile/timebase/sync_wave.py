@@ -277,6 +277,15 @@ def longest_gap_s(paired: Paired, found: ClockMap, probe_duration_s: float, ni_d
     return max(paired.longest_gap_s, end_s - float(paired.ni_s[-1]))
 
 
+def end_difference_s(found: ClockMap, probe_duration_s: float, ni_duration_s: float) -> float:
+    """How far after the NI file's end the map puts the end of the probe's, in the NI card's seconds.
+
+    `build` holds the map against the files' start, which finds only what is wrong from the first sample on. Where one
+    file loses about a whole period of samples partway, every later edge is paired with its neighbour, and only this
+    end says so."""
+    return float(found.to_ni(probe_duration_s)) - ni_duration_s
+
+
 def _stretches(times_s: np.ndarray) -> list[tuple[int, int]]:
     """`(start, stop)` of each run of `times_s` without a gap longer than `KNOT_S`."""
     ends = [0, *(np.flatnonzero(np.diff(times_s) > KNOT_S) + 1).tolist(), len(times_s)]

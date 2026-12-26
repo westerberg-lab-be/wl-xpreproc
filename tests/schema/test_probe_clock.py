@@ -60,6 +60,16 @@ def _no_bin(directory: Path) -> None:
     _ap(directory, "imec0", "bin").unlink()
 
 
+def _short_bin(directory: Path) -> None:
+    """A probe's file that ends five seconds before the NI card's, at a whole sample."""
+    from wl_xsavefile.synth.recipe import CI_RECIPE
+
+    data = _ap(directory, "imec0", "bin")
+    with data.open("r+b") as file:
+        file.truncate(data.stat().st_size
+                      - round(5 * CI_RECIPE.ap_sample_rate_hz) * (CI_RECIPE.n_ap_channels + 1) * 2)
+
+
 def _cut_bin(directory: Path) -> None:
     data = _ap(directory, "imec0", "bin")
     with data.open("r+b") as file:
@@ -87,6 +97,7 @@ def landed(dj_conn, prefix, tmp_path_factory):
         "no_wave": _landed(tmp_path_factory, sync_wave=None),
         "restart": _landed(tmp_path_factory, **_minute(), spikeglx_restart={"at_s": 31.0, "gap_s": 0.5}),
         "bad_meta": two(_bad_meta), "no_rate": two(_no_rate), "no_bin": two(_no_bin), "cut_bin": two(_cut_bin),
+        "short_bin": two(_short_bin),
     }
     report = daemon.run_once(prefix=prefix)
     mine = {key["subject"] for _recipe, key in sessions.values()}
@@ -130,6 +141,8 @@ def test_a_probe_with_the_wave_is_placed_by_it(landed):
     assert row["n_pairs"] >= 118 and (row["n_unpaired_probe"], row["n_unpaired_ni"]) == (0, 0)
     assert row["drift_ppm"] == pytest.approx(FAST_PPM, abs=1.0)
     assert 0 < row["residual_us_max"] < 60.0 and row["longest_gap_s"] == pytest.approx(0.5, abs=0.5)
+    # The generator's NI file is longer by the session's own drift, a few ms.
+    assert abs(row["end_difference_s"]) < 5e-3
     assert row["knots_probe_s"].dtype == row["knots_ni_s"].dtype == np.float64
     assert row["knots_probe_s"][0] == 0.0 and len(row["knots_probe_s"]) == len(row["knots_ni_s"]) >= 6
 
@@ -168,7 +181,8 @@ def test_a_recording_without_the_wave_is_placed_by_its_headers_and_says_why(land
 
     (row,) = _rows(landed[name][1])
     assert row["method"] == "header" and says in row["reason"]
-    assert (row["n_pairs"], row["longest_gap_s"], row["drift_ppm"], row["residual_us_max"]) == (0, None, None, None)
+    assert row["n_pairs"] == 0
+    assert {row[name] for name in ("longest_gap_s", "end_difference_s", "drift_ppm", "residual_us_max")} == {None}
     times = np.array([0.0, 12.5])
     assert np.array_equal(ephys.probe_clock(row).to_ni(times), times)
 
@@ -181,6 +195,14 @@ def test_one_probes_fault_leaves_the_other_probe_its_wave(landed, name, says):
     assert (first["stream"], first["method"]) == ("imec0", "header") and says in first["reason"]
     assert (second["stream"], second["method"], second["reason"]) == ("imec1", "wave", "")
     assert second["drift_ppm"] == pytest.approx(-FAST_PPM, abs=5.0)
+
+
+def test_a_probe_file_that_ends_early_says_by_how_much(landed):
+    """The sign is the probe's: it ends before the NI card's file."""
+    first, second = _rows(landed["short_bin"][1])
+    assert (first["method"], second["method"]) == ("wave", "wave")
+    assert first["end_difference_s"] == pytest.approx(-5.0, abs=5e-3)
+    assert abs(second["end_difference_s"]) < 5e-3
 
 
 def test_no_reason_names_a_folder_of_this_machine(landed):
