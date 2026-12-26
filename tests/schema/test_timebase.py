@@ -375,8 +375,8 @@ def test_the_tier_leaves_pending_once_the_three_inputs_exist(dj_conn, prefix):
 
     (Mid-flight correction: the first draft of this test wrapped the
     `pending_inputs == ""` assertion in `if row["tier"] != "pending"`. Dead
-    code -- the assertion just above it already requires `tier` to be one of
-    A/B/C/D, so the guard's condition is unconditionally true and reads, to
+    code -- the assertion just above it already requires `tier` to be a decided
+    one, so the guard's condition is unconditionally true and reads, to
     anyone skimming it, as though pending rows were deliberately exempted from
     the very check this test exists to enforce. Removed; both assertions now
     run unconditionally for every row.)
@@ -386,7 +386,8 @@ def test_the_tier_leaves_pending_once_the_three_inputs_exist(dj_conn, prefix):
     rows = timebase.TimingProvenance.to_dicts()
     assert rows, "no provenance rows to check"
     for row in rows:
-        assert row["tier"] in {"A", "B", "C", "D"}, f"still pending: {row}"
+        # N and L are the tiers of a session without the sync box, which another file's test may have left here.
+        assert row["tier"] in {"A", "B", "C", "D", "N", "L"}, f"still pending: {row}"
         assert row["pending_inputs"] == "", (
             "pending_inputs must be empty once the tier is decided; it "
             f"still reads {row['pending_inputs']!r}"
