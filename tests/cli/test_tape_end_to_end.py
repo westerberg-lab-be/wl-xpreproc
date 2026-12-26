@@ -6,23 +6,13 @@ from __future__ import annotations
 import datetime
 
 import blake3
-import pytest
 
 from tests.cli.test_reclaim_and_rehydrate import _timing, _verdict
+# Its record is empty, and so are the tables the tape code reads whole: a file that another module published would be a
+# problem to this test's runs.
+from tests.tape.conftest import tape  # noqa: F401
 from wl_xsavefile.cli.main import main
 from wl_xsavefile.tape import leaving
-
-
-@pytest.fixture
-def tape(dj_conn, prefix):
-    from wl_xsavefile.schema import archive, tape
-
-    archive.activate(prefix=prefix), tape.activate(prefix=prefix)
-    yield tape
-    for table in (tape.TapeCheck, tape.TapeCopy, tape.TapeSet.File, tape.TapeSet, tape.CartridgeChange, tape.Cartridge,
-                  tape.NwbContent, tape.RestoreEvent, tape.RestoreRequest, tape.NasSwitch, tape.NasListing,
-                  tape.NasRelease, tape.NasRemoval, tape.NasRefusal):
-        table().delete_quick()
 
 
 def _tree(root):
@@ -32,7 +22,7 @@ def _tree(root):
 
 
 def test_an_archived_session_reads_off_either_cartridge_as_it_is_on_the_nas(
-        landed, tape, tmp_path, prefix, capsys, monkeypatch):
+        landed, tape, tmp_path, prefix, capsys, monkeypatch):  # noqa: F811
     from wl_xsavefile.archive.stage import SENTINEL_NAME, SHARE_MARKER
 
     session_dir, key = landed("tpe2e")

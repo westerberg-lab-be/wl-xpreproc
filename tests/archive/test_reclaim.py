@@ -26,6 +26,7 @@ CONDITION_NAMES = (
     "timing_resolved",
     "not_tier_d",
     "no_pending_paramset_or_warm_copy",
+    "bad_channels_looked_for",
     "canonical_nwb_present",
     "no_hold",
 )
@@ -34,7 +35,7 @@ CONDITION_NAMES = (
 # production by `test_pins_condition_kinds_to_production`, so the hand-built
 # predicates below cannot drift from what `reclaim_conditions` returns.
 OVERRIDABLE = frozenset(
-    {"not_tier_d", "no_pending_paramset_or_warm_copy", "canonical_nwb_present"}
+    {"not_tier_d", "no_pending_paramset_or_warm_copy", "bad_channels_looked_for", "canonical_nwb_present"}
 )
 
 
@@ -55,7 +56,7 @@ def test_all_conditions_passing_is_reclaimable():
 
 
 def test_each_condition_blocks_on_its_own_unless_forced_and_overridable():
-    """Seven conditions, each failing alone, forced and not: fourteen cases. A
+    """Eight conditions, each failing alone, forced and not: sixteen cases. A
     condition that never fires alone is indistinguishable from one that
     cannot fire at all, and a force that clears the wrong kind is the one
     mistake this design exists to rule out."""

@@ -85,7 +85,9 @@ def test_without_a_wave_the_files_are_what_they_were(tmp_path, name):
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="log and exp round differently on Linux; hash taken on macOS")
-def test_without_a_wave_the_probes_files_are_what_they_were(tmp_path):
+def test_without_a_wave_the_probes_files_are_what_they_were(tmp_path, monkeypatch):
+    """At the LF scale of then: until 2026-12-26 the LF file was written at the AP band's, which is all that changed."""
+    monkeypatch.setattr("wl_xsavefile.synth.spikeglx.LF_UV_PER_BIT", 2.34375)
     digest = hashlib.sha256()
     for path in sorted(_generate(tmp_path, _plain_recipe()).glob("*imec*.bin")):
         digest.update(path.read_bytes())

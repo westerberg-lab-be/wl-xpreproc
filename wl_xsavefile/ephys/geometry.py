@@ -6,7 +6,7 @@ Phase 2a design spec section 4. Four reasons this rather than a port of
 
 1. This repository already names ProbeInterface the authority --
    `wl_xsavefile/synth/spikeglx.py:100`.
-2. It is already installed, transitively, via the spikeinterface format oracle.
+2. SpikeInterface, which reads and filters the recordings, places sites by it too.
 3. It covers the NHP variants offline -- NP1015, NP1022, NP1030, NP1032.
 4. Upstream's map has no NP1000 at all, and its registration helper creates
    only five types, none of them NHP -- the wrong five for this lab.

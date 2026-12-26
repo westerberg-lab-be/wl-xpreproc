@@ -63,8 +63,9 @@ def test_a_nested_unknown_key_inside_params_is_not_rejected(layout):
     shared by preprocessing, artifact removal, clustering, LFP, MUA and eye
     detection, each with its own parameter shape, and nothing anywhere in this
     codebase (checked: `wl_xsavefile/schema/paramset.py` stores `params` as an
-    opaque content-hashed blob; no per-`paramset_type` schema exists) records
-    which keys are "known" for a given `paramset_type`. Rejecting an "unknown"
+    opaque content-hashed blob; `ephys/params.py` has the keys of the two
+    preprocessing types alone) records which keys are "known" for this
+    `paramset_type`. Rejecting an "unknown"
     key inside `params` would mean rejecting against a reference set this
     module does not have and cannot invent without silently making up a policy
     no other component agrees with.
@@ -89,6 +90,23 @@ def test_a_nested_unknown_key_inside_params_is_not_rejected(layout):
     paramset_id = register_session_params(session_layout, prefix=prefix)
 
     assert isinstance(paramset_id, int)
+
+
+@pytest.mark.parametrize("paramset_type", ["preprocessing_ap", "preprocessing_lf"])
+@pytest.mark.parametrize("params", ["{}", "{reference_mode: none}", "{refrence_mode: none}"])
+def test_preprocessing_params_are_refused_and_the_way_to_choose_them_named(layout, paramset_type, params):
+    """Registered from here they would hold for no probe, and the session would be filtered by the defaults with
+    nobody told. A choice is made for a probe, and this file names none."""
+    from wl_xsavefile.schema import paramset
+
+    session_layout, prefix = layout
+    (session_layout.dir / PARAMS_FILENAME).write_text(f"paramset_type: {paramset_type}\nparams: {params}\n")
+    paramset.activate(prefix=prefix)
+    before = paramset.ParamSet.keys()
+
+    with pytest.raises(ValueError, match=rf"{PARAMS_FILENAME}.*{paramset_type}.*ephys\.choose_preprocessing"):
+        register_session_params(session_layout, prefix=prefix)
+    assert paramset.ParamSet.keys() == before
 
 
 def test_registering_the_same_content_twice_returns_the_same_id(layout):

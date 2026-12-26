@@ -12,9 +12,9 @@ Only the two fields that precede any variable-length data are read, which is
 why this stays small: the magic number identifies the format, and the sample
 rate sits at a fixed offset immediately after the version pair. Everything
 after the first QString is variable-length and would require a real parser.
-`spikeinterface`/`neo` is that parser, and the synth tests use it as the
-format oracle -- but it is a **dev-only** dependency (`pyproject.toml`), so
-nothing under `wl_xsavefile/` may import it.
+`neo` is that parser. `ephys/reader.py` calls it for the channels' names and
+order, and the synth tests use it as the format oracle. The timebase needs one
+number, and stays with its own reading of it.
 
 Kept in its own module, separate from `extract.py`, so the header's shape has
 exactly one reader -- the same reason `_syncbox_log.py` exists.

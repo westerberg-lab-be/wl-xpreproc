@@ -17,8 +17,8 @@ the NI keeps a session's time (design spec
 optional: extraction never needs it.
 
 `spikeinterface`/`neo` parses all of this properly and the synth tests use it
-as the format oracle, but it is a **dev-only** dependency (`pyproject.toml`),
-so nothing under `wl_xsavefile/` may import it.
+as the format oracle. The timebase needs these few fields and stays with its
+own reading of them: SpikeInterface takes over half a second to import.
 
 Kept in its own module, separate from `extract.py`, so the sidecar's shape has
 exactly one reader -- the same reason `_syncbox_log.py` and `_rhs_header.py`

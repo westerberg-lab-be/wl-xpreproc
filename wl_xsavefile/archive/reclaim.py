@@ -113,14 +113,14 @@ def reclaim_conditions(
     expected_file_count: int,
     prefix: str = DEFAULT_PREFIX,
 ) -> Predicate:
-    """The seven conditions, evaluated against recorded facts, and whether the session is forced.
+    """The eight conditions, evaluated against recorded facts, and whether the session is forced.
 
     `expected_file_count` is how many files the session's DONE markers name.
     Passed in rather than counted here so this module reads no filesystem:
     every condition below is a question about rows, and a function that also
     walks a directory would be two things.
 
-    Activates `archive` and `timebase` itself -- the same
+    Activates `archive`, `timebase` and `ephys` itself -- the same
     `<module>.activate(prefix=prefix)` pattern `cli/report.py::gather_readings`
     already uses for `ingest` -- so a caller only has to know the prefix, not
     which schema modules this predicate happens to query. (Cited by function
@@ -129,11 +129,22 @@ def reclaim_conditions(
     time, because that very fix added lines above the target. A symbol
     survives edits above it; a line number cannot.)
     """
-    from wl_xsavefile.schema import archive, core, timebase
+    from wl_xsavefile.schema import archive, core, ephys, ingest, timebase
 
     archive.activate(prefix=prefix)
     # Activates `core` too (`timebase.activate` -> `core.activate`).
     timebase.activate(prefix=prefix)
+    ephys.activate(prefix=prefix)
+    ingest.activate(prefix=prefix)
+    failed, not_run = ephys.bands_waiting(session_key)
+    unplaced = ephys.probes_without_a_place(session_key)
+    waits = [f"{n} {what}" for n, what in ((failed, "failed"), (not_run, "not yet run")) if n]
+    looked_for = []
+    if waits:
+        looked_for.append("ephys.Preprocessing, which reads the raw files, is not done with its probes' bands: "
+                          + ", ".join(waits))
+    if unplaced:
+        looked_for.append("never looked at, since no insertion was placed for it: " + ", ".join(unplaced))
 
     artifact = archive.ArchiveArtifact & session_key
     verifications = archive.ArchiveVerification & session_key
@@ -244,6 +255,19 @@ def reclaim_conditions(
                 "no_pending_paramset_or_warm_copy",
                 True,
                 "no paramset queue exists yet (2b-5); passes vacuously",
+                overridable=True,
+            ),
+            # The bad channels are looked for in the raw files, and no NWB file
+            # waits for them yet, so nothing else keeps those until then.
+            # Judgement: freed all the same, a session costs a rehydration.
+            # A row with a `problem` is done. One whose job failed is not, and
+            # holds the session until it is tried again, a person clears it, or
+            # forces. A probe that no insertion was placed for is not waited
+            # for, since it may never be: the detail names it, passed or not.
+            Condition(
+                "bad_channels_looked_for",
+                not waits,
+                "; ".join(looked_for),
                 overridable=True,
             ),
             # The requester's position is that reclamation follows the

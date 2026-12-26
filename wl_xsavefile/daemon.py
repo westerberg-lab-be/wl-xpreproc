@@ -14,6 +14,7 @@ transaction; see section 10's hazard table.
 from __future__ import annotations
 
 import contextlib
+import logging
 from pathlib import Path
 
 import datajoint as dj
@@ -251,10 +252,20 @@ def _computed_tables() -> list:
         # `key_source` is that table's rows, so above it a session's first
         # pass would name no key and its fits would wait a whole pass.
         main_sequence.SaccadeMainSequence,
-        # Last: it counts segments and rejections, so it must run after
-        # whatever produces them or it records a session as cleaner than it is.
+        # Last of the pass's first round: it counts segments and rejections,
+        # so it must run after whatever produces them or it records a session
+        # as cleaner than it is.
         timebase.TimingProvenance,
+        # Populated on its own, after the link stage: see `_AFTER_THE_LINKS`.
+        ephys.Preprocessing,
     ]
+
+
+# The stages of `_computed_tables()` that `run_once` leaves until
+# `_link_stage` has run. `Preprocessing` is keyed on `ephys.SegmentConfig`,
+# which that stage writes from this pass's own census, so in the loop with the
+# others a session's bad channels would wait a whole pass.
+_AFTER_THE_LINKS = (ephys.Preprocessing,)
 
 
 # `dj.Computed` tables deliberately kept OUT of `_computed_tables()`, as
@@ -296,7 +307,7 @@ _COMPUTED_TABLES_EXEMPT: frozenset[str] = frozenset()
 # *True when written; since the probes design (2026-09-30) `ephys` also
 # declares one `dj.Computed`, `ProbeCensus`, so it now owns a `~jobs` table
 # and is in `_computed_tables()` as a stage. Two since 2026-12-25, with
-# `ProbeClock`.*
+# `ProbeClock`, and three since 2026-12-26, with `Preprocessing`.*
 #
 # It stays a written list rather than a `pkgutil` sweep because the outbound
 # guardrail bans `importlib` inside `wl_xsavefile/` (its ruling is recorded in
@@ -437,7 +448,8 @@ def activate_all(prefix: str = DEFAULT_PREFIX) -> None:
 # function and fails if one is missing here. `detect`'s own omission -- from
 # production entirely, not merely from a list -- is finding H1, and this
 # tuple exists so the second such module cannot repeat it silently.
-_PARAMSET_MODULES: tuple[tuple[str, object], ...] = (("detect", detect), ("main_sequence", main_sequence))
+_PARAMSET_MODULES: tuple[tuple[str, object], ...] = (
+    ("detect", detect), ("main_sequence", main_sequence), ("ephys", ephys))
 
 
 def register_default_paramsets() -> dict[str, dict[str, int]]:
@@ -479,7 +491,9 @@ def register_default_paramsets() -> dict[str, dict[str, int]]:
     declared yet" and a human declares it. `detect` is this project's first
     `dj.Computed` in `_computed_tables()` gated on a `ParamSet` row
     existing, so it is the first stage that can be gated shut by an absent
-    row without anyone being told.
+    row without anyone being told. *True when written; since 2026-12-26
+    `ephys.Preprocessing` is another, and `ephys` registers its two defaults
+    here. Its three manual tables are as they were.*
 
     **Idempotent, and that is a property of `paramset.register` rather than
     a claim made here**: it is keyed by content hash and returns the
@@ -690,7 +704,9 @@ def reap_stale_jobs(
     transient failure parks that key until someone clears it by hand. Three
     consecutive passes over a probe stage that raises produced 2 errors then
     0 then 0, with `make()` called only on the first. That is a real gap and
-    it is not this function's to close; naming it here is the point.
+    it is not this function's to close; naming it here is the point. *Since
+    2026-12-26 `retry_passing_faults` closes it for two tables, and the daily
+    report names every other such key (`standing_errors`).*
 
     `_populate_event_stage` leaves nothing for this function to find, and
     needs nothing: it never calls `.populate()`, so it reserves no job at
@@ -721,6 +737,91 @@ def reap_stale_jobs(
             job.insert1({**key, "status": "pending", "priority": default_priority})
         freed += len(keys)
     return freed
+
+
+#: The tables whose jobs are tried again after a fault of the machine. They read whole raw files, over a share that can
+#: drop out, and nothing they would write is lost by another try. In every other table a job that failed waits for a
+#: person, as it always has.
+_TRIED_AGAIN = (ephys.ProbeClock, ephys.Preprocessing)
+_TRY_AGAIN_AFTER_S = 60 * 60
+#: OSError and those of its kind that Python itself raises, by the name DataJoint stores in front of the message.
+_OS_ERRORS = frozenset(
+    kind.__name__ for kind in (OSError, *OSError.__subclasses__(), *ConnectionError.__subclasses__())
+    if kind.__module__ == "builtins")
+#: What DataJoint stores where the rows a three-part make had read were others by the time it wrote.
+_CHANGED_FETCH = "DataJointError: Referential integrity failed! The `make_fetch` data has changed"
+
+
+def _passes(message: str) -> bool:
+    """Whether a stored error is one that another try may not meet: by the error's class, never by its text."""
+    return message == _CHANGED_FETCH or message.partition(":")[0] in _OS_ERRORS
+
+
+def _job_key(key: dict) -> tuple:
+    return tuple(sorted(key.items()))
+
+
+def retry_passing_faults(older_than_s: int = _TRY_AGAIN_AFTER_S) -> dict[str, dict[tuple, str]]:
+    """Give each job of `_TRIED_AGAIN` that a fault of the machine stopped, at least `older_than_s` seconds ago,
+    another try in this pass. Returns the error each had, by table and key, so that `run_once` does not tell the same
+    one again.
+
+    A file that is gone for good is so looked for once an hour, which costs a glance at its folder, and the daily
+    report names the job for as long as it stands (`standing_errors`). A disk that fails half way through a file costs
+    the reading up to there, each hour."""
+    tried = {}
+    names = {table().full_table_name for table in _TRIED_AGAIN}
+    for job in _activated_job_tables():
+        if job.target.full_table_name not in names:
+            continue
+        interval = job.adapter.interval_expr(max(int(older_than_s), 0), "second")
+        old = (job.errors & f"completed_time <= CURRENT_TIMESTAMP(3) - {interval}").proj("error_message").to_dicts()
+        faults = [(row, message) for row in old if _passes(message := row.pop("error_message"))]
+        for key, _message in faults:
+            # In `error` still: another pass may have it by now.
+            (job.errors & key).delete_quick()
+            job.insert1({**key, "status": "pending", "priority": dj.config.jobs.default_priority},
+                        skip_duplicates=True)
+        tried[job.target.full_table_name] = {_job_key(key): message for key, message in faults}
+    return tried
+
+
+@contextlib.contextmanager
+def _untold(messages):
+    """DataJoint logs each job that fails. Within this, not those whose error is one of `messages`, told before."""
+    texts = {message.partition(": ")[2] or message for message in messages}
+
+    def new(record: logging.LogRecord) -> bool:
+        said = record.getMessage()
+        return not any(text in said for text in texts)
+
+    log = logging.getLogger("datajoint")
+    log.addFilter(new)
+    try:
+        yield
+    finally:
+        log.removeFilter(new)
+
+
+def standing_errors() -> list[dict]:
+    """Every job that failed and still stands in the way of its row, of every table a pass fills, the latest first:
+    `table`, `key`, `error_message` and `completed_time`. No pass tries such a key again but those of
+    `retry_passing_faults`.
+
+    A key that has its row by now, or that its table no longer asks for, is left out: DataJoint keeps the job of a
+    session or an insertion that was deleted. Reads only: a table without a job table has had no job."""
+    jobs = {job.target.full_table_name: job for job in _activated_job_tables()}
+    found = []
+    for table in (*_first_tables(), *_computed_tables()):
+        job = jobs.get(table().full_table_name)
+        if job is None or not job.errors:
+            continue
+        # The job table's key has another lineage than the table's, as in DataJoint's own `populate`.
+        rows = job.errors.restrict((table().key_source - table()).proj(), semantic_check=False)
+        for row in rows.proj("error_message", "completed_time").to_dicts():
+            found.append({"table": table.__name__, "error_message": row.pop("error_message"),
+                          "completed_time": row.pop("completed_time"), "key": row})
+    return sorted(found, key=lambda one: one["completed_time"], reverse=True)
 
 
 def count_stale_jobs(
@@ -1157,6 +1258,7 @@ def run_once(
     register_default_paramsets()
 
     reaped = reap_stale_jobs(prefix=prefix)
+    tried_again = retry_passing_faults()
     populated, errors = 0, []
 
     # Sessions whose scratch copy is freed are skipped, every stage, until
@@ -1195,21 +1297,31 @@ def run_once(
     populated += built
     errors.extend(event_errors)
 
-    for table in _computed_tables():
+    def stage(table) -> None:
+        nonlocal populated
         # Re-read before every stage, not once per pass: a pass can run for
         # hours, and a `wlxsf reclaim` committing part-way through must be
         # seen by the next stage rather than the next pass. It is one small
         # query per stage.
         freed = currently_freed(prefix=prefix)
+        told = tried_again.get(table().full_table_name, {})
         try:
-            result = table.populate(
-                *_not_freed(table, freed), *_clocked(table), reserve_jobs=True, suppress_errors=True
-            )
+            with _untold(told.values()):
+                result = table.populate(
+                    *_not_freed(table, freed), *_clocked(table), reserve_jobs=True, suppress_errors=True
+                )
             populated += int(result["success_count"])
             # error_list entries are (key, error) -- datajoint/autopopulate.py.
-            errors.extend(f"{table.__name__} {key}: {err}" for key, err in result["error_list"])
+            # The job table cuts a long error, so its beginning is compared.
+            errors.extend(f"{table.__name__} {key}: {err}" for key, err in result["error_list"]
+                          if told.get(_job_key(key), "")[:2000] != err[:2000])
         except Exception as exc:  # a failing stage must not stop the others
             errors.append(f"{table.__name__}: {exc}")
+
+    tables = _computed_tables()
+    for table in tables:
+        if table not in _AFTER_THE_LINKS:
+            stage(table)
 
     # After the loop, whose census and `ClockReference` it reads, and before
     # the link stage, the listing and the NWB stages, which read its montages
@@ -1223,6 +1335,10 @@ def run_once(
     linked, link_errors = _link_stage()
     populated += linked
     errors.extend(link_errors)
+
+    for table in tables:
+        if table in _AFTER_THE_LINKS:
+            stage(table)
 
     # After the link stage and the computed tables, whose census, timing and
     # segments it reads. Under its own lock: it is `GET /sessions`' one

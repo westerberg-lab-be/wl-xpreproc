@@ -108,8 +108,7 @@ dependencies = [
     # holds. This repository already treats ProbeInterface as the geometry
     # authority: wl_xsavefile/synth/spikeglx.py:100 records that the SpikeGLX
     # reader looks probe geometry up by part number in ProbeInterface's table
-    # and raises if it is absent. It is also already installed, as a transitive
-    # dependency of the spikeinterface format oracle in the dev extra.
+    # and raises if it is absent. SpikeInterface below requires it too.
     #
     # Its OFFLINE table is the one used -- build_neuropixels_probe(), backed by
     # the bundled neuropixels_probes JSON. probeinterface.get_probe() is an
@@ -123,6 +122,20 @@ dependencies = [
     # mapping (NP1000 banks 0 and 1, NP1032 bank 2) was re-verified on 0.5.0
     # (design spec 2026-11-19-spikeglx-pn-header-design.md).
     "probeinterface>=0.5",
+    # What reads a recording's samples and filters them (wl_xsavefile/ephys/
+    # reader.py and chain.py; design spec 2026-12-25-neural-signals-design.md
+    # sections 2 and 3). Until 2026-12-26 it was in the dev extra alone, as the
+    # synthetic generator's format oracle, which it still is in tests/synth/.
+    # 0.105 is the floor because its steps' margins, sample shifts and labels
+    # were read in that version's source, and no ceiling: its algorithm may
+    # change under the same parameters, so a stored result names the version
+    # that made it. It takes over half a second to import and is imported where it is
+    # used, so `wlxsf --help` does not wait for it.
+    "spikeinterface>=0.105",
+    # Its parser of the Intan RHS header, `neo.rawio.intanrawio.read_rhs`,
+    # which wl_xsavefile/ephys/reader.py imports directly. SpikeInterface
+    # requires it at this floor anyway.
+    "neo>=0.14.5",
     # The archive is a Zarr store (2026-08-27-archival-and-compression-design
     # section 1). Upper-bounded below 3 because `archive/store.py` calls the
     # 2.x `create_dataset(..., compressor=...)` API directly (store.py:99 and
@@ -198,13 +211,13 @@ dependencies = [
 # where a plain resolve would silently produce a build that cannot run.
 
 [project.optional-dependencies]
-# SpikeInterface is the format oracle for the synthetic generator: the test
-# that matters is whether the reader the pipeline will actually use can open
-# what we wrote. Guessing at .meta or .rhs fields does not survive contact with
-# it. This holds for both emitters — read_spikeglx and read_intan each open
-# their own emitted session in tests/synth/, and Intan is checked past merely
-# opening: the amplifier stream is reshaped correctly and the Stim stream's gain
-# is the stim step size the header declares.
+# SpikeInterface, a dependency of the package itself, is also the format oracle
+# for the synthetic generator: the test that matters is whether a reader that is
+# not ours can open what we wrote. Guessing at .meta or .rhs fields does not
+# survive contact with it. This holds for both emitters — read_spikeglx and
+# read_intan each open their own emitted session in tests/synth/, and Intan is
+# checked past merely opening: the amplifier stream is reshaped correctly and
+# the Stim stream's gain is the stim step size the header declares.
 # remodnav is the test-time ORACLE `tests/eye/detect/test_nystrom_holmqvist_
 # validation.py::test_remodnav_finds_a_comparable_number_of_saccades` checks
 # this repository's own Nystrom-Holmqvist reimplementation against (design
@@ -244,7 +257,6 @@ dependencies = [
 # Nystrom-Holmqvist check alone; true when written.*
 dev = [
     "pytest>=8.0",
-    "spikeinterface>=0.101",
     "testcontainers[mysql]>=4.15,<5",
     "remodnav==1.1.2",
 ]

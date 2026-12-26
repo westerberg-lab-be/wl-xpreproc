@@ -133,6 +133,10 @@ section 11 of the storage design does not count it. How far it compresses is mea
 
 - **Speed:** 1.09 s of work for a second of one probe on one thread, 0.33 s on four. Four probes then take 1.3 times the
   recording's length on four threads: about 11 hours for an 8-hour session. Finding the bad channels is not in it.
+- **As built, up to the median** (`ephys/chain.py`, 2026-12-26, the same workstation with other work on it): 0.47 s for a
+  second of one probe on one thread and 0.20 s on four, read from a file in pieces of one second. That is the AP chain of
+  section 3; the LFP's and the MUA's own filters come on top. Finding the bad channels takes 6 to 8 s a probe and
+  segment, however long it is. Memory stayed at 2.3 GB on an 8-hour recording with four threads.
 - **Compression:** gzip with shuffled bytes keeps 51% of the LFP and 46% of the MUA, so about 16 TB a year in place of 33.
 
 **Time:** an hour of four probes is about 360 GB to read. The first task also measures how long that takes on this
