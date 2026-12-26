@@ -69,8 +69,10 @@ command for it, as there is none for any parameter set.
 - SpikeInterface's own SpikeGLX reader is not used: it joins two runs of one folder, has wrong gains for a part of the
   channels, and gives the LF file the AP file's channels.
 - An Intan says nothing of its sites, and its channels' sample times are not aligned (at most about 25 us apart).
-- A channel that is two things equally often is `good`. A bad channel without a live neighbour keeps its samples and
-  stays out of the median.
+- A channel is `good` if it was good in at least half the stretches. Otherwise it is the bad label it was given most
+  often, and in a tie the first of `dead`, `noise` and `out`. So a channel that is dead in five stretches and noisy in
+  the other five is `dead`.
+- A bad channel without a live neighbour keeps its samples and stays out of the median.
 - `check_sites` cannot see two channels swapped among the same electrodes.
 
 ## Left for later

@@ -71,8 +71,9 @@ def find_labels(recording: BaseRecording, params: PreprocessingApParams | Prepro
     """Which channels of `recording`, as `ephys/reader.py` opens it, are bad.
 
     Each of `n_stretches` stretches, evenly spaced and never overlapping, gives every channel a label; a shorter segment
-    gives as many as fit. A channel is what it was in most of them, and good if two labels tie. A person's labels
-    (`params.labels`) stand over what was found.
+    gives as many as fit. A channel is good if it was in at least half of them, and otherwise the bad label it was given
+    most often: "dead", "noise" or "out", the first of them in a tie. A person's labels (`params.labels`) stand over
+    what was found.
 
     The AP band is judged after its high-pass. The LF band is judged as it is, since that is the signal kept: where the
     field turns over along the probe, sites above may be labelled "out" that are in the brain. In the LF chain nothing
@@ -203,6 +204,9 @@ def _weights(recording: BaseRecording, bad: np.ndarray) -> np.ndarray:
 
 
 def _most(votes: list[str]) -> str:
-    """The label given most often, and "good" where two were."""
-    (label, most), *others = Counter(votes).most_common(2)
-    return "good" if others and others[0][1] == most else label
+    """A channel bad in more than half the stretches is bad, though it was not called the same in each. Which of the bad
+    labels were given equally often is settled by the order of `_LABELS`, so that it is not the stretches' order."""
+    times = Counter(votes)
+    if 2 * times["good"] >= len(votes):
+        return "good"
+    return max(_LABELS[1:].tolist(), key=times.__getitem__)

@@ -124,6 +124,29 @@ def test_a_channel_dead_for_a_part_of_the_file_is_what_it_was_for_most_of_it(sha
     assert _by_label(find_labels(_recording(uv, AP_HZ), AP)) == found
 
 
+@pytest.mark.parametrize(("votes", "said"), [
+    ({"dead": 5, "noise": 5}, "dead"), ({"good": 4, "dead": 3, "noise": 3}, "dead"),
+    ({"good": 5, "dead": 5}, "good"), ({"good": 5, "noise": 5}, "good"), ({"good": 4, "noise": 6}, "noise"),
+    ({"good": 4, "dead": 2, "noise": 2, "out": 2}, "dead"), ({"noise": 5, "out": 5}, "noise"),
+    ({"good": 4, "dead": 1, "noise": 2, "out": 3}, "out"),
+])
+def test_a_channel_bad_in_most_stretches_is_bad_whatever_it_was_called(monkeypatch, votes, said):
+    """Dead in five and noisy in five is bad in ten, and never "good". Neither does the order of the stretches count."""
+    from wl_xsavefile.ephys import chain
+
+    said_so = [label for label, times in votes.items() for _ in range(times)]
+    for order in (said_so, said_so[::-1]):
+        left = iter(order)
+
+        def judged(traces, *_args, left=left):
+            codes = np.zeros(traces.shape[1], dtype=int)
+            codes[7] = chain._LABELS.tolist().index(next(left))
+            return codes
+
+        monkeypatch.setattr(chain, "_judged", judged)
+        assert find_labels(_recording(_brain(AP_HZ, 10), AP_HZ), AP).label[7] == said
+
+
 def test_two_runs_give_equal_labels():
     """On channels at the edge of being bad, where stretches picked at random would differ."""
     uv = _brain(AP_HZ, 12)
