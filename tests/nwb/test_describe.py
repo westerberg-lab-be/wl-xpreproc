@@ -373,3 +373,10 @@ def test_the_description_says_a_demo_and_a_session_that_is_not_says_null():
     NwbDescription.model_validate(out)
     plain = describe_module.describe(_gathered(), status="written", n_critical=0, checksums=[CHECKSUM], built_at=when)
     assert plain["demo"] is None
+
+
+def test_a_scripted_demo_says_a_script_moved_the_gaze():
+    from wl_xsavefile.nwb.describe import demo_sentence
+
+    assert ": a scripted gaze stood in for the eye, 0 deg of noise" in demo_sentence(
+        {"gaze": "scripted", "noise_deg": 0.0, "stand_in_housings": True})

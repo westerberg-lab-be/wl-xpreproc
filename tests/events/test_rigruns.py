@@ -575,3 +575,43 @@ def test_a_color_sets_source_that_gives_the_kind_alone_keeps_it(tmp_path, kind):
     record = _record(tmp_path, [_start(0, "popout", color_sets={"isohue": {**ISOHUE, "source": _defined(kind)}}),
                                 _end(0, "done", "completed")])
     assert read_rig_runs(record, "pico").runs[0].color_sets["isohue"]["source"] == _defined(kind)
+
+
+_SOFTWARE = {"name": "wl-xcon", "version": "0.0.1", "commit": "c" * 40, "clean": True}
+
+
+def test_a_run_says_which_program_ran_it(tmp_path):
+    """wl-xcon's XC-340: `software` on each run's start row. A row from
+    before it says nothing, and does not carry it."""
+    from wl_xsavefile.events.rigruns import read_rig_runs
+
+    unknown = {"name": "wl-xcon", "version": None, "commit": None, "clean": None}
+    record = read_rig_runs(_record(tmp_path, [_start(0, "a", software=_SOFTWARE), _start(1, "a", software=unknown),
+                                              _start(2, "a")]), "pico")
+    assert [run.software for run in record.runs] == [_SOFTWARE, unknown, None]
+    assert ["software" in run.carries for run in record.runs] == [True, True, False]
+    assert record.problems == ()
+
+
+def test_only_the_programs_four_fields_are_kept(tmp_path):
+    """The file is published: a field this reader does not know, which could
+    hold a path or a computer's name, is left out, and one of the four that
+    is absent is not known."""
+    from wl_xsavefile.events.rigruns import read_rig_runs
+
+    rows = [_start(0, "a", software={**_SOFTWARE, "host": "a computer"}), _start(1, "a", software={"name": "wl-xcon"})]
+    record = read_rig_runs(_record(tmp_path, rows), "pico")
+    assert [run.software for run in record.runs] == [
+        _SOFTWARE, {"name": "wl-xcon", "version": None, "commit": None, "clean": None}]
+
+
+@pytest.mark.parametrize("wrong", ["wl-xcon", {**_SOFTWARE, "clean": "yes"}, {**_SOFTWARE, "commit": 7},
+                                   {**_SOFTWARE, "commit": "a folder/wl-xcon"}, {**_SOFTWARE, "commit": "c" * 39},
+                                   {**_SOFTWARE, "version": "0.0.1+a-computer"}, {**_SOFTWARE, "name": "a computer"}])
+def test_a_program_that_cannot_be_read_is_not_known_and_said(tmp_path, wrong):
+    from wl_xsavefile.events.rigruns import read_rig_runs
+
+    record = read_rig_runs(_record(tmp_path, [_start(0, "a", software=wrong)]), "pico")
+    assert record.runs[0].software is None and "software" in record.runs[0].carries
+    (problem,) = record.problems
+    assert "software" in problem

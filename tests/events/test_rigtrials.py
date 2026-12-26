@@ -582,3 +582,13 @@ def test_a_rerun_of_the_dots_names_no_block_and_no_condition(tmp_path):
                       "condition": None})
     (trial,) = read_rig_trials(_record(tmp_path, [dot]), "pico").trials
     assert (trial.block, trial.condition) == ("", "")
+
+
+def test_the_rigs_own_reaction_time(tmp_path):
+    """wl-xcon's XC-953: no key on a line whose trial had none."""
+    from wl_xsavefile.events.rigtrials import read_rig_trials
+
+    record = read_rig_trials(_record(tmp_path, [_paid(0, [], rig_rt_s=0.158), _paid(1, [])]), "pico")
+    assert [trial.rig_rt_s for trial in record.trials] == [0.158, None]
+    assert ["rig_rt_s" in trial.carries for trial in record.trials] == [True, False]
+    assert record.problems == ()

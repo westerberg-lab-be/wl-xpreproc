@@ -60,7 +60,7 @@ def test_the_reader_gives_each_trials_version_and_rerun_mark(built):
     from wl_xsavefile.nwb.read import read_session
 
     session = read_session(built.path)
-    assert session.layout == 6
+    assert session.layout == 7
     assert session.trials["mapping_version"].tolist() == [1] * 18 + [2] * 3
     assert session.trials["interlude"].tolist() == [""] * 9 + ["eye_calibration"] * 9 + [""] * 3
     # The dots are no trial of the task's: in no condition's count.

@@ -145,12 +145,12 @@ def _tables_but_bmd(session):
 
 
 def _datasets_but_bmd(datasets: dict) -> dict:
-    """The same of `_eye_datasets`' values."""
+    """The same of `_eye_datasets`' values, or of `_every_value`'s, whose attributes all stay."""
     agreement = "processing/eye_events/detector_agreement/"
     others = (datasets[f"{agreement}detector_a"] != b"bmd") & (datasets[f"{agreement}detector_b"] != b"bmd")
     assert others.any() and not others.all()
-    return {name: value[others] if name.startswith(agreement) else value for name, value in datasets.items()
-            if not name.startswith("processing/eye_events/bmd_")}
+    return {name: value[others] if name.startswith(agreement) and "@" not in name else value
+            for name, value in datasets.items() if "@" in name or not name.startswith("processing/eye_events/bmd_")}
 
 
 def test_the_agreement_rows_are_read_in_the_keys_order(rebuilt, monkeypatch):
@@ -207,9 +207,7 @@ def test_the_published_eye_data_is_what_was_frozen(rebuilt, case):
         built = new[name]
         if isinstance(value, np.ndarray) and value.dtype.kind == "f":
             assert value.shape == built.shape, name
-            # U'n'Eye's score to the limit `differences` gives it.
-            score = name.startswith("processing/eye_events/uneye_") and name.endswith("/reliability")
-            assert np.allclose(value, built, rtol=EYE_RTOL, atol=SCORE_TOLERANCE if score else EYE_ATOL,
+            assert np.allclose(value, built, rtol=EYE_RTOL, atol=SCORE_TOLERANCE if _is_score(name) else EYE_ATOL,
                                equal_nan=True), name
         else:
             assert np.array_equal(value, built) if isinstance(value, np.ndarray) else value == built, name
@@ -272,20 +270,32 @@ LAYOUT_5_REWORDED = frozenset({"processing/rig_record@description", "processing/
 #: What layout 6 reworded in a file whose runs declared color sets: what a set's source says of who added a color.
 LAYOUT_6_REWORDED = "intervals/runs/color_sets@description"
 
+#: What layout 7 says right: which trials move a staircase, and what a condition's `wrong` counts.
+LAYOUT_7_REWORDED = frozenset({"intervals/trials/stepped@description",
+                               "processing/rig_record/condition_counts/wrong@description"})
 
-def _same(value, now) -> bool:
+
+def _is_score(name: str) -> bool:
+    """Whether `name` is U'n'Eye's score, which has the limit `differences` gives it."""
+    return name.startswith("processing/eye_events/uneye_") and name.endswith("/reliability")
+
+
+def _same(value, now, atol: float = EYE_ATOL) -> bool:
     import numpy as np
 
     value, now = np.asarray(value), np.asarray(now)
     if value.dtype.kind == "f" and now.dtype.kind == "f":
-        return value.shape == now.shape and np.allclose(value, now, rtol=EYE_RTOL, atol=EYE_ATOL, equal_nan=True)
+        return value.shape == now.shape and np.allclose(value, now, rtol=EYE_RTOL, atol=atol, equal_nan=True)
     return value.shape == now.shape and np.array_equal(value, now)
 
 
 def _moved(old: dict, new: dict, skip: frozenset = frozenset()) -> list:
     """The names both hold whose values differ, floats to a tolerance (Linux rounds a fit otherwise in its last
     digits)."""
-    return sorted(name for name in set(old) & set(new) if name not in skip and not _same(old[name], new[name]))
+    from wl_xsavefile.nwb.read_layouts.expected import SCORE_TOLERANCE
+
+    return sorted(name for name in set(old) & set(new) if name not in skip
+                  and not _same(old[name], new[name], SCORE_TOLERANCE if _is_score(name) else EYE_ATOL))
 
 
 def _as_frozen_serials(old: dict, new: dict) -> dict:
@@ -380,8 +390,8 @@ def test_the_stable_comparison_sees_a_changed_description(tmp_path):
 def test_an_earlier_file_is_byte_stable_but_for_layout(rebuilt, case):
     """Design spec `2026-12-19-xeyes-reader-design.md` section 9, and the rename of 2026-12-24: a file of an earlier
     layout, built today, changes in nothing but its layout number, what layout 4 renamed in every file, the
-    identity's label and the texts that name this package (`_in_layout_4_words`), what layouts 5 and 6 reworded
-    (`LAYOUT_5_REWORDED`, `LAYOUT_6_REWORDED`), and what layout 5 names by kind (`_naming_no_one`). Every dataset and every attribute of
+    identity's label and the texts that name this package (`_in_layout_4_words`), what layouts 5 to 7 reworded
+    (`LAYOUT_5_REWORDED`, `LAYOUT_6_REWORDED`, `LAYOUT_7_REWORDED`), and what layout 5 names by kind (`_naming_no_one`). Every dataset and every attribute of
     the rebuild is the frozen file's, floats to a tolerance (Linux rounds a fit otherwise in its last digits),
     and only the identity's layout has moved. A layout 1 file gains only what layout 2 added to every file: the
     identity's two kiosk columns ('' for a rig's session), their attributes, and their two names at the end of
@@ -432,5 +442,13 @@ def test_an_earlier_file_is_byte_stable_but_for_layout(rebuilt, case):
         assert new[LAYOUT_6_REWORDED] == load(LAYOUT)["objects"]["/intervals/runs"]["optional"]["color_sets"]["means"]
         assert new[LAYOUT_6_REWORDED].startswith(old[LAYOUT_6_REWORDED].removesuffix(end))
         skip.add(LAYOUT_6_REWORDED)
+    # Layout 7's two must be the words its own frozen file has, so nothing since has moved them.
+    (layout_7,) = FOLDERS["tokens"].glob("*.nwb")
+    said = _every_value(layout_7)
+    for name in LAYOUT_7_REWORDED & set(new):
+        assert new[name] == said[name], name
+    skip |= LAYOUT_7_REWORDED
+    if case in BMD_SAMPLED_APART:
+        old, new = _datasets_but_bmd(old), _datasets_but_bmd(new)
     assert _moved(old, new, skip=frozenset(skip)) == []
     assert sum("@" in name for name in old) > 100, "the attributes are compared"

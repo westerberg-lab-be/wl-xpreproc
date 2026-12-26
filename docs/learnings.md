@@ -74,6 +74,10 @@ came from a class name. With that pin, every real session's online map would hav
 - **Cost:** a Critical in the final review of `fix/calibration-valid-frames` (2026-12-08), caught before merge.
 - **Rule:** before pinning a name, path or code another repository writes, read the line in its code that writes
   it, and the test that holds it, and cite both in the constant's comment.
+- **What a value means, too, not only its name.** Two column texts for layout 7 were written from wl-xcon's notes and were
+  wrong: its notes said what a count leaves out in the pop-out, and the text said it of every task, the first animal task
+  among them, where a miss does count. Both samples passed, since neither holds the case. Read the function that computes
+  the value before publishing a sentence about it (the branch's review, 2026-12-25, before the merge).
 
 ## A scaling ratio timed with the collector on can cross its bound
 
@@ -370,6 +374,9 @@ gave the same rows.
   `tests/schema/test_nwb_frozen_rebuild.py`); compare the rest. To find where two platforms part, build the case in a
   Linux container (`docker run --platform linux/amd64`, the Docker socket mounted for the suite's MySQL, 2 minutes) and
   compare the two files value by value.
+- **An allowance in one test must move with the case.** The next layout made that file "an earlier file", which another
+  test compares, without the allowance: a second red run of 3 hours, the same day. On every new layout, run
+  `tests/schema/test_nwb_frozen_rebuild.py` in the Linux container before the push.
 - **A watcher that waits on two runs in a loop ends with the last command's exit code.** This one ended 0 with a failed
   run in it. Read each run's conclusion.
 

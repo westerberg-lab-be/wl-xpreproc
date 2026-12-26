@@ -176,7 +176,13 @@ TABLES: dict[str, tuple[str, tuple[tuple[str, str], ...]]] = {
          ("trials", "Its trials, a trial and its drummed repeats one."),
          ("presentations", "Its tries recorded."),
          ("right", "Its right answers."),
-         ("wrong", "Its wrong answers."),
+         ("wrong", "What the rig judged wrong: a wrong target, a false alarm, an early or late response or error; no "
+                   "response, in a task that makes withholding an answer (a detection task's miss); a broken hold or "
+                   "a failure to look at the fixation point, in a block that scores them; and a break on a catch "
+                   "trial, in a run whose software is recorded (in an earlier run it may not be). Any other trial, "
+                   "an abort always, is in neither right nor wrong, even where a staircase counts it as a failure, "
+                   "so right and wrong can be fewer than the trials. For a percentage correct, count each trial's "
+                   "rig_outcome."),
          ("right_first", "Its trials right at the first try."),
          ("owed", "What it still owed."),
          ("repeats", "Its repeats."),

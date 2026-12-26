@@ -8,7 +8,7 @@ module imports nothing, so the reader can read it without the writer's
 libraries."""
 
 #: The layout the builder writes.
-LAYOUT = 6
+LAYOUT = 7
 
 #: The one-row table that carries the layout number and the file's identity.
 IDENTITY_TABLE = "file_identity"
