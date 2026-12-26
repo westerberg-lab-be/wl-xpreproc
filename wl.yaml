@@ -484,7 +484,9 @@ learnings:
       the behaviour job's clean-tree check refuse every job after the first;
       and a synthetic recording and its reader agreeing for four months on
       digital lines the breakout board does not use, so a constant about
-      another repository's hardware cites the file that decides it.
+      another repository's hardware cites the file that decides it;
+      and monkeypatch.undo() taking away the suite's own patches, so that a
+      test read the machine's real disk.
 
 tools:
   - name: kiosk-lane-whole-lines
