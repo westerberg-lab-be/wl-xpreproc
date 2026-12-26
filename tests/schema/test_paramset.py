@@ -111,3 +111,33 @@ def test_register_recovers_from_a_concurrent_index_collision(ps, monkeypatch):
     loser_row = (ps.ParamSet & {"paramset_type": "concurrency-probe", "paramset_idx": idx}).fetch1()
     assert loser_row["params"]["drift"] == "simulated-race"
     assert idx != 0, "the retry must land on a fresh index, not the one the winner took"
+
+
+def test_preprocessing_parameters_are_checked_before_they_are_registered(ps):
+    """A misspelt `refrence_mode` would register, and run the default reference under a row that says otherwise
+    (design spec `2026-08-26-phase-2b2-reader-and-chain-design.md` section 8.3)."""
+    for paramset_type in ("preprocessing_ap", "preprocessing_lf"):
+        for params in ({"refrence_mode": "none"}, {"reference_mode": "medain"}):
+            with pytest.raises(ValueError, match="refrence_mode|reference_mode"):
+                ps.register(paramset_type, params)
+        assert len(ps.ParamSet & {"paramset_type": paramset_type}) == 0
+
+
+def test_a_preprocessing_default_is_one_set_however_it_is_written(ps):
+    from wl_xsavefile.ephys.params import PreprocessingApParams
+
+    idx = ps.register("preprocessing_ap", {})
+    assert ps.register("preprocessing_ap", PreprocessingApParams().model_dump()) == idx
+    assert ps.register("preprocessing_ap", {"highpass_hz": 300, "labels": {}}) == idx
+    row = ps.ParamSet & {"paramset_type": "preprocessing_ap", "paramset_idx": idx}
+    assert row.fetch1("params") == PreprocessingApParams().model_dump()
+    # And read back and registered again, a person's labels included.
+    labelled = ps.register("preprocessing_ap", {"labels": {"10": "dead", "9": "out"}})
+    stored = (ps.ParamSet & {"paramset_type": "preprocessing_ap", "paramset_idx": labelled}).fetch1("params")
+    assert labelled != idx and stored["labels"] == {10: "dead", 9: "out"}
+    assert ps.register("preprocessing_ap", stored) == labelled
+
+
+def test_another_types_parameters_are_still_not_checked(ps):
+    idx = ps.register("clustering", {"nblocks": 4})
+    assert (ps.ParamSet & {"paramset_type": "clustering", "paramset_idx": idx}).fetch1("params") == {"nblocks": 4}

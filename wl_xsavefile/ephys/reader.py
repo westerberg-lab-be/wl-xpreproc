@@ -19,7 +19,7 @@ So the samples are read by its binary reader, and the scale and the channels' nu
 **Nor is its Intan reader:** to check that no sample is missing it loads all of `time.dat` and its differences, over
 4 GB for 8 hours. The header is read by Neo's own parser, and the check is made here a piece at a time.
 
-SpikeInterface takes seconds to import, so it is imported where it is used."""
+SpikeInterface takes over half a second to import, so it is imported where it is used."""
 
 from __future__ import annotations
 

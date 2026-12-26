@@ -129,7 +129,7 @@ dependencies = [
     # 0.105 is the floor because its steps' margins, sample shifts and labels
     # were read in that version's source, and no ceiling: its algorithm may
     # change under the same parameters, so a stored result names the version
-    # that made it. It takes seconds to import and is imported where it is
+    # that made it. It takes over half a second to import and is imported where it is
     # used, so `wlxsf --help` does not wait for it.
     "spikeinterface>=0.105",
     # Its parser of the Intan RHS header, `neo.rawio.intanrawio.read_rhs`,

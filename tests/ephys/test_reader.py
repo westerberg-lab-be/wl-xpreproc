@@ -330,7 +330,7 @@ def test_an_intan_header_that_is_none_is_unreadable(rhs):
 
 
 def test_the_command_line_does_not_wait_for_spikeinterface():
-    """It takes seconds to import, and `wlxsf --help` needs none of it."""
+    """It takes over half a second to import, and `wlxsf --help` needs none of it."""
     probe = ("import sys; import wl_xsavefile.cli.main, wl_xsavefile.ephys.reader; "
              "print(sorted({m.split('.')[0] for m in sys.modules} & {'spikeinterface', 'neo'}))")
     out = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=True)

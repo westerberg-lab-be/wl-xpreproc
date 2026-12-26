@@ -32,6 +32,7 @@ import json
 
 import datajoint as dj
 
+from wl_xsavefile.ephys.params import checked
 from wl_xsavefile.schema import DEFAULT_PREFIX, pipeline
 
 schema = dj.Schema()
@@ -195,6 +196,10 @@ def register(paramset_type: str, params: dict) -> int:
     identity, so an insert of an identical paramset is a duplicate and is
     skipped — the same reasoning wl.works applies to content-addressed rows.
 
+    The two preprocessing types are checked first and stored with their
+    defaults written out (`ephys/params.py::checked`); what does not hold
+    raises a ValueError. Every other type still takes any key.
+
     Index allocation below is a read (the current max) then a write (max+1),
     with no lock between them, so two callers registering DIFFERENT params
     under the same paramset_type can read the same snapshot and compute the
@@ -211,6 +216,7 @@ def register(paramset_type: str, params: dict) -> int:
     snapshot, bounded, so genuine contention raises `ContentionExhausted`
     rather than spinning forever.
     """
+    params = checked(paramset_type, params)
     digest = content_hash(params)
     existing = ParamSet & {"paramset_type": paramset_type, "param_hash": digest}
     if existing:

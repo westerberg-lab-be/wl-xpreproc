@@ -41,6 +41,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from wl_xsavefile.contracts.paths import SessionLayout
+from wl_xsavefile.ephys.params import checked
 from wl_xsavefile.schema import DEFAULT_PREFIX, paramset
 
 PARAMS_FILENAME = "session_params.yaml"
@@ -57,11 +58,12 @@ class SessionParams(BaseModel):
     `params` is deliberately a bare `dict`, not a nested model. Section 5.3
     describes one `ParamSet` table shared by preprocessing, artifact removal,
     clustering, LFP, MUA and eye detection, storing `params` as an opaque
-    content-hashed blob — nothing in that table, or anywhere else in this
-    codebase, declares what keys are valid for a given `paramset_type`. This
-    module cannot enforce a per-type key set that does not exist yet, so a
-    typo *inside* `params` (`nblocks` where a clustering consumer expects
-    `n_blocks`) is not caught here — seeded that way on purpose. See
+    content-hashed blob. Which keys are valid for a `paramset_type` is known
+    for the types in `ephys/params.py::MODELS` alone, the two preprocessing
+    ones since 2026-12-26, and `register_session_params` checks those. This
+    module cannot enforce a key set that does not exist yet, so for any other
+    type a typo *inside* `params` (`nblocks` where a clustering consumer
+    expects `n_blocks`) is not caught here — seeded that way on purpose. See
     `test_a_nested_unknown_key_inside_params_is_not_rejected` for the check
     that pins this down and explains it in place.
     """
@@ -172,13 +174,15 @@ def register_session_params(
         # problem.
         #
         # Proven here with the IDENTICAL call register() will make later
-        # (`paramset.content_hash(declared.params)`), not a reimplementation
+        # (`paramset.content_hash`, of the same `checked` parameters, which is
+        # also what refuses a wrong key for a type that declares its keys),
+        # not a reimplementation
         # of json.dumps's own argument list that could quietly drift from
         # it -- the same reasoning deviation 4 (wl_xsavefile/ingest/watcher.py)
         # gives for going through landing.manifest_session_key instead of
         # rebuilding a session key inline. The return value is discarded;
         # only whether it raises matters here.
-        paramset.content_hash(declared.params)
+        paramset.content_hash(checked(declared.paramset_type, declared.params))
     except (OSError, yaml.YAMLError, ValidationError, TypeError) as exc:
         raise ValueError(f"{PARAMS_FILENAME} is not valid: {exc}") from exc
 

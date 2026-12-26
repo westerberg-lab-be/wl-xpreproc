@@ -63,8 +63,9 @@ def test_a_nested_unknown_key_inside_params_is_not_rejected(layout):
     shared by preprocessing, artifact removal, clustering, LFP, MUA and eye
     detection, each with its own parameter shape, and nothing anywhere in this
     codebase (checked: `wl_xsavefile/schema/paramset.py` stores `params` as an
-    opaque content-hashed blob; no per-`paramset_type` schema exists) records
-    which keys are "known" for a given `paramset_type`. Rejecting an "unknown"
+    opaque content-hashed blob; `ephys/params.py` has the keys of the two
+    preprocessing types alone) records which keys are "known" for this
+    `paramset_type`. Rejecting an "unknown"
     key inside `params` would mean rejecting against a reference set this
     module does not have and cannot invent without silently making up a policy
     no other component agrees with.
@@ -89,6 +90,18 @@ def test_a_nested_unknown_key_inside_params_is_not_rejected(layout):
     paramset_id = register_session_params(session_layout, prefix=prefix)
 
     assert isinstance(paramset_id, int)
+
+
+@pytest.mark.parametrize("line", ["refrence_mode: none", "reference_mode: medain", "labels: {2027-03-14: dead}"])
+def test_a_wrong_key_inside_preprocessing_params_is_rejected(layout, line):
+    """The two preprocessing types do declare their keys (`ephys/params.py`), so for them the test above does not
+    hold: a misspelt `refrence_mode` would run the default reference under a row that says otherwise. It is this
+    file's fault, so it is said as every other of its faults is."""
+    session_layout, prefix = layout
+    (session_layout.dir / PARAMS_FILENAME).write_text(f"paramset_type: preprocessing_ap\nparams:\n  {line}\n")
+
+    with pytest.raises(ValueError, match=f"{PARAMS_FILENAME} is not valid"):
+        register_session_params(session_layout, prefix=prefix)
 
 
 def test_registering_the_same_content_twice_returns_the_same_id(layout):
