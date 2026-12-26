@@ -1,15 +1,16 @@
 """A real archived session to two cartridges, off them without this package,
-and all the way back to scratch."""
+off the NAS, and all the way back to scratch."""
 
 from __future__ import annotations
 
-import shutil
+import datetime
 
 import blake3
 import pytest
 
 from tests.cli.test_reclaim_and_rehydrate import _timing, _verdict
 from wl_xsavefile.cli.main import main
+from wl_xsavefile.tape import leaving
 
 
 @pytest.fixture
@@ -30,7 +31,8 @@ def _tree(root):
             for path in root.rglob("*") if path.is_file()}
 
 
-def test_an_archived_session_reads_off_either_cartridge_as_it_is_on_the_nas(landed, tape, tmp_path, prefix, capsys):
+def test_an_archived_session_reads_off_either_cartridge_as_it_is_on_the_nas(
+        landed, tape, tmp_path, prefix, capsys, monkeypatch):
     from wl_xsavefile.archive.stage import SENTINEL_NAME, SHARE_MARKER
 
     session_dir, key = landed("tpe2e")
@@ -63,7 +65,22 @@ def test_an_archived_session_reads_off_either_cartridge_as_it_is_on_the_nas(land
     assert main(["reclaim", "--session", str(session_dir), "--no-dry-run", "--confirm", str(session_dir),
                  "--nas-root", str(nas_root), "--prefix", prefix]) == 0, capsys.readouterr().out
     assert not session_dir.exists()
-    shutil.rmtree(store)
+    # Off the NAS: a person lets it go without its NWB file, and switches on
+    # what then removes it by itself after a week on the list.
+    nas = ["--nas-root", str(nas_root), "--prefix", prefix]
+    assert main(["nas", "release", "tpe2e", key["session_datetime"].isoformat(), "--line", "nwb",
+                 "--prefix", prefix]) == 0
+    switch = ["nas", "switch", "on", "--confirm", "on", "--prefix", prefix]
+    assert main(switch) == 1  # folders stand in for the cartridges
+    for label in ("WL0001A", "WL0001B"):
+        tape.Cartridge.update1({"label": label, "kind": "LTO-9"})
+    assert main(switch) == 0
+    later = max(leaving.now_utc(), key["session_datetime"]) + datetime.timedelta(days=60)
+    for days, there in ((0, True), (6, True), (8, False)):
+        monkeypatch.setattr(leaving, "now_utc", lambda now=later + datetime.timedelta(days=days): now)
+        assert main(["nas", "leave", *nas]) == 0, capsys.readouterr().out
+        assert store.exists() is there
+    monkeypatch.undo()
     rehydrate = ["rehydrate", "--session", str(session_dir), "--nas-root", str(nas_root), "--prefix", prefix]
     capsys.readouterr()
     assert main(rehydrate) == 1
