@@ -14,6 +14,9 @@ from __future__ import annotations
 import collections
 import dataclasses
 import datetime
+import os
+import re
+import textwrap
 from pathlib import Path
 
 from wl_sync.clock import BARCODE_EPOCH
@@ -1591,6 +1594,46 @@ def _ni_lines(since: datetime.datetime, prefix: str = DEFAULT_PREFIX) -> tuple[l
     return missing, settings, clocks
 
 
+#: How many failed jobs the report writes out. A share that dropped out in the night can fail one for every probe of
+#: every session.
+_FAILED_SHOWN = 20
+#: A folder path, but for what it leads to: in quotes, where it may hold a space, or out of them.
+_FOLDERS = re.compile(
+    r"""(?<=')/[^'\n]*/(?=[^'/\n]+')|(?<=")/[^"\n]*/(?=[^"/\n]+")|(?<![\w./])/(?:[^/\s'"]+/)*(?=[^/\s])""")
+
+
+def _failed_lines(prefix: str = DEFAULT_PREFIX) -> tuple[int, list[str]]:
+    """How many jobs failed and still stand so, in every table the daemon fills (`daemon.standing_errors`), and a line
+    for each of the latest `_FAILED_SHOWN`. Not windowed: a pass tells of a failure once, and no later pass tries the
+    key again but for `daemon.retry_passing_faults`."""
+    from wl_xsavefile import daemon
+    from wl_xsavefile.schema import ingest
+
+    # A schema that is not active has its failures passed over.
+    daemon.activate_all(prefix=prefix)
+    failed = daemon.standing_errors()
+    lines = []
+    for one in failed[:_FAILED_SHOWN]:
+        key = one["key"]
+        session = {name: key.pop(name) for name in ("subject", "session_datetime")}
+        dirs = (ingest.Ingestion & session).to_arrays("session_dir").tolist()
+        what = one["error_message"].partition("\n")[0]
+        # This machine's folders are not for the report. The session's may have a space in it.
+        for folder in dirs:
+            what = what.replace(f"{folder}{os.sep}", "").replace(folder, Path(folder).name)
+        what = _FOLDERS.sub("", what)
+        which = "".join(f", {name} {value}" for name, value in key.items())
+        lines.append(f"- `{Path(dirs[0]).name if dirs else 'not landed'}` — `{session['subject']}` @ "
+                     f"{session['session_datetime']:%Y-%m-%d %H:%M} — {one['table']}{which}: "
+                     f"{textwrap.shorten(what, 200, placeholder=' ...') or 'no error was stored'}")
+    if len(failed) > len(lines):
+        lines.append(f"- and {len(failed) - len(lines)} more")
+    if failed:
+        lines += ["", "A fault of the machine in ProbeClock or Preprocessing is tried again after an hour. Any other "
+                      "key waits until a person deletes its row from the table's `jobs`; the next pass then tries it."]
+    return len(failed), lines
+
+
 def _preprocessing_lines(since: datetime.datetime, prefix: str = DEFAULT_PREFIX) -> list[str]:
     """Each probe, segment and band of a session landed since `since` whose bad channels could not be looked for, and
     why (`ephys.Preprocessing.problem`). A row that no longer holds, since a person chose other parameters, is left
@@ -2256,6 +2299,9 @@ def build_report(
 
     lines += ["", "## Deferred (transient contention)", ""]
     lines += [_DEFERRED_NOTE]
+
+    n_failed, failed = _failed_lines(prefix)
+    lines += ["", f"## Jobs that failed — {n_failed}", "", *(failed or ["- none"])]
 
     lines += ["", "## Stuck jobs", ""]
     lines += [

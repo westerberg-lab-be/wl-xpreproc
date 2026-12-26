@@ -610,6 +610,166 @@ def _age(table, key, minutes: int) -> None:
         table.jobs.update1({**row, "completed_time": now - datetime.timedelta(minutes=minutes)})
 
 
+def _status(table, key) -> list[str]:
+    return (table.jobs & key).to_arrays("status").tolist()
+
+
+def _made_again(table, key) -> None:
+    """The session as the other tests expect it, whatever this one came to."""
+    (table.jobs & key).delete_quick()
+    table.populate(key)
+
+
+@pytest.mark.parametrize("which", ["Preprocessing", "ProbeClock"])
+def test_a_fault_that_passes_costs_an_hour_and_not_the_probe(sessions, prefix, monkeypatch, which):
+    from wl_xsavefile import daemon
+    from wl_xsavefile.ephys import preprocessing, spikeglx_probes
+    from wl_xsavefile.schema import ephys
+
+    key, _serials = sessions["gone"]
+    table = getattr(ephys, which)
+    n_rows = len(table & key)
+    (table & key).delete(prompt=False)
+
+    def errors() -> list[str]:
+        return [error for error in daemon.run_once(prefix=prefix)["errors"] if key["subject"] in error]
+
+    def fault(*_args, **_kwargs):
+        raise OSError(errno.EIO, "Input/output error")
+
+    try:
+        with monkeypatch.context() as patched:
+            patched.setattr(preprocessing, "open_probe", fault)
+            patched.setattr(spikeglx_probes, "fit_probe_clock", fault)
+            said = errors()
+        assert len(said) == n_rows > 0 and all(which in error and "Input/output" in error for error in said)
+        # The disk is well again. Within the hour the key is left alone.
+        _age(table, key, 58)
+        assert errors() == [] and not table & key and set(_status(table, key)) == {"error"}
+        _age(table, key, 61)
+        assert errors() == [] and len(table & key) == n_rows and _status(table, key) == []
+    finally:
+        _made_again(table, key)
+
+
+def test_only_a_fault_of_the_machine_is_tried_again_and_only_in_the_two_tables(sessions):
+    """By the class of the error, as DataJoint stored it, and not by a word somewhere in its text."""
+    from wl_xsavefile import daemon
+    from wl_xsavefile.schema import ephys, timebase
+
+    key = sessions["two"][0]
+    changed = "DataJointError: Referential integrity failed! The `make_fetch` data has changed"
+    session = (timebase.TimingProvenance & key).fetch1("KEY")
+    for message, again in (
+            ("OSError: [Errno 5] Input/output error: '/a/b'", True), ("FileNotFoundError: /a/b gone", True),
+            ("PermissionError", True), (changed, True),
+            ("RuntimeError: OSError: [Errno 5] Input/output error", False), ("ValueError: FileNotFoundError", False),
+            ("DataJointError: another", False), ("IntegrityError: " + changed, False), ("", False)):
+        planted = {ephys.Preprocessing: ((ephys.Preprocessing & key).keys(limit=1)[0], message),
+                   ephys.ProbeClock: ((ephys.ProbeClock & key).keys(limit=1)[0], message),
+                   timebase.TimingProvenance: (session, message)}
+        with _standing(planted, minutes=3 * 24 * 60):
+            daemon.retry_passing_faults()
+            assert [_status(table, where) for table, (where, _message) in planted.items()] == [
+                ["pending" if again else "error"]] * 2 + [["error"]], message
+
+
+def test_a_file_gone_for_good_is_told_once_and_costs_an_hourly_look(sessions, prefix, tmp_path, monkeypatch, caplog):
+    """The daily report names it as long as it stands. The daemon's log does not repeat it with every try."""
+    from wl_xsavefile import daemon
+    from wl_xsavefile.ephys import preprocessing
+    from wl_xsavefile.schema import ephys
+
+    key, _serials = sessions["gone"]
+    folder = _folder(key)
+    n_rows = len(_rows(key))
+    (ephys.Preprocessing & key).delete(prompt=False)
+    tries = []
+
+    def passed_with(look=preprocessing.look) -> tuple[int, int, int]:
+        """How often a pass looked at this session, spoke of it, and logged of it."""
+        tries.clear()
+        caplog.clear()
+        with monkeypatch.context() as patched:
+            patched.setattr(preprocessing, "look", lambda run, *args: tries.append(run) or look(run, *args))
+            said = daemon.run_once(prefix=prefix)["errors"]
+        return (sum(folder in run.parents for run in tries), sum(key["subject"] in error for error in said),
+                sum(str(folder.parent) in record.getMessage() for record in caplog.records))
+
+    folder.rename(tmp_path / "away")
+    try:
+        assert passed_with() == (n_rows, n_rows, n_rows) != (0, 0, 0)
+        assert passed_with() == (0, 0, 0)
+        _age(ephys.Preprocessing, key, 61)
+        assert passed_with() == (n_rows, 0, 0)
+        assert passed_with() == (0, 0, 0)
+        assert set(_status(ephys.Preprocessing, key)) == {"error"}
+        # Another fault is news.
+        _age(ephys.Preprocessing, key, 61)
+        assert passed_with(_refused) == (n_rows, n_rows, 0)
+    finally:
+        (tmp_path / "away").rename(folder)
+        _made_again(ephys.Preprocessing, key)
+
+
+def _refused(*_args):
+    raise PermissionError(errno.EACCES, "Permission denied")
+
+
+def test_the_daily_report_names_every_job_that_failed(sessions, prefix, tmp_path, tmp_path_factory, monkeypatch):
+    """Of every table the daemon fills, the first and the last among them, until the row is made or cannot be."""
+    from tests.positions import land
+    from wl_xsavefile.cli import report
+    from wl_xsavefile.schema import ephys, timebase
+
+    key = sessions["gone"][0]
+    done = _rows(key)[0]
+    (ephys.Preprocessing & key).delete(prompt=False)
+    new = new_animal().session()
+    fresh = land(tmp_path_factory, systems=("syncbox",), subject=new.subject, session_id=new.session_id,
+                 session_datetime=new.session_datetime)
+    probe = {name: done[name] for name in ephys.Preprocessing.primary_key}
+    folder = _folder(key)
+    computed = (ephys.ProbeClock & sessions["two"][0]).keys(limit=1)[0]
+    planted = {
+        timebase.SessionClock: (fresh, f"RuntimeError: {folder.parent}/a b/nidq.bin and '/Volumes/a disk/x/one.bin' "
+                                       "and (/etc/two.bin) broke, Input/output\nTraceback: line two"),
+        timebase.TimingProvenance: (fresh, "KeyError: " + "long " * 200),
+        ephys.Preprocessing: (probe, f"FileNotFoundError: {folder}: run.meta gone"),
+        ephys.ProbeClock: (computed, "ValueError: done since"),
+    }
+
+    def section() -> list[str]:
+        text = report.build_report(tmp_path, prefix=prefix)
+        (found,) = [part for part in text.split("\n## ") if part.startswith("Jobs that failed")]
+        return found.splitlines()
+
+    try:
+        with _standing(planted):
+            heading, *lines = section()
+            clock, = [line for line in lines if "SessionClock" in line]
+            timing, = [line for line in lines if "TimingProvenance" in line]
+            filters, = [line for line in lines if "Preprocessing" in line and key["subject"] in line]
+            assert fresh["subject"] in clock and "RuntimeError" in clock and "Input/output" in clock
+            assert "nidq.bin" in clock and "one.bin" in clock and "two.bin" in clock and "line two" not in clock
+            assert not any(part in clock for part in (str(folder.parent.parent), "Volumes", "a disk", "/etc"))
+            assert "KeyError: long" in timing and len(timing) < 400
+            assert "gone" in filters and "insertion_number 1" in filters and str(folder.parent) not in filters
+            # A row that is there now is owed no longer.
+            assert "done since" not in "".join(lines)
+            n = int(heading.rpartition(" ")[2])
+            assert n == len([line for line in lines if line.startswith("- `")]) >= 3
+            monkeypatch.setattr(report, "_FAILED_SHOWN", 1)
+            heading, *lines = section()
+            assert int(heading.rpartition(" ")[2]) == n and len([line for line in lines if line.startswith("- `")]) == 1
+            assert f"- and {n - 1} more" in lines
+    finally:
+        from wl_xsavefile.schema import pipeline
+
+        (pipeline.Session & fresh).delete(prompt=False)
+        ephys.Preprocessing.populate(key)
+
+
 # -- who waits for it, and who hears of it ----------------------------------------------------------------------------
 
 
