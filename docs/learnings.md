@@ -480,3 +480,23 @@ written, or with a line that a mutation check has changed for a minute.
 - **Cost:** one queued run, stopped and started again (2026-12-25).
 - **Rule:** queue the run on a copy (`git clone` of the worktree, the uncommitted files laid over it), and run mutations
   on another copy.
+
+## A library's default margin is not our tolerance
+
+SpikeInterface filters a recording piece by piece, and reads a margin on each side so that a piece's edge does not show.
+Its margins (40 ms to align the channels, 17 ms for a 300 Hz high-pass, in 0.105.4) left differences of up to 1.7 uV in
+the LF band between a stretch read alone and the same stretch of a longer read. Nothing warns of it, and a file would
+hold different numbers when it is cut up differently.
+
+- **Cost:** none; a test that reads one stretch both ways found it before anything was stored (2026-12-26).
+- **Rule:** anything filtered in pieces has a test that compares pieces with the whole, on a signal with an offset, a slow
+  field and noise of the probe's own bandwidth. White noise is harder than any recording, and a pure tone far easier.
+
+## A synthetic file's header and its samples can disagree
+
+The synthetic LF file was scaled by the AP band's gain while its header named the LF one, so what was planted at 120 uV
+read back as 240 uV, for four months. Every earlier test compared the file with itself or looked only at its shape.
+
+- **Cost:** one hash of the synthetic files, now taken at the old scale (2026-12-26).
+- **Rule:** what a generator plants in a unit is read back in that unit once, through the header, by a reader that is not
+  the generator's.

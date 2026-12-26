@@ -489,7 +489,12 @@ learnings:
       residual, so a fit to something periodic needs a fact from outside
       the period at each end, since one at the start misses what a file
       loses later; and a queued test run reading the folder as it is when its
-      turn comes, so queue it on a copy.
+      turn comes, so queue it on a copy; and SpikeInterface's default margins
+      leaving up to 1.7 uV between a stretch filtered alone and the same one
+      in a longer read, so a filter applied in pieces is compared with the
+      whole; and the synthetic LF file written at the AP band's scale for
+      four months, so what a generator plants in a unit is read back in it
+      through the header, by another reader.
 
 tools:
   - name: kiosk-lane-whole-lines
@@ -620,8 +625,7 @@ third_party:
     constraint: ">=0.105"
     why: >-
       What reads a recording's samples and filters them before LFP, MUA and
-      spike sorting (wl_xsavefile/ephys/reader.py, and chain.py from the same
-      plan; design spec 2026-12-25-neural-signals-design.md sections 2 and 3).
+      spike sorting (wl_xsavefile/ephys/reader.py and chain.py; design spec 2026-12-25-neural-signals-design.md sections 2 and 3).
       The floor is the version whose source was read for its steps' margins,
       its converters' sample shifts and its bad-channel labels. No ceiling:
       its algorithm may change under the same parameters, so a stored result
