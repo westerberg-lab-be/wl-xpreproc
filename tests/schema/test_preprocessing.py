@@ -795,6 +795,10 @@ def test_freeing_scratch_waits_until_the_channels_were_looked_at(sessions, prefi
     assert "failed" not in waits.detail
     with _standing({ephys.Preprocessing: (owed[0], "ValueError: no")}):
         assert "1 failed, 1 not yet run" in _condition(key, prefix).detail
+        # A job that failed is waited for as much as one not run.
+        ephys.Preprocessing.populate(owed[1])
+        waits = _condition(key, prefix)
+        assert not waits.passed and waits.detail.endswith("bands: 1 failed")
     ephys.Preprocessing.populate(key)
     assert _condition(key, prefix).passed
 
