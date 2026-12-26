@@ -93,7 +93,7 @@ def test_an_index_this_software_does_not_know_is_refused(pair, shelf, prefix, mo
         rebuild(shelf, prefix=prefix)
     monkeypatch.setattr(cartridge, "INDEX_SCHEMA", "wlxsf-tape-index/99")
     cartridge.write_index(shelf.mount(), {"label": "WL0001A"})
-    with pytest.raises(Disagrees, match="index/2"):
+    with pytest.raises(Disagrees, match="index/99"):
         rebuild(shelf, prefix=prefix)
 
 
