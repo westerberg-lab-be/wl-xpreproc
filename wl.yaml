@@ -617,10 +617,24 @@ third_party:
       ruling of 2026-08-23 is explicit that rigs run lean, with no
       spike-sorting infrastructure at all.
   - name: spikeinterface
-    constraint: ">=0.101"
+    constraint: ">=0.105"
     why: >-
-      The format oracle for the synthetic generator: the test that matters is
-      whether the reader the pipeline will actually use can open what we wrote.
+      What reads a recording's samples and filters them before LFP, MUA and
+      spike sorting (wl_xsavefile/ephys/reader.py, and chain.py from the same
+      plan; design spec 2026-12-25-neural-signals-design.md sections 2 and 3).
+      The floor is the version whose source was read for its steps' margins,
+      its converters' sample shifts and its bad-channel labels. No ceiling:
+      its algorithm may change under the same parameters, so a stored result
+      names the version that made it. It is also the format oracle for the
+      synthetic generator in tests/synth/, which until 2026-12-26 was its only
+      use here.
+  - name: neo
+    constraint: ">=0.14.5"
+    why: >-
+      Its parser of the Intan RHS header (neo.rawio.intanrawio.read_rhs),
+      imported directly by wl_xsavefile/ephys/reader.py. SpikeInterface's own
+      Intan reader is not used, because it loads all of time.dat to check it,
+      over 4 GB for 8 hours. SpikeInterface requires neo at this floor anyway.
   - name: remodnav
     constraint: "==1.1.2"
     why: >-
@@ -630,7 +644,7 @@ third_party:
       (design spec 2026-09-05-nystrom-holmqvist-design.md section 5). MIT
       and on PyPI, unlike Otero-Millan's and BMD's own MATLAB references,
       which carry no licence and cannot fill this role -- pyproject.toml's
-      dev extra only, same bucket as spikeinterface above, never a runtime
+      dev extra only, unlike spikeinterface above, never a runtime
       dependency and never shipped. PyPI's own release metadata listed 0.1,
       0.2, 0.3, 0.4, 1.0, 1.1, 1.1.1 and 1.1.2 on 2026-09-06.
 

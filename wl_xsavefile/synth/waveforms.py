@@ -78,8 +78,8 @@ def correlated_noise(
         spatial_decay=NOISE_SPATIAL_DECAY_UM,
         seed=seed,
     )
-    # Neither scaling keyword is passed. `pyproject.toml` declares
-    # `spikeinterface>=0.101` with no upper bound and no lockfile, so every
+    # Neither scaling keyword is passed. When this was written `pyproject.toml`
+    # declared `spikeinterface>=0.101` (0.105 since 2026-12-26), so every
     # released version from there through the installed 0.104.8 is
     # legitimately in play, and the two spellings do not overlap:
     # `return_in_uV` does not exist before 0.103.0 (an unconditional

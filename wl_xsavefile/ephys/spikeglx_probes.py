@@ -69,7 +69,17 @@ def _metas(nidq_bin: Path) -> list[Path]:
     return sorted(found, key=lambda path: int(pattern.match(path.name).group(1)))
 
 
-def _fields(meta: Path) -> dict[str, str]:
+def ap_meta_of(nidq_bin: Path, stream: str) -> Path:
+    """The `.ap.meta` of the probe `stream` ("imec0") of the run whose NI file is `nidq_bin`. Raises FileNotFoundError
+    where it is gone: the census has read it, so the session's folder has been freed or moved."""
+    for meta in _metas(nidq_bin):
+        if f"imec{_STREAM.search(meta.name).group(1)}" == stream:
+            return meta
+    raise FileNotFoundError(f"{nidq_bin.parent}: {stream}'s .ap.meta is gone, which the census has read")
+
+
+def meta_fields(meta: Path) -> dict[str, str]:
+    """A `.meta`'s lines, by name. `~imroTbl` and its like keep their `~`."""
     fields = {}
     for line in meta.read_text(encoding="utf-8").splitlines():
         name, sep, value = line.partition("=")
@@ -99,7 +109,7 @@ def read_probe(meta: Path) -> RecordedProbe:
 
     stream = f"imec{_STREAM.search(meta.name).group(1)}"
     try:
-        fields = _fields(meta)
+        fields = meta_fields(meta)
     except (OSError, UnicodeDecodeError) as exc:
         return RecordedProbe(stream=stream, serial=None, part_number=None, electrodes=None,
                              problem=f"the .meta could not be read: {exc}")
@@ -171,7 +181,7 @@ def unmatched_probe_files(spikeglx: Path, nidq_bins: list[Path]) -> list[str]:
             if path not in holding and not path.name.startswith(probes)]
 
 
-def _number(fields: dict[str, str], name: str, meta: Path) -> float:
+def positive_number(fields: dict[str, str], name: str, meta: Path) -> float:
     """A positive number of the `.meta`, by name."""
     try:
         value = float(fields[name])
@@ -182,19 +192,20 @@ def _number(fields: dict[str, str], name: str, meta: Path) -> float:
     return value
 
 
-def _ap_samples(ap_meta: Path, fields: dict[str, str]) -> int:
-    """How many samples of each channel the probe's AP file has. Raises ValueError where that can't be said."""
-    ap_bin = ap_meta.with_suffix(".bin")
-    n_channels = int(_number(fields, "nSavedChans", ap_meta))
+def samples_per_channel(meta: Path, fields: dict[str, str]) -> int:
+    """How many samples of each channel a probe's file has. `fields` is its `.meta`. Raises ValueError where that can't
+    be said."""
+    bin_path = meta.with_suffix(".bin")
+    n_channels = int(positive_number(fields, "nSavedChans", meta))
     try:
-        ap_bin.stat()
+        bin_path.stat()
     except FileNotFoundError as exc:
         # What the folder holds, and no fault of reading it, so not an OSError (`fit_probe_clock`).
-        raise ValueError(f"{ap_bin.name} is missing, and its .meta is there") from exc
-    if n_values(ap_bin, np.int16) % n_channels:
-        raise ValueError(f"{ap_bin.name}: {n_values(ap_bin, np.int16)} int16 samples do not divide into the "
+        raise ValueError(f"{bin_path.name} is missing, and its .meta is there") from exc
+    if n_values(bin_path, np.int16) % n_channels:
+        raise ValueError(f"{bin_path.name}: {n_values(bin_path, np.int16)} int16 samples do not divide into the "
                          f"{n_channels} channels its .meta declares, so it was cut short or is another recording's")
-    return n_rows(ap_bin, n_channels, np.int16)
+    return n_rows(bin_path, n_channels, np.int16)
 
 
 def wave_edges(ap_meta: Path, fields: dict[str, str], duration_s: float) -> sync_wave.Edges:
@@ -203,7 +214,8 @@ def wave_edges(ap_meta: Path, fields: dict[str, str], duration_s: float) -> sync
     The wave is in the SY word, the last channel saved. The AP file is read and not the LF one: its SY word is
     sampled twelve times as often, and a Neuropixels 2.0 probe has no LF file. Every page of the file is read for that
     one channel."""
-    rate_hz, n_channels = _number(fields, "imSampRate", ap_meta), int(_number(fields, "nSavedChans", ap_meta))
+    rate_hz = positive_number(fields, "imSampRate", ap_meta)
+    n_channels = int(positive_number(fields, "nSavedChans", ap_meta))
     counts = fields.get("snsApLfSy", "").split(",")
     n_sy = counts[2].strip() if len(counts) == 3 else ""
     if not (n_sy.isascii() and n_sy.isdigit()):
@@ -248,16 +260,14 @@ def fit_probe_clock(nidq_bin: Path, stream: str) -> ProbeClockFit:
     passes, and a reason recorded for it would stay. FileNotFoundError where the run's folder, its NI file or the
     probe's `.meta` is gone. The segment was placed from the one and the census read the other, so they were there: the
     session's folder has been freed or moved, whole."""
-    ap_meta = next((meta for meta in _metas(nidq_bin) if f"imec{_STREAM.search(meta.name).group(1)}" == stream), None)
-    if ap_meta is None:
-        raise FileNotFoundError(f"{nidq_bin.parent}: {stream}'s .ap.meta is gone, which the census has read")
+    ap_meta = ap_meta_of(nidq_bin, stream)
     probe = ni = rate_hz = n_samples = None
     duration_s = 0.0
     try:
         # What the probe's file is, which costs nothing and is stored whatever becomes of the wave.
-        fields = _fields(ap_meta)
-        rate_hz = _number(fields, "imSampRate", ap_meta)
-        n_samples = _ap_samples(ap_meta, fields)
+        fields = meta_fields(ap_meta)
+        rate_hz = positive_number(fields, "imSampRate", ap_meta)
+        n_samples = samples_per_channel(ap_meta, fields)
         duration_s = n_samples / rate_hz
         # The NI's edges before the probe's: its file is a small part of the size, and one without the line needs no
         # probe's file read.

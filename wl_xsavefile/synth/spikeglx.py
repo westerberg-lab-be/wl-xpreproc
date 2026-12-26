@@ -55,6 +55,9 @@ from wl_xsavefile.timebase.ni_lines import BARCODE_LINE, EVENT_LINES, PROBE_WAVE
 AP_GAIN = 500.0
 NOISE_UV = 8.0
 UV_PER_BIT = 2.34375  # Neuropixels 1.0 at gain 500
+# And its LF band at gain 250, which `_meta_text`'s table names beside the other. Until 2026-12-26 the LF file was
+# written at the AP band's scale, so everything planted in it read back at twice its height.
+LF_UV_PER_BIT = 4.6875
 
 # NP 1.0 digitises the two bands separately -- the NHP probe paper: "the action
 # potential band (10 bits, 30 kHz, 5.7 uV mean input-referred noise) and local
@@ -335,7 +338,7 @@ def _write_lf(dir_path: Path, recipe: SessionRecipe, truth: GroundTruth, drift_p
         rng = np.random.default_rng(recipe.seed + LF_SEED_OFFSET)
         data[:, :-1] = rng.normal(0.0, NOISE_UV, (n_samples, n_channels - 1))
 
-    data /= UV_PER_BIT
+    data /= LF_UV_PER_BIT
     data[:, -1] = _wave(recipe, "imec0", n_samples, fs, clock_rate) * (1 << PROBE_WAVE_BIT)
     bin_path = dir_path / f"{recipe.session_id}_imec0.lf.bin"
     data.astype(np.int16).tofile(bin_path)
@@ -355,10 +358,11 @@ def _write_quiet_probe(dir_path: Path, recipe: SessionRecipe, probe: ProbeSpec, 
     rng = np.random.default_rng((recipe.seed, EXTRA_PROBE_SEED, index))
     n_channels = recipe.n_ap_channels + 1
     clock_rate = _probe_rate(recipe, index)
-    for band, fs in (("ap", recipe.ap_sample_rate_hz), ("lf", LF_SAMPLE_RATE_HZ)):
+    for band, fs, uv_per_bit in (("ap", recipe.ap_sample_rate_hz, UV_PER_BIT),
+                                 ("lf", LF_SAMPLE_RATE_HZ, LF_UV_PER_BIT)):
         n_samples = int((recipe.duration_s + SPIKEGLX_PRE_ROLL_S) * clock_rate * fs)
         data = np.zeros((n_samples, n_channels), dtype=np.float64)
-        data[:, :-1] = rng.normal(0.0, NOISE_UV / UV_PER_BIT, (n_samples, n_channels - 1))
+        data[:, :-1] = rng.normal(0.0, NOISE_UV / uv_per_bit, (n_samples, n_channels - 1))
         data[:, -1] = _wave(recipe, f"imec{index}", n_samples, fs, clock_rate) * (1 << PROBE_WAVE_BIT)
         bin_path = dir_path / f"{recipe.session_id}_imec{index}.{band}.bin"
         data.astype(np.int16).tofile(bin_path)
