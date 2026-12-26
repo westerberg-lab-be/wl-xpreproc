@@ -5,10 +5,10 @@ action-potential and local-field-potential bands separately) and an NI
 **The barcode is carried on an NI digital line, not on the imec SY channel.**
 Spec section 4.5: "SpikeGLX handles imec-NI sync internally... The barcode
 aligns SpikeGLX-as-a-whole to session time via one NI digital line. Fewer
-moving parts; the imec SMA stays free." That last clause is the point — the
-imec SY channel is emitted, because the format always carries one, but nothing
-drives it. Section 12 picks the PXIe-6353 for exactly this reason: 32
-hardware-timed Port 0 lines fit the 16-bit codes, the strobe and the barcode.
+moving parts; the imec SMA stays free." The barcode never reaches the imec SY
+channel, which is emitted because the format always carries one. Section 12
+picks the PXIe-6353 for exactly this reason: 32 hardware-timed Port 0 lines
+fit the 16-bit codes, the strobe and the barcode.
 
 > This emitter drove the barcode onto imec SY from Phase 1a until Phase 1c-4,
 > with a test asserting that layout. Nothing caught the divergence because no
@@ -16,6 +16,13 @@ hardware-timed Port 0 lines fit the 16-bit codes, the strobe and the barcode.
 > test globbed `*.nidq.bin` and found nothing. The same class as spec section
 > 4.2's impossible strobe: a spec number no code has executed yet is a
 > hypothesis, and so is a fixture no reader has consumed.
+
+**That sentence's first half is wrong, found 2026-12-25**: SpikeGLX saves each
+stream as it came, and each headstage samples on a clock of its own (design
+spec `2026-12-25-neural-signals-design.md` section 1). `SessionRecipe.sync_wave`
+gives each probe its own clock and puts the 1 Hz wave that relates them on
+NI line P0.7 and on bit 6 of SY. Without it a probe keeps the NI card's clock
+and SY is zero throughout.
 
 Field names in the .meta are what SpikeInterface's reader requires. Where this
 disagrees with the reader, the reader wins — it is the thing the pipeline will
@@ -43,7 +50,7 @@ from wl_xsavefile.synth.timeline import (
 )
 from wl_xsavefile.synth.truth import GroundTruth
 from wl_xsavefile.synth.waveforms import correlated_noise, render_traces
-from wl_xsavefile.timebase.ni_lines import BARCODE_LINE, EVENT_LINES, STROBE_LINE
+from wl_xsavefile.timebase.ni_lines import BARCODE_LINE, EVENT_LINES, PROBE_WAVE_BIT, STROBE_LINE, WAVE_LINE
 
 AP_GAIN = 500.0
 NOISE_UV = 8.0
@@ -101,7 +108,12 @@ NIDQ_SAMPLE_RATE_HZ = 30_000.0
 # falls, not where it rises: section 4.2.1, "T1 is the strobe pulse width, and
 # the latching edge is its far end."
 NIDQ_DIGITAL_LINES = "8:31"
+# With the probes' wave, P0.7 is recorded as well, which moves no other line.
+NIDQ_DIGITAL_LINES_WITH_WAVE = "7:31"
 NIDQ_N_DIGITAL_WORDS = 2
+
+# The wave the probes and the NI card share: 1 s, half of it high.
+WAVE_PERIOD_S = 1.0
 
 # `niAiRangeMax` of the meta: an int16 analog sample is `value * range / 32768` volts.
 NIDQ_AI_RANGE_V = 5.0
@@ -200,12 +212,39 @@ def _meta_text(
     return "\n".join(lines) + "\n"
 
 
+def _probe_rate(recipe: SessionRecipe, index: int) -> float:
+    """Seconds of `imec<index>`'s file per second of the NI card's. Exactly 1.0
+    without a `sync_wave`, so that multiplying by it leaves every byte."""
+    if recipe.sync_wave is None:
+        return 1.0
+    return 1.0 + recipe.sync_wave.probe_drift_ppm[index] * 1e-6
+
+
+def _wave(recipe: SessionRecipe, stream: str, n_samples: int, fs: float, clock_rate: float = 1.0) -> np.ndarray:
+    """The shared wave as `stream` samples it, one bool per sample: at sample i
+    the NI card's clock reads `i / fs / clock_rate`. False throughout without a
+    `sync_wave`, or where the stream's line is dead."""
+    spec = recipe.sync_wave
+    if spec is None or stream in spec.dead:
+        return np.zeros(n_samples, dtype=bool)
+    ni_s = np.arange(n_samples) / (fs * clock_rate)
+    since_first_s = ni_s - spec.phase_s
+    high = (since_first_s >= 0.0) & (since_first_s % WAVE_PERIOD_S < WAVE_PERIOD_S / 2)
+    for lost, start_s, stop_s in spec.lost_s:
+        if lost == stream:
+            high &= (ni_s < start_s) | (ni_s >= stop_s)
+    return high
+
+
 def write_spikeglx(
     dir_path: Path, recipe: SessionRecipe, truth: GroundTruth, drift_ppm: float = 0.0
 ) -> Path:
     rng = np.random.default_rng(recipe.seed + 1)
     fs = recipe.ap_sample_rate_hz
-    n_samples = int((recipe.duration_s + SPIKEGLX_PRE_ROLL_S) * fs)
+    # The probe's own clock multiplies the drift SpikeGLX has as a whole. Every
+    # stream stops together, so a fast probe has more samples.
+    clock_rate = _probe_rate(recipe, 0)
+    n_samples = int((recipe.duration_s + SPIKEGLX_PRE_ROLL_S) * clock_rate * fs)
     n_channels = recipe.n_ap_channels + 1
 
     sites = recipe.recorded_sites()
@@ -222,6 +261,7 @@ def write_spikeglx(
                 seed=recipe.seed + 1,
                 time_offset_s=SPIKEGLX_PRE_ROLL_S,
                 drift_ppm=drift_ppm,
+                clock_rate=clock_rate,
             )
             / UV_PER_BIT
         )
@@ -230,12 +270,10 @@ def write_spikeglx(
         # validate a barcode is waste, and every Phase 1c recipe is this case.
         data[:, :-1] = rng.normal(0.0, NOISE_UV / UV_PER_BIT, (n_samples, n_channels - 1))
 
-    # The SY channel is emitted and left at zero. `snsApLfSy` declares it, so a
-    # reader expects the column and reshaping breaks without it — but nothing
-    # drives it, because spec section 4.5 keeps the imec SMA free and puts the
-    # barcode on NI instead. A fixture that drove a barcode here would describe
-    # a rig nobody is going to build.
-    data[:, -1] = 0
+    # The SY channel is always emitted: `snsApLfSy` declares it, so a reader
+    # expects the column and reshaping breaks without it. It holds the shared
+    # wave, or zero, and never the barcode, which spec section 4.5 puts on NI.
+    data[:, -1] = _wave(recipe, "imec0", n_samples, fs, clock_rate) * (1 << PROBE_WAVE_BIT)
 
     bin_path = dir_path / f"{recipe.session_id}_imec0.ap.bin"
     data.astype(np.int16).tofile(bin_path)
@@ -261,7 +299,8 @@ def _write_lf(dir_path: Path, recipe: SessionRecipe, truth: GroundTruth, drift_p
     representation of one fact, free to disagree with the first.
     """
     fs = LF_SAMPLE_RATE_HZ
-    n_samples = int((recipe.duration_s + SPIKEGLX_PRE_ROLL_S) * fs)
+    clock_rate = _probe_rate(recipe, 0)
+    n_samples = int((recipe.duration_s + SPIKEGLX_PRE_ROLL_S) * clock_rate * fs)
     n_channels = recipe.n_ap_channels + 1
     sites = recipe.recorded_sites()
 
@@ -282,8 +321,9 @@ def _write_lf(dir_path: Path, recipe: SessionRecipe, truth: GroundTruth, drift_p
         # backwards: a session-time f Hz signal appears at
         # f/(1+drift_ppm*1e-6) once read off the device's own sample clock,
         # not f*(1+drift_ppm*1e-6). Unreachable today -- no recipe combines
-        # drift_ppm with n_units -- but wrong regardless.
-        phase = np.sin(2 * np.pi * LFP_FREQ_HZ * t / (1.0 + drift_ppm * 1e-6))
+        # drift_ppm with n_units -- but wrong regardless. The probe's own clock
+        # stretches it once more.
+        phase = np.sin(2 * np.pi * LFP_FREQ_HZ * t / ((1.0 + drift_ppm * 1e-6) * clock_rate))
         data[:, :-1] += np.outer(phase, LFP_UV * np.cos(np.pi * depth))
     else:
         # Timing-only fixtures plant no units -- the same case write_spikeglx's
@@ -296,7 +336,7 @@ def _write_lf(dir_path: Path, recipe: SessionRecipe, truth: GroundTruth, drift_p
         data[:, :-1] = rng.normal(0.0, NOISE_UV, (n_samples, n_channels - 1))
 
     data /= UV_PER_BIT
-    data[:, -1] = 0
+    data[:, -1] = _wave(recipe, "imec0", n_samples, fs, clock_rate) * (1 << PROBE_WAVE_BIT)
     bin_path = dir_path / f"{recipe.session_id}_imec0.lf.bin"
     data.astype(np.int16).tofile(bin_path)
     bin_path.with_suffix(".meta").write_text(
@@ -308,16 +348,18 @@ def _write_lf(dir_path: Path, recipe: SessionRecipe, truth: GroundTruth, drift_p
 
 def _write_quiet_probe(dir_path: Path, recipe: SessionRecipe, probe: ProbeSpec, index: int) -> None:
     """A further probe's AP and LF streams, `imec<index>`: a noise floor on
-    every channel and the SY column at zero, as `write_spikeglx`'s own
-    timing-only branch writes `imec0`'s. Seeded by a tuple rather than an
+    every channel and the SY column, as `write_spikeglx`'s own timing-only
+    branch writes `imec0`'s. Seeded by a tuple rather than an
     offset from `recipe.seed`, so no survey of the other emitters' offsets
     (see `LF_SEED_OFFSET`) is needed to know it draws its own noise."""
     rng = np.random.default_rng((recipe.seed, EXTRA_PROBE_SEED, index))
     n_channels = recipe.n_ap_channels + 1
+    clock_rate = _probe_rate(recipe, index)
     for band, fs in (("ap", recipe.ap_sample_rate_hz), ("lf", LF_SAMPLE_RATE_HZ)):
-        n_samples = int((recipe.duration_s + SPIKEGLX_PRE_ROLL_S) * fs)
+        n_samples = int((recipe.duration_s + SPIKEGLX_PRE_ROLL_S) * clock_rate * fs)
         data = np.zeros((n_samples, n_channels), dtype=np.float64)
         data[:, :-1] = rng.normal(0.0, NOISE_UV / UV_PER_BIT, (n_samples, n_channels - 1))
+        data[:, -1] = _wave(recipe, f"imec{index}", n_samples, fs, clock_rate) * (1 << PROBE_WAVE_BIT)
         bin_path = dir_path / f"{recipe.session_id}_imec{index}.{band}.bin"
         data.astype(np.int16).tofile(bin_path)
         bin_path.with_suffix(".meta").write_text(
@@ -339,21 +381,24 @@ def _restart(dir_path: Path, recipe: SessionRecipe) -> None:
     runs resolved to segment 0 and it refused the folder (measured,
     spikeinterface 0.104.8). With these names it reads two segments.
 
-    The cut is at the stream's nominal rate, so under drift the streams' cuts
-    differ by the drift over `at_s` -- microseconds, and nothing reads them
-    finer than the barcodes each run carries."""
+    The cut is at the NI card's nominal rate, so under drift it differs from
+    `at_s` by the drift over it -- microseconds, and nothing reads it finer
+    than the barcodes each run carries. A probe on a clock of its own
+    (`sync_wave`) is cut where its own clock has the same moment, so that the
+    second run's files begin together, as SpikeGLX's do."""
     restart = recipe.spikeglx_restart
     after = recipe if restart.probe_bank is None else recipe.model_copy(update={"probe_bank": restart.probe_bank})
     run = recipe.session_id
-    streams = [(f"{run}.nidq.bin", f"{run}_g1_t0.nidq.bin", NIDQ_SAMPLE_RATE_HZ, None, None)]
+    streams = [(f"{run}.nidq.bin", f"{run}_g1_t0.nidq.bin", NIDQ_SAMPLE_RATE_HZ, None, None, 1.0)]
     for index in range(len(recipe.probes())):
         for band, fs in (("ap", recipe.ap_sample_rate_hz), ("lf", LF_SAMPLE_RATE_HZ)):
-            streams.append((f"{run}_imec{index}.{band}.bin", f"{run}_g1_t0.imec{index}.{band}.bin", fs, band, index))
-    for name, name_after, fs, band, index in streams:
+            streams.append((f"{run}_imec{index}.{band}.bin", f"{run}_g1_t0.imec{index}.{band}.bin", fs, band, index,
+                            _probe_rate(recipe, index)))
+    for name, name_after, fs, band, index, clock_rate in streams:
         n_channels = _nidq_n_channels(recipe) if band is None else recipe.n_ap_channels + 1
         data = np.fromfile(dir_path / name, dtype=np.int16).reshape(-1, n_channels)
-        cut = round((restart.at_s + SPIKEGLX_PRE_ROLL_S) * fs)
-        resume = round((restart.at_s + restart.gap_s + SPIKEGLX_PRE_ROLL_S) * fs)
+        cut = round((restart.at_s + SPIKEGLX_PRE_ROLL_S) * clock_rate * fs)
+        resume = round((restart.at_s + restart.gap_s + SPIKEGLX_PRE_ROLL_S) * clock_rate * fs)
         for target, part, source in ((dir_path / name, data[:cut], recipe), (dir_path / name_after, data[resume:], after)):
             part.tofile(target)
             text = (
@@ -389,6 +434,7 @@ def _nidq_meta_text(recipe: SessionRecipe, n_samples: int, bin_name: str) -> str
     # always was. SpikeGLX lists a non-muxed analog channel as `XA<k>`, and the
     # word-0 and word-1 digital lines after them.
     analog_fields = [f"niXAChans1=0:{n_xa - 1}"] if n_xa else []
+    lines = NIDQ_DIGITAL_LINES if recipe.sync_wave is None else NIDQ_DIGITAL_LINES_WITH_WAVE
     analog_map = "".join(f"(XA{k};{k})" for k in range(n_xa))
     return "\n".join(
         [
@@ -410,7 +456,7 @@ def _nidq_meta_text(recipe: SessionRecipe, n_samples: int, bin_name: str) -> str
             "firstSample=0",
             f"fileCreateTime={_nidq_file_create_time(recipe)}",
             *analog_fields,
-            f"niXDChans1={NIDQ_DIGITAL_LINES}",
+            f"niXDChans1={lines}",
             f"~snsChanMap=(0,0,{n_xa},{NIDQ_N_DIGITAL_WORDS},0){analog_map}(XD0;{n_xa})(XD1;{n_xa + 1})",
         ]
     ) + "\n"
@@ -541,6 +587,7 @@ def write_nidq(
         max((sample + strobe_width for sample, _ in strobes), default=0) + 1,
     )
     port = np.zeros(n_samples, dtype=np.uint32)  # bit k is line P0.k
+    port[_wave(recipe, "ni", n_samples, NIDQ_SAMPLE_RATE_HZ)] |= np.uint32(1 << WAVE_LINE)
 
     for value, start_s in truth.barcodes:
         cursor = int(

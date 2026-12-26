@@ -182,6 +182,31 @@ class RestartSpec(BaseModel):
     probe_bank: int | None = Field(default=None, ge=0)
 
 
+class SyncWaveSpec(BaseModel):
+    """The 1 Hz square wave that every probe and the NI card record, and how far each probe's clock is from the NI
+    card's (design spec `2026-12-25-neural-signals-design.md` section 1).
+
+    The wave first rises at `phase_s`, and is low before it. `probe_drift_ppm` is each probe's clock against the NI
+    card's, by stream number, on top of the drift SpikeGLX as a whole has against session time. `lost_s` holds
+    `(stream, from, to)`: that stream's line is low in between. `dead` names the streams whose line is low throughout.
+    A stream is `"ni"` or `"imec<n>"`. All times are seconds of the NI file, before any restart cuts it."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    phase_s: float = Field(default=0.35, ge=0)
+    probe_drift_ppm: tuple[float, ...] = (0.0,)
+    lost_s: tuple[tuple[str, float, float], ...] = ()
+    dead: tuple[str, ...] = ()
+
+    @model_validator(mode="after")
+    def _losses_end_after_they_start(self) -> SyncWaveSpec:
+        for stream, start_s, stop_s in self.lost_s:
+            if not start_s < stop_s:
+                raise ValueError(f"the wave's lost stretch on {stream} ends at or before it starts: "
+                                 f"{start_s} to {stop_s} s")
+        return self
+
+
 class SyncBoxRestartSpec(BaseModel):
     """The sync box's process stopped at `at_s` (session time) and ran again
     `gap_s` later, resuming into the open session's folder as its second
@@ -462,6 +487,10 @@ class SessionRecipe(BaseModel):
     # `2026-09-30-nwb-probes-design.md` section 7).
     extra_probes: tuple[ProbeSpec, ...] = ()
     spikeglx_restart: RestartSpec | None = None
+    # The wave the probes and the NI card share, and the probes' own clocks.
+    # None by default: no wave, every probe on the NI card's clock, and every
+    # existing profile byte-identical.
+    sync_wave: SyncWaveSpec | None = None
     # The sync box restarting mid-session; None by default, so every existing
     # profile is byte-identical.
     syncbox_restart: SyncBoxRestartSpec | None = None
@@ -754,6 +783,18 @@ class SessionRecipe(BaseModel):
         duplicated = sorted({serial for serial in serials if serials.count(serial) > 1})
         if duplicated:
             raise ValueError(f"the run names serial {duplicated[0]} twice; one probe cannot be two streams")
+        if self.sync_wave is not None:
+            if "spikeglx" not in self.systems:
+                raise ValueError("sync_wave is recorded by a SpikeGLX run, and this session records no spikeglx")
+            n_probes = len(self.probes())
+            if len(self.sync_wave.probe_drift_ppm) != n_probes:
+                raise ValueError(f"sync_wave gives {len(self.sync_wave.probe_drift_ppm)} probe clocks in "
+                                 f"probe_drift_ppm, and the run has {n_probes} probes")
+            streams = {"ni", *(f"imec{index}" for index in range(n_probes))}
+            named = {*self.sync_wave.dead, *(stream for stream, _start_s, _stop_s in self.sync_wave.lost_s)}
+            if named - streams:
+                raise ValueError(f"sync_wave names {sorted(named - streams)}, and the run's streams are "
+                                 f"{sorted(streams)}")
         for block in self.unclosed_blocks:
             if not 1 <= block <= len(self.blocks):
                 raise ValueError(f"unclosed_blocks names block {block}, and the session has {len(self.blocks)}")

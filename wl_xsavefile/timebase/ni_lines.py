@@ -4,6 +4,7 @@
 netlist-contract.json` at 195654d, connector J45) read with NI's connector 1 pinout. The board does not invert them:
 a signal that is high reads as 1 (`hardware/gen/gen_breakout_opto_ni.py`, "NON-INVERTING").
 
+    P0.7            the probes' 1 Hz wave (revision B)
     P0.8 to P0.23   event bits 0 to 15      P0.28   stimulation trigger
     P0.24           event strobe            P0.29   stimulation status, from the Intan
     P0.25           barcode                 P0.30   photodiode 1 comparator
@@ -36,6 +37,13 @@ if TYPE_CHECKING:
 EVENT_LINES = tuple(range(8, 24))
 STROBE_LINE = 24
 BARCODE_LINE = 25
+
+#: The 1 Hz square wave that the probes record too, from their base station (design spec
+#: `2026-12-25-neural-signals-design.md` section 1). Only a board of revision B or later brings it.
+WAVE_LINE = 7
+
+#: The same wave's bit in a probe's SY word, the last saved channel of its files.
+PROBE_WAVE_BIT = 6
 
 #: Lines per digital word of the file.
 WORD_BITS = 16
