@@ -33,7 +33,8 @@ def _recording(uv: np.ndarray, rate_hz: float, shifts=None, channels=None) -> Nu
     recording.set_channel_offsets(0.0)
     recording.set_property("channel", channels)
     # Channels 0 and 1 are read first, then 2 and 3, twelve to a converter.
-    recording.set_property("inter_sample_shift", (channels % 24 // 2) / 13 if shifts is None else np.asarray(shifts))
+    steps = 13 if rate_hz == AP_HZ else 12
+    recording.set_property("inter_sample_shift", (channels % 24 // 2) / steps if shifts is None else np.asarray(shifts))
     return recording
 
 

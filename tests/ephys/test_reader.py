@@ -155,15 +155,18 @@ def test_two_runs_in_one_folder_are_two_recordings(tmp_path):
 @pytest.mark.parametrize(("part", "type_code"), [("NP1000", 0), ("NP1032", 1030)])
 @pytest.mark.parametrize("band", ["ap", "lf"])
 def test_an_ordinary_run_is_read_as_spikeinterface_reads_it(tmp_path, part, type_code, band):
-    """Its own SpikeGLX reader as the check of what is worked out here: scale, places, sample times, order."""
+    """Its own SpikeGLX reader as the check of what is worked out here: scale, places, sample times, order. The LF
+    band's sample times are the exception: a thirteenth is a step of the AP band's clock."""
     from spikeinterface.extractors import read_spikeglx
 
     nidq = write_run(tmp_path, BITS, lf_bits=BITS, part=part, imro=imro_1(type_code=type_code))
     ours, theirs = open_probe(nidq, "imec0", band), read_spikeglx(tmp_path, stream_id=f"imec0.{band}")
     np.testing.assert_allclose(ours.get_traces(), theirs.get_traces(return_in_uV=True), rtol=1e-6)
     np.testing.assert_array_equal(ours.get_channel_locations(), theirs.get_channel_locations())
-    np.testing.assert_array_equal(ours.get_property("inter_sample_shift"), theirs.get_property("inter_sample_shift"))
-    assert np.ptp(ours.get_property("inter_sample_shift")) == pytest.approx(11 / 13)
+    steps = 13 if band == "ap" else 12
+    np.testing.assert_allclose(ours.get_property("inter_sample_shift") * steps,
+                               theirs.get_property("inter_sample_shift") * 13, atol=1e-9)
+    assert np.ptp(ours.get_property("inter_sample_shift")) == pytest.approx(11 / steps)
 
 
 @pytest.mark.parametrize("layout", ["flat", "folders"])

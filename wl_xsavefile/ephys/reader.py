@@ -13,6 +13,11 @@ session can hold:
 - Where only a part of the channels was saved, it scales them by the first gains of the table and not by their own.
 - It gives an LF file the AP file's saved channels, though the two are chosen apart.
 
+And it aligns the LF band by the AP band's clock. A Neuropixels 1.0 converter takes thirteen steps in an AP sample:
+its twelve channels' AP, and then the LF of one of them. So in an LF sample, twelve times as long, the LF channels are
+a twelfth apart. SpikeInterface has a thirteenth for both. CatGT, by SpikeGLX's author, has thirteen for AP and twelve
+for LF (`Tool.cpp` at 0492ea38, read on 2026-12-26). The difference is 28 us at most.
+
 So the samples are read by its binary reader, and the scale and the channels' numbers are worked out here from the
 `.meta`. The sites and the converters' order are probeinterface's.
 
@@ -99,6 +104,8 @@ def open_probe(nidq_bin: Path, stream: str, band: Literal["ap", "lf"]) -> BaseRe
     except ValueError as exc:
         raise Unreadable(str(exc)) from exc
     shifts = get_neuropixels_sample_shifts_from_probe(probe)
+    if shifts is not None and file_band == "lf":
+        shifts = probe.contact_annotations["adc_sample_order"] / probe.annotations["num_channels_per_adc"]
     if shifts is None:
         raise Unreadable(f"{meta.name}: probeinterface does not know when a {part_number}'s converters read each "
                          "channel, so its channels cannot be aligned")

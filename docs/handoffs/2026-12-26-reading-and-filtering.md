@@ -68,6 +68,9 @@ command for it, as there is none for any parameter set.
 
 - SpikeInterface's own SpikeGLX reader is not used: it joins two runs of one folder, has wrong gains for a part of the
   channels, and gives the LF file the AP file's channels.
+- SpikeInterface aligns the LF band of a Neuropixels 1.0 by thirteenths of a sample. Here it is twelfths, as in CatGT's
+  source, by SpikeGLX's author: thirteen is the AP band's count (`ephys/reader.py`). The difference is 28 us at most,
+  between the first and the last channel of a converter.
 - An Intan says nothing of its sites, and its channels' sample times are not aligned (at most about 25 us apart).
 - A channel is `good` if it was good in at least half the stretches. Otherwise it is the bad label it was given most
   often, and in a tie the first of `dead`, `noise` and `out`. So a channel that is dead in five stretches and noisy in
