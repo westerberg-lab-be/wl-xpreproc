@@ -37,10 +37,16 @@ say so. No code places a probe's samples yet, so nothing is wrong today. No test
    file and the listing say so, and the timing counts as uncertain. Its accuracy is stated by nobody.
 5. A check for the daily report, beside the other NI checks: a recording with a probe and no wave, on either side.
 
-**The wire is not in any plan of the lab.** The breakout board gives the NI card 24 digital lines, all taken. Two ways,
-asked of the board's session on 2026-12-25: the wave into a free NI input; or a barcode output into the base station's
-SMA, so that each probe records the barcode itself. The second needs no NI input but has to be tried on the bench. The
-code above needs to know only which line the wave is on, so it is configuration.
+**The wire.** It was in no plan of the lab. The owner decided on 2026-12-25 that the new breakout board gets an input for
+the wave: a digital one on the recording card, one of P0.0 to P0.7. The exact line follows from the board's design.
+Feeding the barcode to the base station instead, so that each probe records it, stays possible later; it needs an
+isolating adapter and a bench test.
+
+**This moves the lines our reader knows.** Today the barcode is taken to be bit 0 of the digital word
+(`timebase/extract.py::NIDQ_BARCODE_XD_LINE`), because P0.8 is the first line recorded. With P0.0 to P0.7 recorded too,
+everything moves up by eight. So the reader names the card's lines, P0.8 for the barcode, and finds each one's bit from
+the recorded lines in the file's own header (`niXDChans1`). Files of both kinds then read rightly, and a line that
+was not recorded is named. This is built before the first recording with the new board, whatever else waits.
 
 ## 2. Reading
 
@@ -101,7 +107,7 @@ software's machine, without a graphics card. Kilosort shares that machine.
 ## 6. Order of building
 
 1. The synthetic recording with clocks of its own and the wave; measurements of size and speed.
-2. `ProbeClock`, the check, and the correction of the parent design.
+2. The lines from the header; `ProbeClock`, the check, and the correction of the parent design.
 3. The reader and the filters, with `Preprocessing`.
 4. LFP and MUA on scratch.
 5. The NWB file, its reader and the listing.
@@ -112,6 +118,7 @@ Real recordings then confirm it: the bad channels, the median for MUA, and the w
 
 - A planted event sits at the same session time on the probe and on the NI card after 8 simulated hours at 10 ppm, to
   within 0.1 ms. **With the wave ignored, the same test must fail.**
+- The same session recorded as P0.8 to P0.31 and as P0.0 to P0.31 gives the same codes and the same times.
 - A wave that is missing, late, doubled or interrupted is named and never paired wrongly.
 - A sine at 40 Hz comes through LFP with its height and phase; one at 400 Hz does not appear at a false frequency.
 - MUA rises where planted units fire more, and has no delay against their spikes.
